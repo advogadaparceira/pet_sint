@@ -5,6 +5,8 @@ Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e gr
 > Cada afirmação deste documento tem de ser verdadeira hoje. Afirmação superada é corrigida ou removida, nunca deixada como atual.
 > Fonte: "arquitetura mvp peticoes sinteticas v10 2026-11-21.md". Onde este documento acrescenta algo à v10, o acréscimo vem marcado como **acréscimo do método**: são as peças do método de trabalho (gate, script de entrega, trava, testes que faltavam) e uma correção de ordem (seção 1.4).
 > Rótulos de tipo de peça: sempre os exatos da "Lista consolidada pecas processuais 2026 11 21.md".
+> **Versão 17 (2026-12-09, brief 038):** variantes de elemento (`dados/elementos/variantes_aprovadas.json` e `saida/elementos/variantes.jsonl`), cobertura de variantes na base e classificação das partes já escritas.
+>
 > **Versão 16 (2026-12-03, brief 037):** sugestões de elemento para trecho sem elemento, validadas pelo responsável; complemento do catálogo em `saida/elementos/`.
 >
 > **Versão 15 (2026-12-03, brief 036):** interface de revisão local (`fabrica/interface/`), correção em dois campos e atualização das petições parecidas por trecho (`fabrica/atualizacao.py`).

@@ -14,18 +14,18 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | Peça | Onde está | Estado | Medição |
 |---|---|---|---|
-| Fábrica, com os comandos `preparar`, `ensaio`, `fichas`, `avancar`, `revisar`, `erros`, `testar`, `publicar`, `relatorio` | `fabrica/` (ponto de entrada `fabrica/__main__.py`) | Ensaio `e01` rodado em 2026-11-28: 42 chamadas, US$ 0,67; as três peças descartadas na terceira versão, sobretudo pelas regras de comparação de forma (`saida/conferencias/e01_*_v3.json`, no Mac) | 41 arquivos de código no mypy (2026-12-03, brief 037) |
+| Fábrica, com os comandos `preparar`, `ensaio`, `fichas`, `avancar`, `revisar`, `erros`, `testar`, `publicar`, `relatorio` | `fabrica/` (ponto de entrada `fabrica/__main__.py`) | Ensaio `e01` rodado em 2026-11-28: 42 chamadas, US$ 0,67; as três peças descartadas na terceira versão, sobretudo pelas regras de comparação de forma (`saida/conferencias/e01_*_v3.json`, no Mac) | 42 arquivos de código no mypy (2026-12-09, brief 038) |
 | Base de petições-modelo: comando `base`, fora da esteira | `fabrica/base.py`, `dados/base/`, `instrucoes/base_*.md` | Construído no brief 032; catálogo de elementos e banco de exemplos no brief 033; `--refazer` e pasta de aprovação no brief 035; rodada `b01` com B01, B03 e B11 aprovadas na versão 1, no Mac | 20 casos (2026-12-01); 3 aprovadas (2026-12-02) |
 | Revisão por trechos e correções do revisor: comando `revisao` | `fabrica/revisao_trechos.py`; `peticoes_para_aprovar/` e `saida/correcoes/` (fora do git) | Construído no brief 035; `peticoes_para_aprovar/b01/` preparada no Mac; espera a revisão do responsável | 3 petições, 56 trechos nos formulários (2026-12-02) |
 | Sugestões de elemento validadas pelo responsável: `elementos --sugerir` e o filtro da página | `fabrica/sugestao_elemento.py`; `saida/elementos/` (fora do git) | Construído no brief 037; a rodada `b01` espera o responsável rodar `elementos --sugerir` | 2 trechos sem elemento na `b01`, em B01 e B03 (2026-12-03) |
 | Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; aberta no Mac com a rodada `b01`, sem aplicar nada | 3 petições, 56 trechos na página (2026-12-03) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033 | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 68 eventos (2026-12-02) |
-| Gate | `scripts/verificar.sh` | Em uso | 1420 testes passando no Mac (2026-12-09, correções do brief 037) |
+| Gate | `scripts/verificar.sh` | Em uso | 1451 testes passando no Mac (2026-12-09, brief 038) |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
 | Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
-| Instruções aos modelos | `instrucoes/` | Sem a frase que provocava a recusa do Opus (brief 030) | 12 arquivos (2026-12-03, brief 037) |
+| Instruções aos modelos | `instrucoes/` | Sem a frase que provocava a recusa do Opus (brief 030) | 14 arquivos (2026-12-09, brief 038) |
 | Roteiro do ensaio | `docs/roteiros/roteiro_ensaio_2026-11-21.md` | Pronto | — |
 
 ## 3. Em andamento
@@ -34,6 +34,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 |---|---|---|
 | Base de 20 petições-modelo pelo Opus | 032 | Entregue em 2026-12-01, no ramo `base-032`; espera a integração |
 | Catálogo de elementos e banco de exemplos na base | 033 (versão 2) | Entregue em 2026-12-02, no mesmo ramo `base-032`; espera a integração e o responsável rodar as 10 primeiras petições |
+| Variantes de elemento, com exemplos de cada uma na base | 038 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --classificar-variantes --rodada b01` e, depois de ver a tabela de cobertura, `base --rodada b01 --cobrir-variantes` |
 | Sugestão de elemento validada pelo responsável | 037 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --sugerir --rodada b01` e validar as sugestões |
 | Interface de revisão e correção em dois campos | 036 | Entregue no mesmo ramo `base-032`; espera a integração e a revisão das 3 petições pela página |
 | Revisão por trechos e pasta de aprovação | 035 | Entregue no mesmo ramo `base-032`; espera a integração e a revisão das 3 petições de `peticoes_para_aprovar/b01/` |
@@ -122,6 +123,14 @@ Decisões do responsável de 2026-12-03, aplicadas pelo brief 037:
 5. **Enquanto a sugestão não é validada**, o trecho continua "sem elemento" e pode ser revisado normalmente.
 
 Correção do 037, decidida pelo responsável em 2026-12-09: com `mesma_sugestao`, o id da sugestão vale no campo `sugestao` ou no `codigo`; a retomada de `elementos --sugerir` relê, pela regra nova, as respostas já gravadas e recusadas antes de pedir de novo. Na `b01`, isso liga o trecho `sem_codigo_b01_B03_13` à S0001 sem chamada à API.
+
+Decisões do responsável de 2026-12-09, aplicadas pelo brief 038:
+
+1. **Um elemento pode ter variantes.** A variante é uma marca dentro do elemento; o código do catálogo não muda.
+2. **As petições sintéticas precisam ter exemplos de todas as variantes viáveis**: para cada variante aprovada, pelo menos uma petição aprovada com ela em cada tipo de peça em que o elemento aparece.
+3. **Representação processual (C04)** tem duas variantes aprovadas: poderes gerais do foro (procuração só para conduzir o processo) e poderes gerais e especiais (acrescenta os poderes especiais do art. 105 do CPC, como transigir, desistir, renunciar, receber e dar quitação).
+4. **Variantes novas**: o responsável indica na página que um elemento tem mais de um tipo; a IA propõe as variantes; o responsável valida, como nas sugestões de elemento.
+5. **Modelos e correções valem por variante**: um modelo serve só aos trechos da mesma variante, e uma correção numa variante só atualiza os trechos dessa variante, salvo quando a correção diz respeito ao elemento inteiro.
 
 Decisões do responsável de 2026-12-03, aplicadas pelo brief 036 (modelo de tela aprovado):
 

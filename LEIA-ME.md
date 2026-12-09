@@ -36,6 +36,9 @@ uv sync
 - **Revisão por trechos (brief 035):** `python -m fabrica revisao --preparar --rodada b01` grava em `peticoes_para_aprovar/b01/` as petições aprovadas, cada uma com o formulário de revisão, sem gastar API.
 - **Página de revisão (brief 036):** `uv run python -m fabrica revisar --rodada b01` abre no navegador a revisão por trechos, com aprovar, reprovar (motivo, versão correta ou os dois) e "Aplicar revisão"; `Ctrl+C` no Terminal fecha.
 - **Sugestões de elemento (brief 037):** `uv run python -m fabrica elementos --sugerir --rodada b01` pede à IA o elemento dos trechos sem elemento (mostra o custo e pede confirmação); a validação é na página, no filtro "Sugestões de elemento".
+- **Classificar as variantes das petições já feitas (brief 038):** `uv run python -m fabrica elementos --classificar-variantes --rodada b01` pede à IA a variante de cada parte de elemento com variantes (mostra o custo e pede confirmação).
+- **Propor variantes novas (brief 038):** `uv run python -m fabrica elementos --propor-variantes` pede à IA as variantes dos elementos marcados na página com "Este elemento tem tipos diferentes"; a validação é na página, no filtro "Variantes a validar".
+- **Cobrir as variantes sem exemplo (brief 038):** `uv run python -m fabrica base --rodada b01 --cobrir-variantes` gera as petições que faltam na tabela de cobertura (mostra quantas e o custo, e pede confirmação).
 - **Aplicar a revisão (brief 035):** `python -m fabrica revisao --aplicar --rodada b01` lê os formulários: trecho aprovado vira modelo; reprovado vira correção para todas as petições, classificada pela IA (centavos por trecho).
 - **Refazer as petições com erro (brief 035):** `python -m fabrica base --rodada b02 --refazer` refaz, numa rodada nova, as petições da lista "a refazer".
 - **Catálogo de elementos (brief 033):** `python -m fabrica elementos --importar docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md` grava `dados/elementos/catalogo_v7.json`.
