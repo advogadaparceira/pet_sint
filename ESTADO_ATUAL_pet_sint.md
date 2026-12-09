@@ -21,7 +21,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; aberta no Mac com a rodada `b01`, sem aplicar nada | 3 petições, 56 trechos na página (2026-12-03) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033 | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 68 eventos (2026-12-02) |
-| Gate | `scripts/verificar.sh` | Em uso | 1410 testes passando no Mac (2026-12-03, brief 037) |
+| Gate | `scripts/verificar.sh` | Em uso | 1418 testes passando no Mac (2026-12-09, correção do brief 037) |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
 | Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
@@ -120,6 +120,8 @@ Decisões do responsável de 2026-12-03, aplicadas pelo brief 037:
 3. **O catálogo aprovado (versão 7) não é reescrito**: liberações e elementos novos aprovados ficam num complemento à parte (`saida/elementos/complemento.json`), com data e origem.
 4. **Códigos congelados**: elemento novo recebe o próximo número livre da família; nenhum código existente muda.
 5. **Enquanto a sugestão não é validada**, o trecho continua "sem elemento" e pode ser revisado normalmente.
+
+Correção do 037, decidida pelo responsável em 2026-12-09: com `mesma_sugestao`, o id da sugestão vale no campo `sugestao` ou no `codigo`; a retomada de `elementos --sugerir` relê, pela regra nova, as respostas já gravadas e recusadas antes de pedir de novo. Na `b01`, isso liga o trecho `sem_codigo_b01_B03_13` à S0001 sem chamada à API.
 
 Decisões do responsável de 2026-12-03, aplicadas pelo brief 036 (modelo de tela aprovado):
 

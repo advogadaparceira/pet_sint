@@ -76,28 +76,17 @@ Data: 2026-12-03 · Ramo: `base-032` · Executor: Claude Code (Opus 5.5), no Mac
   - "No Mac": **não rodado**, como pedido. O executor parou antes de confirmar. O comando é `uv run python -m fabrica elementos --sugerir --rodada b01`. A rodada `b01` tem 2 trechos sem elemento, `sem_codigo_b01_B01_19` e `sem_codigo_b01_B03_13`: serão 2 chamadas, uma por petição.
 - Lista de arquivos para `git add` e texto do commit:
 
+  O da correção de 2026-12-09; o da primeira entrega está nos commits `27fd8fa` e `5aa6ae4`.
+
 ```
 fabrica/sugestao_elemento.py
-fabrica/elementos.py
-fabrica/base.py
-fabrica/revisao_trechos.py
-fabrica/atualizacao.py
-fabrica/interface/servidor.py
-fabrica/interface/revisao.html
-fabrica/__main__.py
-fabrica/comum/formatos.py
-config/config.toml
 instrucoes/sugerir_elemento.md
 testes/test_sugestao_elemento.py
-testes/test_base.py
-docs/briefs/brief_037_sugestao_de_elemento_validada_pelo_responsavel_2026-12-03.md
 docs/docs/doc_037_sugestao_de_elemento_validada_pelo_responsavel_2026-12-03.md
 docs/ARQUITETURA.md
 ESTADO_ATUAL_pet_sint.md
-CONTEXT_pet_sint.md
-LEIA-ME.md
 
-Brief 037: sugestão de elemento para trecho sem elemento, validada pelo responsável
+Brief 037: id de mesma_sugestao no campo sugestao ou codigo e retomada que relê as respostas gravadas
 ```
 
 - Pendências e decisões que ficaram abertas:
@@ -115,6 +104,54 @@ Brief 037: sugestão de elemento para trecho sem elemento, validada pelo respons
   8. **Recusar uma sugestão aprovada** é permitido, como a troca de decisão do 036: os trechos voltam a ficar sem elemento.
   9. **A página do responsável, aberta no Terminal, segura a trava de comandos.** Para rodar `elementos --sugerir`, ela precisa ser fechada antes. Depois da entrega, ela precisa ser reiniciada para mostrar as sugestões, porque o servidor aberto roda o programa antigo.
 - Resumo, Doing, Backlog e Done do `docs/PLAN.md` atualizados: não (desde o brief 030, o estado fica em `ESTADO_ATUAL_pet_sint.md` e `CONTEXT_pet_sint.md`, atualizados).
+
+## Correção depois da rodada b01 (2026-12-09)
+
+Decidida pelo responsável. Na rodada `b01`, a sugestão para o trecho `sem_codigo_b01_B03_13` foi recusada como "fora do formato" duas vezes. As duas respostas estavam certas: `acao` = `mesma_sugestao`, com o id `S0001` no campo `codigo` e um texto descritivo no campo `sugestao`. O brief não deixava claro em que campo vai o id.
+
+Conferido só por leitura, sem alterar nada em `saida/`:
+- `saida/respostas/b01_B03_sugestao_v1_sugerir_elemento_t1.json` e `_t2.json` estão com situação `ok`, `codigo` = `'S0001'` e, em `sugestao`, o texto "Manifestação de disposição para a conciliação no juizado esp…";
+- a S0001 é do tipo `peticao_inicial_jec`, o mesmo da B03, e está pendente.
+
+O que mudou:
+1. **O id de `mesma_sugestao` vale em qualquer dos dois campos.** `_id_da_mesma` aceita o id (`S` mais 4 dígitos) do campo `sugestao` ou do `codigo`, o que tiver o padrão. É fora do formato quando nenhum dos dois tem o padrão ou quando os dois têm ids diferentes. A regra vale na conferência (`_aceita`) e no registro (`_registrar_resposta`). A resposta guardada não muda.
+2. **`instrucoes/sugerir_elemento.md`, item 2:** agora diz "responda mesma_sugestao e ponha o id dela (por exemplo, S0001) no campo sugestao".
+3. **A retomada relê as respostas gravadas antes de pedir de novo.** A nova função `reavaliar_gravadas` faz isso, sem chamar a API:
+   - lê as respostas `ok` das versões de pedido de que nenhuma tentativa foi usada num evento, isto é, as recusadas como fora do formato;
+   - vai na ordem da versão e da tentativa e registra a primeira que vale pela regra atual, com o nome desse pedido no evento.
+
+   `elementos --sugerir` faz essa releitura em todas as petições da rodada antes da estimativa. Se depois dela não sobra nada a pedir, o comando não mostra estimativa nem pergunta nada. `sugerir_peticao`, também usada no `base`, faz a mesma releitura antes de gravar um pedido novo. Se o responsável responde "n" à estimativa depois de uma releitura que ligou trechos, o comando informa as sugestões ligadas em vez de "nada foi pedido".
+4. **Testes, escritos antes do código:**
+   - `test_mesma_sugestao_aceita_o_id_no_codigo_ou_na_sugestao` roda em três variações: id no `codigo` com texto na `sugestao`, id na `sugestao` e o mesmo id nos dois;
+   - `test_mesma_sugestao_sem_id_ou_com_dois_ids_e_fora_do_formato` roda em quatro variações: texto sem id em cada campo, dois ids diferentes e código de elemento no lugar do id;
+   - `test_retomada_reavalia_respostas_gravadas_sem_chamar_a_api` reproduz a B03. As duas respostas são gravadas e recusadas pela regra antiga, imitada no teste. A retomada liga o trecho à S0001 com o pedido `t1`, sem envio à API, sem pergunta e sem pedido novo.
+
+Antes do código (as variações de fora do formato já passavam com a regra antiga, como deviam):
+
+```
+FAILED testes/test_sugestao_elemento.py::test_mesma_sugestao_aceita_o_id_no_codigo_ou_na_sugestao[S0001-Mesma fun\xe7\xe3o de requerer a cita\xe7\xe3o no novo endere\xe7o.]
+FAILED testes/test_sugestao_elemento.py::test_retomada_reavalia_respostas_gravadas_sem_chamar_a_api
+2 failed, 18 passed in 2.71s
+```
+
+Depois do código: `20 passed in 1.58s`. Gate (`scripts/verificar.sh`):
+
+```
+== ruff check
+All checks passed!
+== ruff format --check
+177 files already formatted
+== mypy fabrica
+Success: no issues found in 41 source files
+== pytest testes
+======================= 1418 passed in 85.71s (0:01:25) ========================
+```
+
+Documentos: `docs/ARQUITETURA.md` §7.9, item 2, e `ESTADO_ATUAL_pet_sint.md` (a correção e a contagem do gate).
+
+Comando para o responsável, com a página de revisão fechada, porque ela segura a trava de comandos: `uv run python -m fabrica elementos --sugerir --rodada b01`. A B03 deve aparecer como "B03: sugestão S0001" sem estimativa nem pergunta, se a B01 não tiver outro trecho pendente. Depois, reabra a página: a S0001 passa a cobrir os dois trechos.
+
+Pendência: nenhuma nova. O ramo `base-032` não foi integrado à `main`.
 
 ## Recomendação de execução
 
