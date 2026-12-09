@@ -76,17 +76,16 @@ Data: 2026-12-03 · Ramo: `base-032` · Executor: Claude Code (Opus 5.5), no Mac
   - "No Mac": **não rodado**, como pedido. O executor parou antes de confirmar. O comando é `uv run python -m fabrica elementos --sugerir --rodada b01`. A rodada `b01` tem 2 trechos sem elemento, `sem_codigo_b01_B01_19` e `sem_codigo_b01_B03_13`: serão 2 chamadas, uma por petição.
 - Lista de arquivos para `git add` e texto do commit:
 
-  O da correção de 2026-12-09; o da primeira entrega está nos commits `27fd8fa` e `5aa6ae4`.
+  O da segunda correção de 2026-12-09 (página). A primeira entrega está nos commits `27fd8fa` e `5aa6ae4`; a correção de `mesma_sugestao`, nos commits `3107116` e `7e1db93`.
 
 ```
-fabrica/sugestao_elemento.py
-instrucoes/sugerir_elemento.md
-testes/test_sugestao_elemento.py
+fabrica/interface/revisao.html
+testes/test_interface.py
 docs/docs/doc_037_sugestao_de_elemento_validada_pelo_responsavel_2026-12-03.md
 docs/ARQUITETURA.md
 ESTADO_ATUAL_pet_sint.md
 
-Brief 037: id de mesma_sugestao no campo sugestao ou codigo e retomada que relê as respostas gravadas
+Brief 037: seleção de texto nos cartões, botão Ver nas outras petições e situação por escrito com só as ações possíveis
 ```
 
 - Pendências e decisões que ficaram abertas:
@@ -152,6 +151,53 @@ Documentos: `docs/ARQUITETURA.md` §7.9, item 2, e `ESTADO_ATUAL_pet_sint.md` (a
 Comando para o responsável, com a página de revisão fechada, porque ela segura a trava de comandos: `uv run python -m fabrica elementos --sugerir --rodada b01`. A B03 deve aparecer como "B03: sugestão S0001" sem estimativa nem pergunta, se a B01 não tiver outro trecho pendente. Depois, reabra a página: a S0001 passa a cobrir os dois trechos.
 
 Pendência: nenhuma nova. O ramo `base-032` não foi integrado à `main`.
+
+## Correções da página de revisão (2026-12-09)
+
+Decididas pelo responsável, para os cartões dos briefs 036 e 037. Só mudaram `fabrica/interface/revisao.html` e `testes/test_interface.py`. O servidor e os formulários não mudaram.
+
+1. **Seleção de texto.**
+   - **O defeito:** o clique no cartão abria o painel "Mesmo trecho nas outras petições" e redesenhava a página inteira. O clique que termina uma seleção, ou o primeiro clique de um duplo clique, refazia os cartões, e a seleção sumia.
+   - **O clique no cartão:** com texto selecionado, não faz nada. Sem texto selecionado, abre o painel, como antes.
+   - **O painel:** abri-lo agora redesenha só o painel e o destaque do cartão escolhido; os cartões não são refeitos, e a seleção continua. Um segundo clique no mesmo trecho não muda nada.
+   - **O botão novo:** "Ver nas outras petições", embaixo do nome do elemento, faz o mesmo que o clique no cartão.
+   - **Copiar:** nenhuma regra da página impede a seleção, nos campos, no texto, na justificativa e na ficha das sugestões. O cartão de sugestão não tem clique próprio.
+2. **Situação e botões.**
+   - **A situação por escrito** fica no alto de cada cartão: "A revisar", "Aprovado", "Reprovado" ou "Atualizado pelo agente". A decisão vem antes de "Atualizado": um trecho atualizado e já decidido mostra a decisão. Nas sugestões, a situação é "A validar", "Aprovada" ou "Recusada".
+   - **Os botões são só os das ações possíveis.** A revisar: "Aprovar" e "Reprovar". Aprovado: "Reprovar" e "Desfazer aprovação". Reprovado: "Aprovar" e "Desfazer reprovação". Nas sugestões vale o mesmo, com "Aprovar sugestão", "Recusar sugestão" e "Desfazer aprovação/recusa da sugestão". Nenhum botão fica "aceso".
+   - **De aprovado para reprovado** basta um clique em "Reprovar". O clique abre os dois campos com o texto já escrito, que nunca se apaga. Se já havia motivo ou versão correta, a reprovação é salva no mesmo clique, como no 036.
+   - **Além do pedido:** cada botão tem um lugar reservado, e o que não cabe na situação fica invisível, sem sair do lugar. Assim, "Aprovar" e "Reprovar" nunca mudam de posição, como decidido no 036.
+
+Testes escritos antes do código: `test_clique_no_cartao_nao_apaga_a_selecao` e `test_situacao_por_escrito_e_so_as_acoes_possiveis`. Eles conferem o HTML servido, porque o gate não roda navegador.
+
+```
+FAILED testes/test_interface.py::test_clique_no_cartao_nao_apaga_a_selecao - ...
+FAILED testes/test_interface.py::test_situacao_por_escrito_e_so_as_acoes_possiveis
+2 failed, 16 passed in 5.51s
+```
+
+Depois do código: `18 passed`. Gate (`scripts/verificar.sh`):
+
+```
+All checks passed!
+177 files already formatted
+Success: no issues found in 41 source files
+======================= 1420 passed in 75.15s (0:01:15) ========================
+```
+
+**Conferido no navegador** numa pasta temporária, com os dados falsos dos testes (B17 e B18, duas sugestões) e o servidor na porta 8766. O formulário de verdade e `saida/` não foram tocados.
+- Arrastar sobre o texto de um trecho: a seleção ficou, e o painel não abriu.
+- Na primeira versão da correção, o duplo clique numa palavra perdia a seleção, porque o primeiro clique redesenhava os cartões. Daí veio o painel que não refaz os cartões. Depois disso, o duplo clique deixou "Processo" selecionado, e "Ver nas outras petições" abriu o painel de outro trecho com a seleção mantida.
+- Trecho, situação a situação:
+  - "A revisar": [Aprovar, Reprovar];
+  - "Aprovar": "Aprovado", com [Desfazer aprovação, Reprovar];
+  - "Reprovar": os dois campos abertos;
+  - motivo escrito e "Salvar correção": "Reprovado", com [Desfazer reprovação, Aprovar];
+  - "Aprovar" e de novo "Reprovar": "Reprovado", com o motivo ainda no campo.
+- Sugestão: "A validar" com [Aprovar sugestão, Recusar sugestão]; "Aprovada" com [Desfazer aprovação da sugestão, Recusar sugestão]; "Recusada" com [Desfazer recusa da sugestão, Aprovar sugestão].
+- Seleção na justificativa da sugestão e no campo "Observação": funcionou.
+
+**A página aberta precisa só ser recarregada**, sem reiniciar o comando, porque o servidor lê o `revisao.html` a cada abertura (036). Antes de recarregar, salve o que estiver escrito: o navegador avisa se houver alteração não salva.
 
 ## Recomendação de execução
 
