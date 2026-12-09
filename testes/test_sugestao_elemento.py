@@ -335,3 +335,80 @@ def test_pagina_mostra_e_valida_sugestoes(amb: Ambiente) -> None:
         assert len(list(historico.glob("complemento_*.json"))) >= 1
     finally:
         pagina.fechar()
+
+
+# 12 (correção do 037) -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("codigo", "sugestao"),
+    [("S0001", "Mesma função de requerer a citação no novo endereço."), ("", "S0001"),
+     ("S0001", "S0001")],
+)  # fmt: skip
+def test_mesma_sugestao_aceita_o_id_no_codigo_ou_na_sugestao(
+    amb: Ambiente, codigo: str, sugestao: str
+) -> None:
+    amb.rodar(["B17"])
+    resposta = _resposta(acao="mesma_sugestao", codigo=codigo, sugestao=sugestao, ficha=None)
+    amb.api.sugestoes.append(resposta)
+    amb.rodar(["B18"])
+    agrupado = _eventos(amb)[-1]
+    assert (agrupado.id, agrupado.evento, agrupado.trecho) == (
+        "S0001",
+        "trecho_agrupado",
+        TRECHO_B18,
+    )
+
+
+@pytest.mark.parametrize(
+    ("codigo", "sugestao"),
+    [("", "Texto sem id."), ("Texto sem id.", ""), ("S0001", "S0002"), ("C15", "")],
+)
+def test_mesma_sugestao_sem_id_ou_com_dois_ids_e_fora_do_formato(
+    amb: Ambiente, codigo: str, sugestao: str
+) -> None:
+    amb.rodar(["B17"])
+    resposta = _resposta(acao="mesma_sugestao", codigo=codigo, sugestao=sugestao, ficha=None)
+    amb.api.sugestoes += [resposta, resposta]
+    execucao = amb.rodar(["B18"])
+    assert [e.trecho for e in _eventos(amb)] == [TRECHO_B17]
+    assert execucao.sem_sugestao == [(TRECHO_B18, "resposta fora do formato duas vezes")]
+
+
+# 13 (correção do 037) -----------------------------------------------------
+
+
+def test_retomada_reavalia_respostas_gravadas_sem_chamar_a_api(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    amb.rodar(["B17"])
+    resposta = _resposta(
+        acao="mesma_sugestao", codigo="S0001", sugestao="Texto descritivo.", ficha=None
+    )
+    amb.api.sugestoes += [resposta, resposta]
+    with monkeypatch.context() as m:  # a regra antiga recusava as duas respostas
+        m.setattr(sugestao_elemento, "_aceita", lambda *a, **k: False)
+        amb.rodar(["B18"])
+    assert [e.trecho for e in _eventos(amb)] == [TRECHO_B17]
+    gravadas = sorted(Path(c).stem for c in amb.pedidos("*B18*_sugerir_elemento_t*.json"))
+    assert len(gravadas) == 2
+    enviados = len(amb.api.enviados)
+    perguntas: list[str] = []
+
+    def responder(pergunta: str) -> str:
+        perguntas.append(pergunta)
+        return "n"
+
+    argumentos = ["elementos", "--sugerir", "--rodada", RODADA]
+    assert principal.executar(argumentos, amb.servicos, responder) == 0
+    assert len(amb.api.enviados) == enviados and perguntas == []  # nenhum pedido novo
+    agrupado = _eventos(amb)[-1]
+    assert (agrupado.id, agrupado.evento, agrupado.trecho) == (
+        "S0001",
+        "trecho_agrupado",
+        TRECHO_B18,
+    )
+    assert agrupado.pedido == gravadas[0]  # a primeira resposta gravada que vale
+    assert len(_pedidos(amb)) == 3  # B17 e as duas tentativas da B18; nenhum pedido novo
+    assert _sugerir(amb, "s") == 0  # de novo: nada a reavaliar nem a pedir
+    assert len(_eventos(amb)) == 2

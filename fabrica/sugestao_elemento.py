@@ -51,6 +51,7 @@ __all__ = [
     "estados",
     "estimar_rodada",
     "ler_complemento",
+    "reavaliar_gravadas",
     "sugerir_peticao",
     "sugerir_rodada",
     "validar",
@@ -379,6 +380,16 @@ def _caminho_do_pedido(
     return api.gravar_pedido(rodada, peca, versao, TAREFA, partes, RespostaSugestaoElemento)
 
 
+def _id_da_mesma(item: ItemSugestao) -> str:
+    """Com `mesma_sugestao`, o id (S + 4 dígitos) do campo `sugestao` ou do `codigo`.
+
+    Correção do 037, decidida pelo responsável: vale o campo que tiver o padrão. Vazio se
+    nenhum tiver ou se os dois tiverem ids diferentes (fora do formato).
+    """
+    ids = {c for c in (item.sugestao, item.codigo) if _ID.match(c)}
+    return ids.pop() if len(ids) == 1 else ""
+
+
 def _aceita(
     resposta: RespostaSugestaoElemento,
     pedidos: set[str],
@@ -395,7 +406,7 @@ def _aceita(
     }
     for i in itens:
         if i.acao == "mesma_sugestao":
-            if i.sugestao not in vivas_do_tipo:
+            if _id_da_mesma(i) not in vivas_do_tipo:
                 return False
             continue
         if i.bloco not in mapa_tipo.blocos:
@@ -487,7 +498,7 @@ def _registrar_resposta(
         t = por_trecho[item.trecho]
         tipo, caso = t.ficha.tipo, t.ficha.id
         if item.acao == "mesma_sugestao":
-            s = estados(arquivos)[item.sugestao]
+            s = estados(arquivos)[_id_da_mesma(item)]
             _evento(
                 servicos, s.id, "trecho_agrupado", t.rodada, caso, item.trecho, s,
                 s.tipo_peca, s.acao, s.codigo, item.justificativa, pedido=pedido,
@@ -527,10 +538,56 @@ class Feita:
     sem_sugestao: list[tuple[str, str]] = field(default_factory=list)  # trecho, porquê
 
 
+def _ler_resposta(arquivos: Arquivos, nome: str) -> RespostaSugestaoElemento | None:
+    """A resposta gravada do pedido, se chegou no formato do esquema."""
+    caminho = f"{RESPOSTAS}/{nome}.json"
+    if not arquivos.existe(caminho):
+        return None
+    gravada = arquivos.ler_json(caminho, Resposta)
+    if gravada.situacao != "ok":
+        return None
+    try:
+        return RespostaSugestaoElemento.model_validate_json(gravada.conteudo)
+    except ValidationError:
+        return None
+
+
+def reavaliar_gravadas(rodada: str, caso: str, servicos: Servicos) -> Feita:
+    """Relê, pela regra atual, as respostas já gravadas que foram recusadas como fora do
+    formato, antes de qualquer pedido novo (correção do 037). Não chama a API.
+
+    Só entram as versões de pedido de que nenhuma tentativa foi usada; a primeira
+    resposta que vale (versão e tentativa em ordem) é registrada, com o nome do pedido.
+    """
+    arquivos = servicos.arquivos
+    feita = Feita()
+    trechos = trechos_sem_sugestao(arquivos, rodada, caso)
+    if not trechos:
+        return feita
+    tipo = trechos[0].ficha.tipo
+    mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), tipo)
+    pedidos = {t.bloco.trecho for t in trechos}
+    usados = {e.pedido for e in ler_eventos(arquivos)}
+    versoes: dict[int, list[tuple[int, str]]] = {}
+    for c in arquivos.listar(PEDIDOS, f"{rodada}_{caso}_sugestao_v*_{TAREFA}_t*.json"):
+        nome = PurePosixPath(c).stem
+        if m := re.search(r"_v(\d+)_.*_t(\d+)$", nome):
+            versoes.setdefault(int(m.group(1)), []).append((int(m.group(2)), nome))
+    for _, tentativas in sorted(versoes.items()):
+        if any(nome in usados for _, nome in tentativas):
+            continue
+        for _, nome in sorted(tentativas):
+            lida = _ler_resposta(arquivos, nome)
+            if lida is not None and _aceita(lida, pedidos, mapa_tipo, tipo, arquivos):
+                feita.sugestoes = _registrar_resposta(servicos, trechos, lida, nome)
+                return feita
+    return feita
+
+
 def sugerir_peticao(rodada: str, caso: str, servicos: Servicos) -> Feita:
     """Uma chamada para os trechos sem elemento (e sem sugestão viva) da petição."""
     arquivos = servicos.arquivos
-    feita = Feita()
+    feita = reavaliar_gravadas(rodada, caso, servicos)
     trechos = trechos_sem_sugestao(arquivos, rodada, caso)
     if not trechos:
         return feita
@@ -559,7 +616,7 @@ def sugerir_peticao(rodada: str, caso: str, servicos: Servicos) -> Feita:
     if resposta is None:
         feita.sem_sugestao = [(t, porque) for t in sorted(pedidos)]
         return feita
-    feita.sugestoes = _registrar_resposta(servicos, trechos, resposta, nome)
+    feita.sugestoes += _registrar_resposta(servicos, trechos, resposta, nome)
     return feita
 
 
@@ -603,20 +660,26 @@ def sugerir_rodada(
     arquivos = servicos.arquivos
     if not _peticoes_da_rodada(arquivos, rodada):
         raise ErroSugestao(f"a rodada {rodada} não tem petição aprovada")
-    chamadas, custo = estimar_rodada(rodada, servicos)
     total = Feita()
-    if chamadas == 0:
-        return total
-    if not confirmar(chamadas, custo):
-        return None
-    for caso in _peticoes_da_rodada(arquivos, rodada):
-        feita = sugerir_peticao(rodada, caso, servicos)
+
+    def somar(caso: str, feita: Feita) -> None:
         total.sugestoes += feita.sugestoes
         total.sem_sugestao += feita.sem_sugestao
         for id_ in dict.fromkeys(feita.sugestoes):
             avisar(f"{caso}: sugestão {id_}")
         for trecho, porque in feita.sem_sugestao:
             avisar(f"{caso}: {trecho} sem sugestão ({porque})")
+
+    # Correção do 037: as respostas já gravadas, pela regra atual, antes da estimativa.
+    for caso in _peticoes_da_rodada(arquivos, rodada):
+        somar(caso, reavaliar_gravadas(rodada, caso, servicos))
+    chamadas, custo = estimar_rodada(rodada, servicos)
+    if chamadas == 0:
+        return total
+    if not confirmar(chamadas, custo):
+        return None if not total.sugestoes else total
+    for caso in _peticoes_da_rodada(arquivos, rodada):
+        somar(caso, sugerir_peticao(rodada, caso, servicos))
     return total
 
 
