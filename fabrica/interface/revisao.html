@@ -46,8 +46,13 @@
   .elemento { font-size: 16px; font-weight: 600; }
   .botoes { display: flex; gap: 8px; }
   .bt { min-height: 44px; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; background: #FFFFFF; }
-  .bt.a { border: 1px solid #1F4FB8; color: #1F4FB8; } .bt.a.on { background: #1F4FB8; color: #FFFFFF; }
-  .bt.r { border: 1px solid #C2620F; color: #C2620F; } .bt.r.on { background: #C2620F; color: #FFFFFF; }
+  .bt.a { border: 1px solid #1F4FB8; color: #1F4FB8; }
+  .bt.r { border: 1px solid #C2620F; color: #C2620F; }
+  .bt.oculto { visibility: hidden; }
+  .rotulo-estado { align-self: flex-start; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #EFEFEA; color: #4A4943; }
+  .rotulo-estado.aprovado { background: #EEF2FB; color: #1F4FB8; }
+  .rotulo-estado.reprovado { background: #FDF0E6; color: #9A4A0B; }
+  .rotulo-estado.atualizado { background: #FFF6D6; color: #6B5300; }
   .texto { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 15px; line-height: 1.6; white-space: pre-line; color: #22221F; }
   .aprovado-nota { font-size: 13px; color: #1F4FB8; }
   .reprovar { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 10px; background: #FDF6F0; }
@@ -234,6 +239,22 @@ async function recarregar() {
 
 // --- decisões -------------------------------------------------------------------------
 
+// A situação por escrito no alto do cartão, e só as ações possíveis em cada uma.
+function situacaoDoTrecho(t) {
+  if (t.decisao === "aprovo") return ["Aprovado", "aprovado"];
+  if (t.decisao === "reprovo") return ["Reprovado", "reprovado"];
+  if (t.atualizado) return ["Atualizado pelo agente", "atualizado"];
+  return ["A revisar", ""];
+}
+const ACOES_DO_TRECHO = { "": ["aprovar", "reprovar"], aprovo: ["reprovar", "desfazer"], reprovo: ["aprovar", "desfazer"] };
+const ACOES_DA_SUGESTAO = { pendente: ["aprovar", "recusar"], aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] };
+
+// Texto selecionado na página: o clique que termina a seleção não abre o painel.
+function temSelecao() {
+  const s = window.getSelection();
+  return !!s && !s.isCollapsed && s.toString().trim() !== "";
+}
+
 async function salvar(t, rodada, id, decisao) {
   const k = chave(rodada, id, t.trecho);
   const rascunho = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
@@ -278,6 +299,7 @@ function aoClicar(t, rodada, id, botao) {
     return salvar(t, rodada, id, "aprovo");
   }
   // Clicar de novo em Reprovar não desfaz nada: o quadro continua aberto.
+  // De aprovado, Reprovar abre os dois campos, com o texto já escrito; nada se apaga.
   if (t.decisao === "reprovo") return;
   if (estado.abertos[k]) { desenhar(); return; }
   estado.abertos[k] = true;
@@ -326,17 +348,27 @@ function cartao(t, rodada, id, compacto) {
   const idM = "motivo-" + k.replace(/[^a-zA-Z0-9]/g, "-");
   const idV = "versao-" + k.replace(/[^a-zA-Z0-9]/g, "-");
   const msg = estado.mensagens[k];
-  return el("section", { class: classe, onclick: compacto ? null : (ev) => { if (ev.target.closest("button,textarea")) return; escolher(t.trecho); } },
+  const [rotulo, classeRotulo] = situacaoDoTrecho(t);
+  const acoes = ACOES_DO_TRECHO[t.decisao || ""];
+  // Clique no cartão abre o painel só sem texto selecionado.
+  const abrirParecidos = (ev) => {
+    if (ev.target.closest("button,textarea,input,select,a") || ev.detail > 1) return;
+    if (temSelecao()) return;
+    escolher(t.trecho);
+  };
+  return el("section", { class: classe, "data-trecho": compacto ? null : t.trecho, onclick: compacto ? null : abrirParecidos },
+    el("span", { class: "rotulo-estado" + (classeRotulo ? " " + classeRotulo : "") }, rotulo),
     el("div", { class: "topo" },
       el("div", { class: "quem" },
         el("span", { class: "pequeno" }, (compacto ? id + " · " : "") + "Trecho " + t.numero + " de " + t.total + " · elemento " + t.codigo),
-        el("span", { class: "elemento" }, t.nome)),
+        el("span", { class: "elemento" }, t.nome),
+        compacto ? null : el("button", { type: "button", class: "ligacao", onclick: () => escolher(t.trecho) }, "Ver nas outras petições")),
       el("div", { class: "botoes" },
-        // "Desfazer" fica à esquerda: Aprovar e Reprovar nunca mudam de lugar.
-        // O espaço do Desfazer fica sempre reservado: nenhum botão muda de lugar.
-        el("button", { type: "button", class: "desfazer" + (t.decisao ? "" : " oculto"), disabled: !t.decisao, "aria-hidden": t.decisao ? null : "true", tabindex: t.decisao ? null : "-1", onclick: () => pedirDesfazer(t, rodada, id) }, t.decisao === "reprovo" ? "Desfazer reprovação" : "Desfazer aprovação"),
-        el("button", { type: "button", class: "bt a" + (t.decisao === "aprovo" ? " on" : ""), onclick: () => aoClicar(t, rodada, id, "a") }, "Aprovar"),
-        el("button", { type: "button", class: "bt r" + (aberto ? " on" : ""), onclick: () => aoClicar(t, rodada, id, "r") }, "Reprovar"))),
+        // Só as ações possíveis aparecem; o lugar de cada botão fica sempre reservado,
+        // para Aprovar e Reprovar nunca mudarem de lugar. Nenhum botão fica "aceso".
+        botao("desfazer", acoes.includes("desfazer"), () => pedirDesfazer(t, rodada, id), t.decisao === "reprovo" ? "Desfazer reprovação" : "Desfazer aprovação"),
+        botao("bt a", acoes.includes("aprovar"), () => aoClicar(t, rodada, id, "a"), "Aprovar"),
+        botao("bt r", acoes.includes("reprovar"), () => aoClicar(t, rodada, id, "r"), "Reprovar"))),
     estado.confirmando[k] && t.decisao ? el("div", { class: "confirmar", role: "alertdialog" },
       el("div", null, el("strong", null, t.decisao === "aprovo" ? "Desfazer a aprovação deste trecho?" : "Desfazer a reprovação deste trecho?"),
         " O trecho volta a “a revisar”. O motivo e a versão correta continuam no formulário."),
@@ -369,6 +401,10 @@ function cartao(t, rodada, id, compacto) {
         el("span", { class: "estado-salvo" + (estado.sujos[k] ? " sujo" : "") }, avisoSalvo())),
       el("div", { class: "situacao" }, "Salva ao clicar em Salvar correção ou ao sair do campo.")) : null,
     msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : "") }, msg.texto) : null);
+}
+
+function botao(classe, visivel, acao, texto) {
+  return el("button", { type: "button", class: classe + (visivel ? "" : " oculto"), disabled: !visivel, "aria-hidden": visivel ? null : "true", tabindex: visivel ? null : "-1", onclick: acao }, texto);
 }
 
 function passa(t) {
@@ -427,8 +463,12 @@ function desenharPeticao() {
 }
 
 async function escolher(trecho) {
+  if (estado.escolhido === trecho && estado.parecidos) return;  // nada muda: não redesenha
   await carregarParecidos(trecho);
-  desenhar();
+  // Só o painel e o destaque do cartão mudam: os cartões não são refeitos, e o texto
+  // selecionado neles continua selecionado.
+  for (const c of document.querySelectorAll("#trechos .cartao[data-trecho]")) c.classList.toggle("escolhido", c.dataset.trecho === trecho);
+  desenharParecidos();
 }
 
 function desenharParecidos() {
@@ -436,7 +476,7 @@ function desenharParecidos() {
   const lista = estado.parecidos;
   if (!lista || !estado.escolhido) {
     caixa.replaceChildren(el("div", { class: "titulo-caixa" }, "Mesmo trecho nas outras petições"),
-      el("div", { class: "pequeno", style: "font-size: 13px" }, "Clique num trecho para ver o mesmo elemento nas outras petições."));
+      el("div", { class: "pequeno", style: "font-size: 13px" }, "Clique num trecho, ou em “Ver nas outras petições”, para ver o mesmo elemento nas outras petições."));
     return;
   }
   const meu = lista.trechos.find((t) => t.trecho === estado.escolhido && t.id === estado.atual) || lista.trechos.find((t) => t.trecho === estado.escolhido);
@@ -475,7 +515,7 @@ function desenhar() {
 
 // --- sugestões de elemento (brief 037) ------------------------------------------------
 
-const SITUACAO = { pendente: "a validar", aprovada: "aprovada", recusada: "recusada" };
+const SITUACAO = { pendente: "A validar", aprovada: "Aprovada", recusada: "Recusada" };
 const CAMPOS_FICHA = [["nivel", "Nível"], ["presenca", "Presença"], ["peso", "Peso"], ["funcao", "Função"], ["onde_aparece", "Onde aparece"], ["fundamento", "Fundamento"], ["subelementos", "Subelementos"], ["consequencia", "Consequência da falta ou do erro"], ["erros_comuns", "Erros comuns"], ["ordem_tipica", "Ordem típica"]];
 
 async function validarSugestao(s, decisao) {
@@ -512,15 +552,18 @@ function cartaoSugestao(s) {
   const obs = el("textarea", { id: "obs-" + s.id, rows: "2", placeholder: "Opcional: por que aprova ou recusa", oninput: (ev) => { estado.observacoes[s.id] = ev.target.value; } });
   obs.value = estado.observacoes[s.id] !== undefined ? estado.observacoes[s.id] : (s.observacao || "");
   const msg = estado.mensagens[k];
+  const acoes = ACOES_DA_SUGESTAO[s.situacao];
+  const classeRotulo = s.situacao === "aprovada" ? " aprovado" : s.situacao === "recusada" ? " reprovado" : "";
   return el("section", { class: classe },
+    el("span", { class: "rotulo-estado" + classeRotulo }, SITUACAO[s.situacao]),
     el("div", { class: "topo" },
       el("div", { class: "quem" },
-        el("span", { class: "pequeno" }, "Sugestão " + s.id + " · " + SITUACAO[s.situacao] + " · bloco " + s.bloco),
+        el("span", { class: "pequeno" }, "Sugestão " + s.id + " · bloco " + s.bloco),
         acao),
       el("div", { class: "botoes" },
-        el("button", { type: "button", class: "desfazer" + (s.situacao === "pendente" ? " oculto" : ""), disabled: s.situacao === "pendente", "aria-hidden": s.situacao === "pendente" ? "true" : null, tabindex: s.situacao === "pendente" ? "-1" : null, onclick: () => { estado.confirmando[k] = true; desenhar(); } }, s.situacao === "recusada" ? "Desfazer recusa da sugestão" : "Desfazer aprovação da sugestão"),
-        el("button", { type: "button", class: "bt a" + (s.situacao === "aprovada" ? " on" : ""), onclick: () => aoValidar(s, "aprovar") }, "Aprovar sugestão"),
-        el("button", { type: "button", class: "bt r" + (s.situacao === "recusada" ? " on" : ""), onclick: () => aoValidar(s, "recusar") }, "Recusar sugestão"))),
+        botao("desfazer", acoes.includes("desfazer"), () => { estado.confirmando[k] = true; desenhar(); }, desfazerTexto),
+        botao("bt a", acoes.includes("aprovar"), () => aoValidar(s, "aprovar"), "Aprovar sugestão"),
+        botao("bt r", acoes.includes("recusar"), () => aoValidar(s, "recusar"), "Recusar sugestão"))),
     estado.confirmando[k] && s.situacao !== "pendente" ? el("div", { class: "confirmar", role: "alertdialog" },
       el("div", null, el("strong", null, desfazerTexto + "?"), " A sugestão volta a “a validar”" + (s.situacao === "aprovada" ? " e os trechos voltam a ficar sem elemento." : ".")),
       el("div", { class: "acoes" },

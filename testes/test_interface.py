@@ -344,3 +344,46 @@ def test_pagina_desfazer_so_pelo_botao_proprio(pagina: Pagina) -> None:
     # A confirmação é na própria página e diz que o texto escrito fica.
     assert "O motivo e a versão correta continuam no formulário." in html
     assert "window.confirm" not in html
+
+
+# Correções da página, decididas pelo responsável (2026-12-09) --------------
+
+
+def test_clique_no_cartao_nao_apaga_a_selecao(pagina: Pagina) -> None:
+    html = pagina.get("/")
+    # 1: com texto selecionado, o clique no cartão não abre o painel nem redesenha.
+    assert "function temSelecao()" in html
+    assert "window.getSelection()" in html
+    cartao = html.split("function cartao(", 1)[1].split("\nfunction ", 1)[0]
+    assert "if (temSelecao()) return;" in cartao
+    # O botão próprio faz o mesmo que o clique no cartão.
+    assert "Ver nas outras petições" in cartao and "escolher(t.trecho)" in cartao
+    # Nenhuma regra impede a seleção de texto, nem nos campos nem na ficha.
+    assert "user-select" not in html
+    # Um segundo clique no mesmo trecho não redesenha a página.
+    escolher = html.split("async function escolher(", 1)[1].split("\n}", 1)[0]
+    assert "estado.escolhido === trecho" in escolher
+
+
+def test_situacao_por_escrito_e_so_as_acoes_possiveis(pagina: Pagina) -> None:
+    html = pagina.get("/")
+    # 2: a situação por escrito no alto de cada cartão.
+    for situacao in ("A revisar", "Aprovado", "Reprovado", "Atualizado pelo agente"):
+        assert f'"{situacao}"' in html
+    assert 'class: "rotulo-estado' in html
+    # Só as ações possíveis em cada situação.
+    trecho = (
+        'ACOES_DO_TRECHO = { "": ["aprovar", "reprovar"], '
+        'aprovo: ["reprovar", "desfazer"], reprovo: ["aprovar", "desfazer"] }'
+    )
+    sugestao_ = (
+        'ACOES_DA_SUGESTAO = { pendente: ["aprovar", "recusar"], '
+        'aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] }'
+    )
+    assert trecho in html and sugestao_ in html
+    # Nenhum botão "aceso" indica estado.
+    assert ".bt.a.on" not in html and ".bt.r.on" not in html and '" on"' not in html
+    # De aprovado para reprovado: um clique em Reprovar abre os dois campos com o texto.
+    assert "Reprovar abre os dois campos, com o texto já escrito" in html
+    sugestao = html.split("function cartaoSugestao(", 1)[1].split("\n}", 1)[0]
+    assert "rotulo-estado" in sugestao and "ACOES_DA_SUGESTAO" in sugestao
