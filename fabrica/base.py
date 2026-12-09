@@ -23,6 +23,7 @@ o caso com desfecho gravado não é pedido de novo.
 
 from __future__ import annotations
 
+import json
 import random
 import re
 from collections.abc import Callable, Sequence
@@ -31,14 +32,23 @@ from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
-from fabrica import elementos, estruturas, revisao_trechos, sugestao_elemento
+from fabrica import (
+    atualizacao,
+    elementos,
+    estruturas,
+    revisao_trechos,
+    sugestao_elemento,
+    variantes,
+)
 from fabrica.comum.api_claude import RESPOSTAS, ApiClaude
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
     Acrescimo,
     CamposPadrao,
     CasoBase,
+    CasoCobertura,
     CasosBase,
+    CasosCobertura,
     CatalogoElementos,
     CatalogoTipos,
     Correcao,
@@ -62,6 +72,8 @@ from fabrica.comum.formatos import (
     ResultadoProgramaBase,
     TabelaNormas,
     TermosInequivocos,
+    VariantePedida,
+    VariantesDoCaso,
 )
 from fabrica.conferencia import citacoes, regras
 from fabrica.estado import Servicos
@@ -73,6 +85,8 @@ __all__ = [
     "Execucao",
     "Parada",
     "campos_fora",
+    "caso_por_id",
+    "cobrir_variantes",
     "conferir_peticao",
     "contexto",
     "itens_da_conferencia",
@@ -88,6 +102,7 @@ CAMPOS = "dados/base/campos_padrao.json"
 CATALOGO = "dados/catalogo/tipos.json"
 TABELA = "dados/normas/tabela_normas.json"
 TERMOS = "dados/conferencia/termos_inequivocos.json"
+COBERTURA = "casos_cobertura.json"  # brief 038: em saida/base/<rodada>/
 INSTRUCAO_REDACAO = "instrucoes/base_redacao.md"
 INSTRUCAO_CONFERENCIA = "instrucoes/base_conferencia.md"
 TAREFA_REDACAO = "base_redacao"
@@ -206,6 +221,26 @@ def ler_campos(arquivos: Arquivos) -> CamposPadrao:
     return arquivos.ler_json(CAMPOS, CamposPadrao)
 
 
+def casos_de_cobertura(arquivos: Arquivos, rodada: str) -> list[CasoCobertura]:
+    """Brief 038: os casos de cobertura de variante da rodada (fora de `casos_base.json`)."""
+    caminho = f"{PASTA}/{rodada}/{COBERTURA}"
+    if not arquivos.existe(caminho):
+        return []
+    return arquivos.ler_json(caminho, CasosCobertura).casos
+
+
+def caso_por_id(arquivos: Arquivos, caso: str) -> CasoBase:
+    """O caso de `casos_base.json` ou, o de cobertura, do `casos_cobertura.json` da rodada."""
+    achado = next((c for c in ler_casos(arquivos) if c.id == caso), None)
+    if achado is not None:
+        return achado
+    for caminho in arquivos.listar(PASTA, f"*/{COBERTURA}"):
+        for c in arquivos.ler_json(caminho, CasosCobertura).casos:
+            if c.caso.id == caso:
+                return c.caso
+    raise ErroBase(f"caso desconhecido: {caso}")
+
+
 # ---------------------------------------------------------------------------
 # Programa
 # ---------------------------------------------------------------------------
@@ -238,6 +273,7 @@ def _programa(
             ctx.mapa_do_tipo(caso.tipo),
             {e.id: ctx.banco.codigo_de(e) for e in oferecidos},  # brief 037
             ctx.catalogo_elementos,
+            variantes.ids(ctx.servicos.arquivos),  # brief 038
         )
     ]
     regras_ = _regras(
@@ -338,10 +374,36 @@ def _trecho(caso: CasoBase, ctx: _Contexto) -> str:
 
 
 def _fichas(caso: CasoBase, ctx: _Contexto) -> str:
-    return elementos.fichas_em_markdown(ctx.mapa_do_tipo(caso.tipo), ctx.catalogo_elementos)
+    return elementos.fichas_em_markdown(
+        ctx.mapa_do_tipo(caso.tipo),
+        ctx.catalogo_elementos,
+        variantes.todas(ctx.servicos.arquivos),  # brief 038
+    )
 
 
-def _oferecidos(caso: CasoBase, versao: int, ctx: _Contexto) -> list[ExemploElemento]:
+def _variantes_do_caso(caso: CasoBase, ctx: _Contexto) -> list[VariantePedida]:
+    """Brief 038: a variante pedida de cada elemento com variantes do tipo.
+
+    Gravada em `<id>_variantes.json` antes do primeiro pedido: a versão 2 e a retomada
+    pedem a mesma. O caso de cobertura pede a variante que veio cobrir.
+    """
+    arquivos = ctx.servicos.arquivos
+    caminho = f"{ctx.pasta}/{caso.id}_variantes.json"
+    if arquivos.existe(caminho):
+        return arquivos.ler_json(caminho, VariantesDoCaso).variantes_pedidas
+    forcadas = {
+        c.codigo: c.variante
+        for c in casos_de_cobertura(arquivos, ctx.rodada)
+        if c.caso.id == caso.id
+    }
+    pedidas = variantes.escolher(arquivos, caso.tipo, ctx.mapa_do_tipo(caso.tipo), forcadas)
+    arquivos.gravar_json(caminho, VariantesDoCaso(variantes_pedidas=pedidas))
+    return pedidas
+
+
+def _oferecidos(
+    caso: CasoBase, versao: int, ctx: _Contexto, pedidas: Sequence[VariantePedida] = ()
+) -> list[ExemploElemento]:
     """Os exemplos escolhidos no primeiro pedido do caso; a versão 2 recebe os mesmos.
 
     Gravados em `<id>_v<k>_oferecidos.json` antes do pedido: a retomada lê o arquivo e
@@ -353,7 +415,12 @@ def _oferecidos(caso: CasoBase, versao: int, ctx: _Contexto) -> list[ExemploElem
         ids = arquivos.ler_json(caminho, OferecidosBase).exemplos
     else:
         if versao == 1:
-            escolhidos = ctx.banco.escolher(caso.tipo, caso.materia, ctx.mapa_do_tipo(caso.tipo))
+            escolhidos = ctx.banco.escolher(
+                caso.tipo,
+                caso.materia,
+                ctx.mapa_do_tipo(caso.tipo),
+                {p.codigo: p.variante for p in pedidas},  # brief 038
+            )
             ids = [e.id for lista in escolhidos.values() for e in lista]
         else:
             primeiro = f"{ctx.pasta}/{caso.id}_v1_oferecidos.json"
@@ -372,6 +439,12 @@ def _banco_markdown(oferecidos: Sequence[ExemploElemento], ctx: _Contexto) -> st
 
 def _ficha(caso: CasoBase) -> str:
     return caso.model_dump_json(indent=2)
+
+
+def _ficha_da_redacao(caso: CasoBase, pedidas: Sequence[VariantePedida]) -> str:
+    """Brief 038: a ficha do pedido de redação leva as variantes pedidas."""
+    dados = {**caso.model_dump(), "variantes_pedidas": [p.model_dump() for p in pedidas]}
+    return json.dumps(dados, ensure_ascii=False, indent=2)
 
 
 def _estrutura_conferencia(caso: CasoBase, perguntas: Sequence[str], ctx: _Contexto) -> str:
@@ -470,13 +543,14 @@ def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> Desfecho
         estrutura += "\n" + orientacoes
     trecho = _trecho(caso, ctx)
     ficha = _ficha(caso)
+    pedidas = _variantes_do_caso(caso, ctx)  # brief 038
     for versao in range(1, VERSOES + 1):
-        oferecidos = _oferecidos(caso, versao, ctx)
+        oferecidos = _oferecidos(caso, versao, ctx, pedidas)
         partes = {
             "instrucoes": instrucao,
             "estrutura": estrutura,
             "trecho": trecho,
-            "ficha": ficha,
+            "ficha": _ficha_da_redacao(caso, pedidas),
             "conteudo": _banco_markdown(oferecidos, ctx),
         }
         if motivo is not None:
@@ -728,6 +802,7 @@ def _atualizar_banco(
             pai=base_.id if base_ is not None else None,
             versao_catalogo=elementos.VERSAO,
             criado_em=ctx.servicos.relogio(),
+            variante=parte.variante,  # brief 038
         )
         ctx.banco.gravar_exemplo(novo)
         _evento(ctx, caso, versao, novo.id, "criado")
@@ -798,6 +873,7 @@ def _relatorio(ctx: _Contexto, casos: Sequence[CasoBase], execucao: Execucao | N
         *(f"- {i}: `aprovadas/{i}.md`" for i in sortear(aprovados)),
         "",
         *_secao_banco(ctx, casos),
+        *variantes.cobertura_em_markdown(variantes.cobertura(arquivos)),  # brief 038
         *_secao_reprovadas(ctx, casos),
         *_secao_sugestoes(execucao),
     ]
@@ -1032,7 +1108,94 @@ def rodar(
         if desconhecidos or not escolhidos:
             raise ErroBase(f"caso desconhecido: {', '.join(desconhecidos) or '(nenhum)'}")
     casos = [c for c in todos if escolhidos is None or c.id in escolhidos]
-    return _rodar_casos(_contexto(rodada, servicos), casos, {}, avisar, todos)
+    cobertura = [c.caso for c in casos_de_cobertura(servicos.arquivos, rodada)]  # brief 038
+    return _rodar_casos(_contexto(rodada, servicos), casos, {}, avisar, [*todos, *cobertura])
+
+
+# ---------------------------------------------------------------------------
+# Cobertura das variantes (brief 038, seção 3)
+# ---------------------------------------------------------------------------
+
+
+def montar_cobertura(arquivos: Arquivos) -> list[CasoCobertura]:
+    """Um caso para cada combinação (elemento, variante, tipo) sem petição aprovada: a
+    cópia do caso aprovado do mesmo tipo com menos petições (no empate, o de menor id),
+    com o id `<id>-<variante>` e a variante pedida. Sem caso aprovado do tipo, nada."""
+    por_original: dict[str, int] = {}
+    for _, ficha in atualizacao.peticoes(arquivos):
+        original = ficha.id.split("-", 1)[0]
+        por_original[original] = por_original.get(original, 0) + 1
+    casos = ler_casos(arquivos)
+    novos: list[CasoCobertura] = []
+    for linha in variantes.cobertura(arquivos):
+        if not linha.falta:
+            continue
+        candidatos = [c for c in casos if c.tipo == linha.tipo and c.id in por_original]
+        if not candidatos:
+            continue
+        origem = min(candidatos, key=lambda c: (por_original[c.id], c.id))
+        por_original[origem.id] += 1
+        novos.append(
+            CasoCobertura(
+                caso=origem.model_copy(update={"id": f"{origem.id}-{linha.variante}"}),
+                codigo=linha.codigo,
+                variante=linha.variante,
+            )
+        )
+    return novos
+
+
+def _custo_de_cobertura(casos: Sequence[CasoCobertura], servicos: Servicos) -> int:
+    """Custo pessimista: as duas versões, com a redação e a conferência, pelo teto."""
+    arquivos = servicos.arquivos
+    catalogo = elementos.ler_catalogo_gravado(arquivos)
+    mapa = elementos.ler_mapa(arquivos)
+    todas = variantes.todas(arquivos)
+    custo = 0
+    for c in casos:
+        fichas = elementos.fichas_em_markdown(
+            elementos.mapa_do_tipo(mapa, c.caso.tipo), catalogo, todas
+        )
+        caso = c.caso.model_dump_json(indent=2)
+        redacao = arquivos.ler_texto(INSTRUCAO_REDACAO) + fichas + caso
+        conferencia = arquivos.ler_texto(INSTRUCAO_CONFERENCIA) + fichas + caso
+        custo += VERSOES * (
+            atualizacao.custo_previsto(servicos, TAREFA_REDACAO, redacao)
+            + atualizacao.custo_previsto(servicos, TAREFA_CONFERENCIA, conferencia)
+        )
+    return custo
+
+
+def cobrir_variantes(
+    rodada: str,
+    servicos: Servicos,
+    confirmar: Callable[[int, int], bool] = lambda casos, custo: True,
+    avisar: Callable[[str], None] = lambda linha: None,
+) -> Execucao | None:
+    """`base --rodada bNN --cobrir-variantes`: monta e roda os casos de cobertura.
+
+    Os casos ficam em `saida/base/<rodada>/casos_cobertura.json`, gravado uma vez, depois
+    da confirmação; a retomada roda os que ainda não têm desfecho. None: sem confirmação.
+    """
+    if not RODADA.match(rodada):
+        raise ErroBase(f"rodada {rodada!r}: começa com b e tem dois dígitos (b01, b02...)")
+    arquivos = servicos.arquivos
+    caminho = f"{PASTA}/{rodada}/{COBERTURA}"
+    gravados = arquivos.existe(caminho)
+    casos = casos_de_cobertura(arquivos, rodada) if gravados else montar_cobertura(arquivos)
+    pendentes = [
+        c for c in casos if not arquivos.existe(f"{PASTA}/{rodada}/{c.caso.id}_desfecho.json")
+    ]
+    if not pendentes:
+        return Execucao()
+    if not confirmar(len(pendentes), _custo_de_cobertura(pendentes, servicos)):
+        return None
+    if not gravados:
+        arquivos.gravar_json(caminho, CasosCobertura(casos=casos))
+    for c in pendentes:
+        avisar(f"{c.caso.id}: cobre {c.variante} em {c.caso.tipo}")
+    todos = [*ler_casos(arquivos), *(c.caso for c in casos)]
+    return _rodar_casos(_contexto(rodada, servicos), [c.caso for c in pendentes], {}, avisar, todos)
 
 
 def refazer(

@@ -32,6 +32,7 @@ from fabrica import (
     revisao_trechos,
     sugestao_elemento,
     teste_conferentes,
+    variantes,
 )
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude, ErroApi
@@ -374,19 +375,23 @@ def comando_testar(argumentos: Sequence[str], servicos: Servicos, ler_linha: Ler
 def comando_base(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
     """Escreve e confere a base de petições-modelo, fora da esteira (brief 032);
     `--reprovar` retira do banco os exemplos de uma peça reprovada (brief 033);
-    `--refazer` refaz as petições da lista "a refazer" numa rodada nova (brief 035)."""
+    `--refazer` refaz as petições da lista "a refazer" numa rodada nova (brief 035);
+    `--cobrir-variantes` monta e roda os casos que cobrem as variantes sem exemplo
+    (brief 038)."""
     refazer = "--refazer" in argumentos
-    resto = [a for a in argumentos if a != "--refazer"]
+    cobrir = "--cobrir-variantes" in argumentos
+    resto = [a for a in argumentos if a not in ("--refazer", "--cobrir-variantes")]
     opcoes = _opcoes(resto, ["--rodada", "--casos", "--reprovar", "--motivo"])
     uso = (
         "uso: python -m fabrica base --rodada bNN [--casos B01,B11]\n"
         '     python -m fabrica base --rodada bNN --reprovar B03 --motivo "texto do motivo"\n'
-        "     python -m fabrica base --rodada bNN --refazer"
+        "     python -m fabrica base --rodada bNN --refazer\n"
+        "     python -m fabrica base --rodada bNN --cobrir-variantes"
     )
     if opcoes is None or "--rodada" not in opcoes:
         print(uso, file=sys.stderr)
         return 2
-    if refazer and len(opcoes) > 1:
+    if (refazer or cobrir) and (len(opcoes) > 1 or (refazer and cobrir)):
         print(uso, file=sys.stderr)
         return 2
     if "--reprovar" in opcoes or "--motivo" in opcoes:
@@ -396,7 +401,21 @@ def comando_base(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLi
         return _reprovar_base(opcoes, servicos)
     casos = opcoes["--casos"].split(",") if "--casos" in opcoes else None
     try:
-        if refazer:
+        if cobrir:
+            coberta = base.cobrir_variantes(
+                opcoes["--rodada"],
+                servicos,
+                _confirmar_chamadas("base", "caso(s) a rodar", ler_linha),
+                avisar,
+            )
+            if coberta is None:
+                print("base: nada foi pedido.", file=sys.stderr)
+                return 1
+            if not coberta.desfechos and coberta.parada is None:
+                print("base: nenhuma variante a cobrir com caso aprovado do mesmo tipo.")
+                return 0
+            execucao = coberta
+        elif refazer:
             execucao = base.refazer(opcoes["--rodada"], servicos, avisar=avisar)
             if not execucao.desfechos and execucao.parada is None:
                 print("base: nenhuma petição a refazer.")
@@ -511,13 +530,80 @@ def _reprovar_base(opcoes: dict[str, str], servicos: Servicos) -> int:
     return 0
 
 
+def _confirmar_chamadas(
+    comando: str, o_que: str, ler_linha: LerLinha
+) -> Callable[[int, int], bool]:
+    """Brief 038: quantas chamadas (ou casos) e o custo estimado, e a confirmação."""
+
+    def confirmar(quantos: int, custo: int) -> bool:
+        dolares = custo / revisao_trechos.MILIONESIMOS_POR_DOLAR
+        print(f"{comando}: {quantos} {o_que}; custo estimado: US$ {dolares:.2f}.", flush=True)
+        return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
+
+    return confirmar
+
+
+def _variantes(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
+    """Brief 038: `--classificar-variantes --rodada bNN` e `--propor-variantes`."""
+    try:
+        if "--propor-variantes" in argumentos:
+            confirmar = _confirmar_chamadas("elementos", "chamada(s) à API", ler_linha)
+            feitas = variantes.propor_pendentes(servicos, confirmar, avisar)
+            if feitas is None:
+                print("elementos: nada foi pedido.", file=sys.stderr)
+                return 1
+            print(f"elementos: {len(feitas)} proposta(s) de variantes a validar na página.")
+            return 0
+        opcoes = _opcoes([a for a in argumentos if a != "--classificar-variantes"], ["--rodada"])
+        if opcoes is None or list(opcoes) != ["--rodada"]:
+            print(
+                "uso: python -m fabrica elementos --classificar-variantes --rodada bNN",
+                file=sys.stderr,
+            )
+            return 2
+        confirmar = _confirmar_chamadas("elementos", "chamada(s) à API", ler_linha)
+        classificadas = variantes.classificar_rodada(
+            opcoes["--rodada"], servicos, confirmar, avisar
+        )
+    except (variantes.ErroVariantes, revisao_trechos.ErroRevisao) as erro:
+        print(f"elementos recusado: {erro}", file=sys.stderr)
+        return 2
+    except revisao_trechos.Parada as parada:
+        print(
+            f"elementos parou ({parada.situacao}): rode o mesmo comando de novo para retomar.",
+            file=sys.stderr,
+        )
+        return 1
+    except ErroApi as erro:
+        print(f"elementos parou: {erro}", file=sys.stderr)
+        return 2
+    if classificadas is None:
+        print("elementos: nada foi pedido.", file=sys.stderr)
+        return 1
+    print(
+        f"elementos: {len(classificadas.atribuidas)} parte(s) classificada(s); "
+        f"{len(classificadas.sem_variante)} sem variante (escolha na página)."
+    )
+    return 0
+
+
 def comando_elementos(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
     """Importa o catálogo de elementos v7 para `dados/elementos/` (brief 033);
-    `--sugerir --rodada bNN` pede as sugestões de elemento da rodada (brief 037)."""
+    `--sugerir --rodada bNN` pede as sugestões de elemento da rodada (brief 037);
+    `--classificar-variantes --rodada bNN` e `--propor-variantes` (brief 038)."""
     uso = (
         "uso: python -m fabrica elementos --importar <caminho do catálogo .md>\n"
-        "     python -m fabrica elementos --sugerir --rodada bNN"
+        "     python -m fabrica elementos --sugerir --rodada bNN\n"
+        "     python -m fabrica elementos --classificar-variantes --rodada bNN\n"
+        "     python -m fabrica elementos --propor-variantes"
     )
+    if "--propor-variantes" in argumentos:
+        if list(argumentos) != ["--propor-variantes"]:
+            print(uso, file=sys.stderr)
+            return 2
+        return _variantes(argumentos, servicos, ler_linha)
+    if "--classificar-variantes" in argumentos:
+        return _variantes(argumentos, servicos, ler_linha)
     if "--sugerir" in argumentos:
         opcoes = _opcoes([a for a in argumentos if a != "--sugerir"], ["--rodada"])
         if opcoes is None or list(opcoes) != ["--rodada"]:

@@ -18,6 +18,6 @@ Itens:
 - campos_padrao: todo dado de identificação está como campo padrão?
 - tese_serve_aos_fatos: a tese do caso serve para os fatos de exemplo da peça?
 - descricao_de_uso: quando_usar, quando_nao_usar e fatos_a_substituir descrevem a peça corretamente?
-- elementos: cada parte marcada cumpre a função da ficha do elemento, contém os subelementos que o caso exige e não comete um dos erros comuns da ficha?
+- elementos: cada parte marcada cumpre a função da ficha do elemento, contém os subelementos que o caso exige e não comete um dos erros comuns da ficha? Na parte com variante, a variante usada combina com o caso e com os pedidos? (Por exemplo, pedido de levantamento de valores com procuração só de poderes gerais não passa.)
 
 Responda também cada pergunta de citação recebida, com passa se a citação se refere a dispositivo do trecho da tabela e sustenta o que a peça afirma.

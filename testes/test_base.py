@@ -97,11 +97,23 @@ def sem_marcas(peticao: str) -> str:
     )
 
 
+# Brief 038: a C04 tem variantes; a redação falsa marca a variante (por padrão, a geral).
+C04_SEM_VARIANTE = "<!-- elemento: C04 -->"
+
+
+def com_variante(peticao: str, variante: str | None) -> str:
+    if variante is None:
+        return peticao
+    return peticao.replace(C04_SEM_VARIANTE, f"<!-- elemento: C04 | variante: {variante} -->")
+
+
 def resposta_redacao(
-    peticao: str = PETICAO_OK, recusas: list[dict[str, str]] | None = None
+    peticao: str = PETICAO_OK,
+    recusas: list[dict[str, str]] | None = None,
+    variante: str | None = "C04-gerais",
 ) -> dict[str, Any]:
     return {
-        "peticao": peticao,
+        "peticao": com_variante(peticao, variante),
         "quando_usar": "Inscrição por dívida que o autor nunca contraiu.",
         "quando_nao_usar": "Dívida reconhecida pelo autor.",
         "fatos_a_substituir": ["valor da inscrição", "data da consulta"],
@@ -110,15 +122,26 @@ def resposta_redacao(
     }
 
 
-def _caso_do_pedido(argumentos: dict[str, Any]) -> CasoBase:
+def _ficha_do_pedido(argumentos: dict[str, Any]) -> dict[str, Any]:
     for bloco in argumentos["messages"][0]["content"]:
         try:
             lido = json.loads(bloco["text"])
         except ValueError:
             continue
         if isinstance(lido, dict) and "situacao_de_fato" in lido:
-            return CasoBase.model_validate_json(bloco["text"])
+            return lido
     raise AssertionError("pedido sem a ficha do caso")
+
+
+def _caso_do_pedido(argumentos: dict[str, Any]) -> CasoBase:
+    lido = dict(_ficha_do_pedido(argumentos))
+    lido.pop("variantes_pedidas", None)  # brief 038: só no pedido de redação
+    return CasoBase.model_validate_json(json.dumps(lido, ensure_ascii=False))
+
+
+def _variante_pedida(argumentos: dict[str, Any]) -> str | None:
+    pedidas = _ficha_do_pedido(argumentos).get("variantes_pedidas") or []
+    return next((v["variante"] for v in pedidas if v["codigo"] == "C04"), None)
 
 
 def resposta_conferencia(
@@ -211,10 +234,48 @@ def texto(dados: dict[str, Any], parada: str = "end_turn") -> Resposta:
 
 
 def redacao_do_tipo() -> Resposta:
-    """A petição marcada do tipo do caso pedido."""
+    """A petição marcada do tipo do caso pedido, com a variante pedida (brief 038)."""
     return lambda argumentos: mensagem(
-        json.dumps(resposta_redacao(PETICOES[_caso_do_pedido(argumentos).tipo]), ensure_ascii=False)
+        json.dumps(
+            resposta_redacao(
+                PETICOES[_caso_do_pedido(argumentos).tipo], variante=_variante_pedida(argumentos)
+            ),
+            ensure_ascii=False,
+        )
     )
+
+
+def classificacao_de_variante_padrao() -> Resposta:
+    """Brief 038: a primeira variante listada no pedido de classificação."""
+
+    def responder(argumentos: dict[str, Any]) -> Any:
+        textos = " ".join(b["text"] for b in argumentos["messages"][0]["content"])
+        primeira = re.search(r"`([CDEGHIJK]\d{2}-[a-z0-9]+)`", textos)
+        variante = primeira.group(1) if primeira else ""
+        return mensagem(json.dumps({"variante": variante, "justificativa": "Pelo texto."}))
+
+    return responder
+
+
+def proposta_de_variantes_padrao() -> Resposta:
+    """Brief 038: duas variantes do elemento do pedido."""
+
+    def responder(argumentos: dict[str, Any]) -> Any:
+        textos = " ".join(b["text"] for b in argumentos["messages"][0]["content"])
+        achado = re.search(r"### ([CDEGHIJK]\d{2}) — ", textos)
+        codigo = achado.group(1) if achado else "C11"
+        variantes = [
+            {
+                "id": f"{codigo}-{nome}",
+                "nome": nome,
+                "descricao": f"Variante {nome}.",
+                "quando_usar": f"Quando for {nome}.",
+            }
+            for nome in ("um", "dois")
+        ]
+        return mensagem(json.dumps({"variantes": variantes}, ensure_ascii=False))
+
+    return responder
 
 
 def conferencia(**opcoes: Any) -> Resposta:
@@ -240,6 +301,8 @@ class ApiDeTeste(ComFluxo):
         self.classificacoes: list[Resposta] = []  # brief 035
         self.atualizacoes: list[Resposta] = []  # brief 036
         self.sugestoes: list[Resposta] = []  # brief 037
+        self.variantes: list[Resposta] = []  # brief 038: classificação de variante
+        self.propostas: list[Resposta] = []  # brief 038: proposta de variantes
         self.enviados: list[dict[str, Any]] = []
         self.messages = self
 
@@ -254,6 +317,10 @@ class ApiDeTeste(ComFluxo):
             fila, padrao = self.atualizacoes, texto(ATUALIZACAO_PADRAO)
         elif "sugestoes_de_elemento" in propriedades:
             fila, padrao = self.sugestoes, sugestao_padrao()
+        elif "variantes" in propriedades:
+            fila, padrao = self.propostas, proposta_de_variantes_padrao()
+        elif "variante" in propriedades:
+            fila, padrao = self.variantes, classificacao_de_variante_padrao()
         else:
             fila, padrao = self.conferencias, conferencia()
         responder = fila.pop(0) if fila else padrao
@@ -371,7 +438,8 @@ def test_caso_aprovado_na_primeira_versao(amb: Ambiente) -> None:
     assert gravada == f"{MARCA}\n\n{sem_marcas(PETICAO_OK)}"
     assert gravada.splitlines()[0] == MARCA
     marcada = (pasta / "aprovadas" / "B01_marcada.md").read_text("utf-8")
-    assert marcada == f"{MARCA}\n\n{PETICAO_OK}"
+    # Brief 038: a redação marca a variante pedida do elemento com variantes.
+    assert marcada == f"{MARCA}\n\n{com_variante(PETICAO_OK, 'C04-gerais')}"
     ficha = FichaEscolha.model_validate_json(
         (pasta / "aprovadas" / "B01_ficha_escolha.json").read_text("utf-8")
     )
@@ -422,7 +490,8 @@ def test_pedido_de_redacao_traz_as_partes(amb: Ambiente) -> None:
         "ficha",
         "conteudo",
     ]
-    assert json.loads(_parte(conferencia_, "conteudo") or "")["peticao"] == PETICAO_OK
+    peticao = json.loads(_parte(conferencia_, "conteudo") or "")["peticao"]
+    assert peticao == com_variante(PETICAO_OK, "C04-gerais")  # brief 038
 
 
 # 3 ------------------------------------------------------------------------

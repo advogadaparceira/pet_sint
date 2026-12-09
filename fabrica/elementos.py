@@ -34,6 +34,7 @@ from fabrica.comum.formatos import (
     ExemploElemento,
     MapaTipo,
     MapaTipos,
+    VarianteElemento,
 )
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "ErroCatalogo",
     "Parte",
     "banco_em_markdown",
+    "variantes_em_markdown",
     "codigos_dos_blocos",
     "conferir_marcadores",
     "faixas",
@@ -89,7 +91,8 @@ _FICHA = re.compile(
     r"^\*\*([CDEGHIJK]\d{2})\. (.+?)\*\* · nível (\d) · (.+?) · peso (ALTO|MÉDIO|BAIXO)\s*$"
 )
 _CAMPO = re.compile(r"^- ([^:]+): (.*)$")
-_MARCADOR = re.compile(r"^<!-- elemento: (\S+?)(?: \| base: (\S+))? -->$")
+# Brief 038: `<!-- elemento: C04 | variante: C04-especiais | base: … -->`.
+_MARCADOR = re.compile(r"^<!-- elemento: (\S+?)(?: \| variante: (\S+?))?(?: \| base: (\S+))? -->$")
 _TITULO = re.compile(r"^## (.*)$")
 
 
@@ -265,8 +268,29 @@ def ficha_do_elemento(codigo: str, catalogo: CatalogoElementos) -> str:
     return "\n".join(_ficha_markdown(elemento))
 
 
-def fichas_em_markdown(mapa_tipo: MapaTipo, catalogo: CatalogoElementos) -> str:
-    """As fichas do tipo, para o pedido de redação e o de conferência."""
+def variantes_em_markdown(codigo: str, lista: Sequence[VarianteElemento]) -> list[str]:
+    """Brief 038: as variantes de um elemento, com a descrição e o "quando usar"."""
+    if not lista:
+        return []
+    linhas = [
+        f"Variantes de {codigo} (marque a usada: <!-- elemento: {codigo} | variante: ID -->):",
+        "",
+    ]
+    for v in lista:
+        linhas += [
+            f"- `{v.id}` — {v.nome}: {v.descricao} Quando usar: {v.quando_usar}",
+        ]
+    return [*linhas, ""]
+
+
+def fichas_em_markdown(
+    mapa_tipo: MapaTipo,
+    catalogo: CatalogoElementos,
+    variantes: Mapping[str, Sequence[VarianteElemento]] | None = None,
+) -> str:
+    """As fichas do tipo, para o pedido de redação e o de conferência; brief 038: com as
+    variantes de cada elemento que as tem."""
+    variantes = variantes or {}
     por_codigo = {e.codigo: e for e in catalogo.elementos}
     linhas = [
         f"## Elementos do catálogo (versão {VERSAO})",
@@ -280,6 +304,7 @@ def fichas_em_markdown(mapa_tipo: MapaTipo, catalogo: CatalogoElementos) -> str:
     ]
     for codigo in codigos_dos_blocos(mapa_tipo):
         linhas += _ficha_markdown(por_codigo[codigo])
+        linhas += variantes_em_markdown(codigo, variantes.get(codigo, []))
     if mapa_tipo.peca_inteira:
         linhas += ["## Elementos que valem para a peça inteira (não marcar)", ""]
         for codigo in mapa_tipo.peca_inteira:
@@ -300,6 +325,7 @@ class Parte:
     base: str | None
     bloco_titulo: str
     texto: str
+    variante: str | None = None  # brief 038
 
 
 def _aparar(linhas: list[str]) -> str:
@@ -316,20 +342,21 @@ def ler_marcadores(peticao: str) -> list[Parte]:
     nem linha em branco volta como parte sem código."""
     partes: list[Parte] = []
     titulo = ""
-    atual: tuple[str, str | None, str] | None = None
+    atual: tuple[str, str | None, str, str | None] | None = None
     linhas: list[str] = []
     antes: list[str] = []
 
     def fechar() -> None:
         if atual is not None:
-            partes.append(Parte(atual[0], atual[1], atual[2], _aparar(linhas)))
+            partes.append(Parte(atual[0], atual[1], atual[2], _aparar(linhas), atual[3]))
 
     for linha in peticao.split("\n"):
         marcador = _MARCADOR.match(linha)
         cabecalho = _TITULO.match(linha)
         if marcador:
             fechar()
-            atual, linhas = (marcador.group(1), marcador.group(2), titulo), []
+            atual = (marcador.group(1), marcador.group(3), titulo, marcador.group(2))
+            linhas = []
         elif cabecalho:
             fechar()
             atual, linhas = None, []
@@ -373,10 +400,14 @@ def conferir_marcadores(
     mapa_tipo: MapaTipo,
     oferecidos: Mapping[str, str],
     catalogo: CatalogoElementos,
+    variantes: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
     """As divergências de marcação, uma frase cada (decisão 8 do brief 033).
 
-    `oferecidos`: id do exemplo oferecido no pedido → código dele.
+    `oferecidos`: id do exemplo oferecido no pedido → código dele. `variantes` (brief
+    038): código → ids das variantes; com ele, a parte de elemento com variantes precisa
+    de uma variante que exista, e a de elemento sem variantes não pode ter variante.
+    Variante diferente da pedida não é divergência.
     """
     no_catalogo = {e.codigo for e in catalogo.elementos}
     uniao = set(codigos_dos_blocos(mapa_tipo))
@@ -393,6 +424,8 @@ def conferir_marcadores(
             divergencias.append(f"código {codigo} fora do catálogo")
         elif codigo not in uniao:
             divergencias.append(f"código {codigo} fora dos blocos do tipo {mapa_tipo.tipo}")
+        if variantes is not None:
+            divergencias += _divergencias_de_variante(parte, variantes)
         if parte.base is not None:
             if parte.base not in oferecidos:
                 divergencias.append(f"base {parte.base} não foi oferecida neste pedido")
@@ -405,6 +438,20 @@ def conferir_marcadores(
         if codigo not in marcados:
             divergencias.append(f"elemento obrigatório {codigo} sem parte marcada")
     return divergencias
+
+
+def _divergencias_de_variante(parte: Parte, variantes: Mapping[str, Sequence[str]]) -> list[str]:
+    codigo = parte.codigo or ""
+    ids = variantes.get(codigo, [])
+    if not ids:
+        if parte.variante is not None:
+            return [f"variante {parte.variante} em elemento sem variantes"]
+        return []
+    if parte.variante is None:
+        return [f"elemento {codigo} sem variante"]
+    if parte.variante not in ids:
+        return [f"variante {parte.variante} não existe para {codigo}"]
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -477,6 +524,24 @@ class Banco:
         codigo = exemplo.codigo if isinstance(exemplo, ExemploElemento) else codigo_do_exemplo(id_)
         return self.atribuicoes().get(id_, codigo)
 
+    def variantes(self) -> dict[str, str]:
+        """Brief 038: exemplo → a variante dada pela classificação ou pelo responsável
+        (o último evento vale)."""
+        dadas: dict[str, str] = {}
+        for e in self.eventos():
+            if e.evento in ("variante_atribuida", "variante_corrigida_pelo_responsavel") and e.item:
+                dadas[e.exemplo] = e.item
+        return dadas
+
+    def variante_de(self, exemplo: str | ExemploElemento) -> str | None:
+        """A variante que vale para o exemplo: a dos eventos; senão a do marcador."""
+        id_ = exemplo if isinstance(exemplo, str) else exemplo.id
+        dada = self.variantes().get(id_)
+        if dada is not None:
+            return dada
+        lido = self.exemplo(id_) if isinstance(exemplo, str) else exemplo
+        return lido.variante if lido is not None else None
+
     def exemplo(self, id_: str) -> ExemploElemento | None:
         caminho = self.caminho(id_)
         if not self.arquivos.existe(caminho):
@@ -527,16 +592,23 @@ class Banco:
         return self.historicos().get(id_, Historico(0, 0, 0, False))
 
     def escolher(
-        self, tipo: str, materia: str, mapa_tipo: MapaTipo
+        self,
+        tipo: str,
+        materia: str,
+        mapa_tipo: MapaTipo,
+        variantes_pedidas: Mapping[str, str] | None = None,
     ) -> dict[str, list[ExemploElemento]]:
         """Até 2 exemplos por código da união dos blocos do tipo (sem `sem_codigo`).
 
-        Brief 035: o aprovado pelo responsável vem antes de todos os outros.
+        Brief 035: o aprovado pelo responsável vem antes de todos os outros. Brief 038:
+        do código com variante pedida, só exemplos da mesma variante.
         """
         historicos = self.historicos()
         vazio = Historico(0, 0, 0, False)
         exemplos = self.exemplos()
         atribuidos = self.atribuicoes()  # brief 037
+        pedidas = variantes_pedidas or {}
+        dadas = self.variantes()
         escolhidos: dict[str, list[ExemploElemento]] = {}
         for codigo in codigos_dos_blocos(mapa_tipo):
             candidatos = [
@@ -545,6 +617,7 @@ class Banco:
                 if e.tipo == tipo
                 and atribuidos.get(e.id, e.codigo) == codigo
                 and historicos.get(e.id, vazio).oferecido
+                and (codigo not in pedidas or dadas.get(e.id, e.variante) == pedidas[codigo])
             ]
             candidatos.sort(
                 key=lambda e: (
@@ -577,11 +650,13 @@ def banco_em_markdown(
         linhas += [f"### {codigo} — {nomes.get(codigo, codigo)}", ""]
         for e in lista:
             h = historicos.get(e.id, vazio)
+            variante = banco.variante_de(e)  # brief 038
             linhas += [
                 f"#### {e.id}" + (f" — {MODELO_APROVADO}" if h.aprovado else ""),
                 "",
                 f"matéria: {e.materia}; tese: {e.tese}; usos aceitos: {h.usos_aceitos}; "
-                f"erros apontados: {h.erros_apontados}",
+                f"erros apontados: {h.erros_apontados}"
+                + (f"; variante: {variante}" if variante else ""),
                 "",
                 e.texto,
                 "",

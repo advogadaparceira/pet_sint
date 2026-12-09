@@ -132,8 +132,15 @@ def blocos_atuais(
     return versao, lista
 
 
-def trocar_parte(marcada: str, parte: int, codigo: str, novo_id: str, texto: str) -> str:
-    """A petição com o texto da parte `parte` (posição em `ler_marcadores`) trocado."""
+def trocar_parte(
+    marcada: str, parte: int, codigo: str, novo_id: str, texto: str, variante: str | None = None
+) -> str:
+    """A petição com o texto da parte `parte` (posição em `ler_marcadores`) trocado.
+
+    Brief 038: o marcador leva a variante da parte (a que vale no banco, pela
+    classificação ou pela troca do responsável; senão a do marcador antigo); a versão
+    correta de uma variante não converte o trecho em outra.
+    """
     partes = elementos.ler_marcadores(marcada)
     deslocamento = 1 if partes and partes[0].codigo is None else 0
     inicio, fim = elementos.faixas(marcada)[parte - 1 - deslocamento]
@@ -144,7 +151,9 @@ def trocar_parte(marcada: str, parte: int, codigo: str, novo_id: str, texto: str
     # O marcador mantém o código da parte (brief 037: o código validado de um trecho
     # sem elemento vale pelo banco, e a estrutura da petição não muda).
     marcador = partes[parte - 1].codigo or codigo
-    novo = [f"<!-- elemento: {marcador} | base: {novo_id} -->"]
+    variante = variante or partes[parte - 1].variante
+    meio = f" | variante: {variante}" if variante else ""
+    novo = [f"<!-- elemento: {marcador}{meio} | base: {novo_id} -->"]
     novo += [""] * antes + texto.strip("\n").split("\n") + [""] * depois
     return "\n".join(linhas[:inicio] + novo + linhas[fim:])
 
@@ -208,7 +217,7 @@ def _trocar(
     """A petição nova (em memória) e o exemplo novo (ainda não gravado)."""
     numero = versao.numero + 1
     novo_id = f"{bloco.codigo}_{rodada}r{numero}_{ficha.id}_{bloco.parte}"
-    nova = trocar_parte(versao.marcada, bloco.parte, bloco.codigo, novo_id, texto)
+    nova = trocar_parte(versao.marcada, bloco.parte, bloco.codigo, novo_id, texto, bloco.variante)
     parte = elementos.ler_marcadores(nova)[bloco.parte - 1]
     exemplo = ExemploElemento(
         id=novo_id,
@@ -225,6 +234,7 @@ def _trocar(
         pai=bloco.trecho,
         versao_catalogo=elementos.VERSAO,
         criado_em=servicos.relogio(),
+        variante=parte.variante,  # brief 038
     )
     return nova, exemplo
 
@@ -328,6 +338,9 @@ class Origem:
     tipo_peca: str
     correcao: Correcao | None
     versao: OrigemVersao | None
+    # Brief 038: só os trechos desta variante (versão correta, ou correção de alcance
+    # `variante`); None: todas as variantes.
+    variante: str | None = None
 
 
 @dataclass(frozen=True)
@@ -355,15 +368,26 @@ def pendentes(arquivos: Arquivos) -> list[Origem]:
     """As origens com trechos ainda não olhados, na ordem de criação."""
     feitas = _concluidas(arquivos)
     lista = [
-        Origem(c.id, c.rodada, c.caso, c.codigo, c.tipo_peca, c, None)
+        Origem(
+            c.id,
+            c.rodada,
+            c.caso,
+            c.codigo,
+            c.tipo_peca,
+            c,
+            None,
+            c.variante if c.classificada.alcance == "variante" else None,
+        )
         for c in revisao_trechos.ler_correcoes(arquivos)
         if c.id not in feitas
     ]
+    banco = elementos.Banco(arquivos)
     for v in _versoes_corretas(arquivos):
         if v.causa not in feitas:
             tipo = _ficha(arquivos, v.rodada, v.caso).tipo
             codigo = elementos.codigo_do_exemplo(v.trecho_novo)
-            lista.append(Origem(v.causa, v.rodada, v.caso, codigo, tipo, None, v))
+            variante = banco.variante_de(v.trecho_novo)  # brief 038: modelo daquela variante
+            lista.append(Origem(v.causa, v.rodada, v.caso, codigo, tipo, None, v, variante))
     return lista
 
 
@@ -389,7 +413,7 @@ def _do_mesmo_elemento(codigo: str, tipo_peca: str, alvo: Alvo) -> bool:
 def _violado(correcao: Correcao, alvo: Alvo) -> bool:
     """A regra do programa acha a violação neste trecho (sem custo de IA)."""
     regra = correcao.classificada
-    if regra.alcance == "elemento" and not _do_mesmo_elemento(
+    if regra.alcance in ("elemento", "variante") and not _do_mesmo_elemento(
         correcao.codigo, correcao.tipo_peca, alvo
     ):
         return False
@@ -397,13 +421,15 @@ def _violado(correcao: Correcao, alvo: Alvo) -> bool:
         return False
     if regra.padrao_proibido:
         return revisao_trechos._procurar(regra.padrao_proibido, alvo.bloco.texto) is not None
-    if regra.formula_obrigatoria and regra.alcance == "elemento":
+    if regra.formula_obrigatoria and regra.alcance in ("elemento", "variante"):
         linha = revisao_trechos._primeira_linha(alvo.bloco.texto)
         return not revisao_trechos._contem(linha, regra.formula_obrigatoria)
     return False  # fórmula da petição inteira: não se acha num trecho
 
 
 def _no_alcance(origem: Origem, alvo: Alvo) -> bool:
+    if origem.variante is not None and alvo.bloco.variante != origem.variante:
+        return False  # brief 038: só a mesma variante
     c = origem.correcao
     if c is None:  # versão correta: o mesmo elemento, em todos os tipos de peça
         return _do_mesmo_elemento(origem.codigo, origem.tipo_peca, alvo)
@@ -499,7 +525,7 @@ def _estrutura(origem: Origem, ficha: FichaEscolha, servicos: Servicos) -> str:
 
 
 def _caso(arquivos: Arquivos, caso: str) -> CasoBase:
-    return next(c for c in base.ler_casos(arquivos) if c.id == caso)
+    return base.caso_por_id(arquivos, caso)
 
 
 def _conteudo(origem: Origem, alvo: Alvo, marcada: str, servicos: Servicos) -> str:

@@ -81,6 +81,16 @@ modelo = "opus"   # brief 037, seção 1
 esforco = "medium"   # brief 037, seção 1
 teto_saida_tokens = 8000   # brief 037, seção 1
 
+[tarefas.classificar_variante]
+modelo = "opus"   # brief 038, seção 4
+esforco = "low"   # brief 038, seção 4
+teto_saida_tokens = 2000   # brief 038, seção 4
+
+[tarefas.propor_variantes]
+modelo = "opus"   # brief 038, seção 5
+esforco = "medium"   # brief 038, seção 5
+teto_saida_tokens = 6000   # brief 038, seção 5
+
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
 esperas_novas_tentativas_segundos = [30, 120, 480]   # §7.1: 30 s, 2 min, 8 min

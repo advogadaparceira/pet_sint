@@ -40,7 +40,7 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from fabrica import atualizacao, elementos
+from fabrica import atualizacao, elementos, variantes
 from fabrica.comum.api_claude import RESPOSTAS, ApiClaude
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -104,7 +104,7 @@ _DECISAO = "Decisão:"
 _MOTIVO = "Motivo:"
 _VERSAO = "Versão correta:"  # brief 036
 ATUALIZADO = "atualizado pelo agente"  # brief 036: no título do trecho trocado
-CASO = re.compile(r"^B\d{2}$")
+CASO = re.compile(r"^B\d{2}(-[CDEGHIJK]\d{2}-[a-z0-9]+)?$")  # brief 038: caso de cobertura
 # Linhas que quebrariam o formulário ou as partes da petição (brief 036).
 _LINHA_PROIBIDA = re.compile(r"^(## |<!--|### Trecho |Decisão:|Motivo:|Versão correta:)")
 _BLOCO = re.compile(r"^### Trecho (\d+) de (\d+) — .*<!-- trecho: (\S+) -->\s*$")
@@ -160,6 +160,7 @@ def _vale_para(correcao: Correcao, tipo: str, mapa_tipo: MapaTipo) -> bool:
         return True
     if alcance == "tipo_de_peca" or correcao.codigo == elementos.SEM_CODIGO:
         return correcao.tipo_peca == tipo
+    # Elemento ou variante (brief 038): vale onde o elemento aparece.
     return correcao.codigo in elementos.codigos_dos_blocos(mapa_tipo)
 
 
@@ -215,17 +216,26 @@ def violacoes(
     """O que as regras do programa do alcance acham na petição: (correção, trecho achado).
 
     O padrão proibido procura no texto sem marcadores, ou só nas partes do elemento
-    quando o alcance é `elemento`. A fórmula obrigatória de alcance `elemento` é
-    conferida na primeira linha não vazia de cada parte daquele elemento; a de outro
-    alcance, no texto inteiro.
+    quando o alcance é `elemento` (brief 038: só nas da variante, quando é `variante`).
+    A fórmula obrigatória de alcance `elemento` ou `variante` é conferida na primeira
+    linha não vazia de cada parte; a de outro alcance, no texto inteiro.
     """
     partes = elementos.ler_marcadores(peticao_marcada)
     limpo = elementos.sem_marcadores(peticao_marcada)
     achadas: list[tuple[Correcao, str]] = []
     for c in do_alcance(correcoes, tipo, mapa_tipo, "regra_do_programa"):
         regra = c.classificada
-        do_elemento = regra.alcance == "elemento"
-        textos = [p.texto for p in partes if p.codigo == c.codigo] if do_elemento else [limpo]
+        do_elemento = regra.alcance in ("elemento", "variante")
+        textos = (
+            [
+                p.texto
+                for p in partes
+                if p.codigo == c.codigo
+                and (regra.alcance != "variante" or p.variante == c.variante)
+            ]
+            if do_elemento
+            else [limpo]
+        )
         if regra.padrao_proibido:
             achado = next(
                 (a for t in textos if (a := _procurar(regra.padrao_proibido, t)) is not None),
@@ -244,12 +254,17 @@ def violacoes(
     return achadas
 
 
-def _violacao_no_exemplo(c: Correcao, exemplo: ExemploElemento) -> str | None:
-    """A regra no trecho do banco: o padrão no alcance; a fórmula só a de elemento."""
+def _violacao_no_exemplo(
+    c: Correcao, exemplo: ExemploElemento, variante: str | None = None
+) -> str | None:
+    """A regra no trecho do banco: o padrão no alcance; a fórmula só a de elemento ou de
+    variante. `variante`: a do exemplo (brief 038)."""
     regra = c.classificada
     if regra.tipo != "regra_do_programa":
         return None
-    if regra.alcance == "elemento" and exemplo.codigo != c.codigo:
+    if regra.alcance in ("elemento", "variante") and exemplo.codigo != c.codigo:
+        return None
+    if regra.alcance == "variante" and variante != c.variante:
         return None
     if regra.alcance == "elemento" and c.codigo == elementos.SEM_CODIGO:
         if exemplo.tipo != c.tipo_peca:
@@ -260,7 +275,7 @@ def _violacao_no_exemplo(c: Correcao, exemplo: ExemploElemento) -> str | None:
         achado = _procurar(regra.padrao_proibido, exemplo.texto)
         if achado is not None:
             return achado
-    if regra.formula_obrigatoria and regra.alcance == "elemento":
+    if regra.formula_obrigatoria and regra.alcance in ("elemento", "variante"):
         linha = _primeira_linha(exemplo.texto)
         if not _contem(linha, regra.formula_obrigatoria):
             return linha
@@ -293,7 +308,7 @@ def _insegura(
 
     def tem(exemplo: ExemploElemento) -> bool:
         alvo = exemplo.texto
-        if regra.alcance == "elemento":
+        if regra.alcance in ("elemento", "variante"):
             alvo = _primeira_linha(alvo)
         return _contem(alvo, formula)
 
@@ -369,6 +384,7 @@ class Bloco:
     codigo: str
     texto: str
     parte: int = 0  # brief 036: a posição da parte em `ler_marcadores`
+    variante: str | None = None  # brief 038: a do banco (classificação, troca) ou a do marcador
 
 
 def blocos(
@@ -386,20 +402,31 @@ def blocos(
     """
     trocados = trocados or {}
     atribuidos = banco.atribuicoes()  # brief 037: o código validado pelo responsável
-    lidos: list[tuple[str, str, str, int]] = []
+    dadas = banco.variantes()  # brief 038: a variante da classificação ou da troca
+    lidos: list[tuple[str, str, str, int, str | None]] = []
     for n, parte in enumerate(elementos.ler_marcadores(marcada), start=1):
         if parte.codigo is None:
             continue
         criado = f"{parte.codigo}_{rodada}_{caso}_{n}"
-        if n in trocados and banco.exemplo(trocados[n]) is not None:
-            lidos.append((trocados[n], parte.codigo, parte.texto, n))
-        elif banco.exemplo(criado) is not None:
-            lidos.append((criado, parte.codigo, parte.texto, n))
-        elif parte.base is not None and banco.exemplo(parte.base) is not None:
-            lidos.append((parte.base, parte.codigo, parte.texto, n))
+        for candidato in (trocados.get(n), criado, parte.base):
+            if candidato is None:
+                continue
+            exemplo = banco.exemplo(candidato)
+            if exemplo is not None:
+                variante = dadas.get(candidato) or parte.variante or exemplo.variante
+                lidos.append((candidato, parte.codigo, parte.texto, n, variante))
+                break
     return [
-        Bloco(numero=i, total=len(lidos), trecho=t, codigo=atribuidos.get(t, c), texto=x, parte=n)
-        for i, (t, c, x, n) in enumerate(lidos, start=1)
+        Bloco(
+            numero=i,
+            total=len(lidos),
+            trecho=t,
+            codigo=atribuidos.get(t, c),
+            texto=x,
+            parte=n,
+            variante=v,
+        )
+        for i, (t, c, x, n, v) in enumerate(lidos, start=1)
     ]
 
 
@@ -884,7 +911,7 @@ def _ja_decididos(banco: elementos.Banco) -> set[tuple[str, str, str]]:
 def _decisoes_novas(
     pasta: Path, rodada: str, banco: elementos.Banco
 ) -> list[tuple[str, DecisaoLida]]:
-    formularios = sorted(pasta.glob("B[0-9][0-9]_revisao.md"))
+    formularios = sorted(pasta.glob("B[0-9][0-9]*_revisao.md"))  # brief 038: B01-C04-…
     if not formularios:
         raise ErroRevisao(
             f"{PASTA_APROVACAO}/{rodada}/ não tem formulário de revisão: "
@@ -969,12 +996,25 @@ def _classificar(
     ficha: FichaEscolha,
     aprovados: Sequence[ExemploElemento],
     versao: str = "",
+    variante_do_trecho: str | None = None,
 ) -> tuple[CorrecaoClassificada | None, str]:
     """A classificação da IA, ou None e o porquê (recusa, fora do formato depois do t2)."""
     catalogo = elementos.ler_catalogo_gravado(arquivos)
+    estrutura = elementos.ficha_do_elemento(reprovado.codigo, catalogo)
+    if variante_do_trecho:  # brief 038: as variantes do elemento e a do trecho
+        lista = variantes.todas(arquivos).get(reprovado.codigo, [])
+        estrutura = "\n".join(
+            [
+                estrutura.rstrip("\n"),
+                "",
+                *elementos.variantes_em_markdown(reprovado.codigo, lista),
+                f"Variante do trecho reprovado: `{variante_do_trecho}`",
+                "",
+            ]
+        )
     partes = {
         "instrucoes": arquivos.ler_texto(INSTRUCAO),
-        "estrutura": elementos.ficha_do_elemento(reprovado.codigo, catalogo),
+        "estrutura": estrutura,
         "ficha": f"tipo: {ficha.rotulo}\nmatéria: {ficha.materia}\ntese: {ficha.tese}\n",
         "conteudo": _conteudo_da_classificacao(reprovado, motivo, aprovados, versao),
     }
@@ -1024,9 +1064,21 @@ def _criar_correcao(
     if servicos.api_claude is None:
         raise ErroRevisao("há trecho reprovado e falta a chave da API (variável ANTHROPIC_API_KEY)")
     ficha = _ficha(arquivos, rodada, caso)
+    variante = elementos.Banco(arquivos).variante_de(reprovado)  # brief 038
     classificada, rebaixada = _classificar(
-        servicos.api_claude, arquivos, rodada, caso, reprovado, motivo, ficha, aprovados, versao
+        servicos.api_claude,
+        arquivos,
+        rodada,
+        caso,
+        reprovado,
+        motivo,
+        ficha,
+        aprovados,
+        versao,
+        variante,
     )
+    if classificada is not None and classificada.alcance == "variante" and variante is None:
+        classificada = classificada.model_copy(update={"alcance": "elemento"})
     if classificada is None:
         classificada = CorrecaoClassificada(
             tipo="orientacao_ao_redator",
@@ -1058,6 +1110,7 @@ def _criar_correcao(
         motivo=motivo,
         classificada=classificada,
         rebaixada=rebaixada,
+        variante=variante,
     )
     arquivos.acrescentar_linha(CORRECOES, correcao)
     return correcao
@@ -1107,7 +1160,7 @@ def _reconferir(rodada: str, servicos: Servicos, resultado: ResultadoRevisao) ->
         if h is not None and not h.oferecido:
             continue
         for c in regras:
-            achado = _violacao_no_exemplo(c, exemplo)
+            achado = _violacao_no_exemplo(c, exemplo, banco.variante_de(exemplo))
             if achado is not None:
                 _evento(
                     banco,

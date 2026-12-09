@@ -8,3 +8,5 @@ Um advogado revisor corrigiu um trecho de uma petição-modelo. Você recebe a c
 - Se o trecho já está certo, responda mantem.
 
 Responda no formato pedido: decisao (mantem ou atualiza), trecho_novo (vazio se mantem) e justificativa (uma ou duas frases).
+
+Se o trecho tem variante, mantenha a variante: a versão correta de uma variante não converte o trecho em outra.

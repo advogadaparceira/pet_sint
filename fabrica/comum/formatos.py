@@ -196,6 +196,8 @@ Tarefa = Literal[
     "classificar_correcao",  # brief 035
     "atualizar_trecho",  # brief 036
     "sugerir_elemento",  # brief 037
+    "classificar_variante",  # brief 038
+    "propor_variantes",  # brief 038
 ]
 
 ROTULO_POR_NOME: dict[str, str] = {
@@ -1312,6 +1314,11 @@ class Metadados(Modelo):
 # Base de petições-modelo (brief 032), fora da esteira
 # ---------------------------------------------------------------------------
 
+# Brief 038: o caso de cobertura de variante tem o id `<id original>-<id da variante>`
+# (B01-C04-gerais); a variante é o código do elemento, hífen e uma palavra.
+IdCaso = Annotated[str, Field(pattern=r"^B\d{2}(-[CDEGHIJK]\d{2}-[a-z0-9]+)?$")]
+IdVariante = Annotated[str, Field(pattern=r"^[CDEGHIJK]\d{2}-[a-z0-9]+$")]
+
 ItemConferenciaBase = Literal[
     "cabimento",
     "competencia_enderecamento",
@@ -1334,7 +1341,7 @@ CausaDescarteBase = Literal["formato", "recusa", "conteúdo"]
 
 
 class CasoBase(Modelo):
-    id: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    id: IdCaso
     tipo: NomeCurto
     rotulo: RotuloTipo
     area: str
@@ -1366,6 +1373,15 @@ class RecusaExemplo(Modelo):
     motivo: str
 
 
+class TrocaDeVariante(Modelo):
+    """Brief 038: o redator usou outra variante que não a pedida, e diz por quê."""
+
+    codigo: str
+    pedida: str
+    usada: str
+    motivo: str
+
+
 class RespostaBase(Modelo):
     peticao: str
     quando_usar: str
@@ -1373,6 +1389,9 @@ class RespostaBase(Modelo):
     fatos_a_substituir: list[str]
     pedidos: list[str]
     recusas: list[RecusaExemplo]  # brief 033
+    # Brief 038. Com valor padrão: a resposta a um pedido gravado antes do brief continua
+    # válida na retomada.
+    trocas_de_variante: list[TrocaDeVariante] = []
 
 
 class ItemBase(Modelo):
@@ -1393,7 +1412,7 @@ class RespostaConferenciaBase(Modelo):
 
 
 class FichaEscolha(Modelo):
-    id: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    id: IdCaso
     tipo: NomeCurto
     rotulo: RotuloTipo
     area: str
@@ -1422,7 +1441,7 @@ class ResultadoProgramaBase(Modelo):
 class DesfechoBase(Modelo):
     """`<id>_desfecho.json`: o caso concluído; com ele, a retomada pula o caso (brief 032)."""
 
-    id: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    id: IdCaso
     situacao: Literal["aprovada", "descartada"]
     versao: int | None
     causa: CausaDescarteBase | None
@@ -1446,6 +1465,8 @@ EventoBanco = Literal[
     "atualizado_por_correcao",  # brief 036: o trecho trocado pelo agente sai do banco
     "elemento_atribuido",  # brief 037: o trecho sem elemento recebe o código validado
     "atribuicao_desfeita",  # brief 037: o responsável desfez a validação
+    "variante_atribuida",  # brief 038: a classificação da parte já escrita (item = variante)
+    "variante_corrigida_pelo_responsavel",  # brief 038: troca na página (item = variante)
 ]
 
 
@@ -1496,11 +1517,14 @@ class ExemploElemento(Modelo):
     bloco_titulo: str
     texto: str
     rodada: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     versao_aprovada: int
     pai: str | None
     versao_catalogo: Literal["7"]
     criado_em: datetime.datetime
+    # Brief 038: a variante do marcador, quando o elemento tem variantes. Com valor
+    # padrão: os exemplos gravados antes do brief continuam válidos.
+    variante: str | None = None
 
 
 class EventoExemplo(Modelo):
@@ -1509,7 +1533,7 @@ class EventoExemplo(Modelo):
     exemplo: str
     evento: EventoBanco
     rodada: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     versao: int | None
     motivo: str
     novo_exemplo: str | None
@@ -1534,7 +1558,7 @@ class OferecidosBase(Modelo):
 # ---------------------------------------------------------------------------
 
 TipoCorrecao = Literal["regra_do_programa", "orientacao_ao_redator", "pergunta_ao_conferente"]
-AlcanceCorrecao = Literal["elemento", "tipo_de_peca", "todas"]
+AlcanceCorrecao = Literal["variante", "elemento", "tipo_de_peca", "todas"]  # variante: 038
 
 
 class CorrecaoClassificada(Modelo):
@@ -1556,19 +1580,22 @@ class Correcao(Modelo):
     rodada: str
     # O trecho de origem: o exemplo do banco, a petição e o elemento dele.
     trecho: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     tipo_peca: NomeCurto
     codigo: str  # código do catálogo ou "sem_codigo"
     motivo: str  # o do responsável, como escrito
     classificada: CorrecaoClassificada
     rebaixada: str  # vazio, ou por que virou orientação ao redator
+    # Brief 038: a variante do trecho de origem, se o elemento tem variantes. Com valor
+    # padrão: as correções gravadas antes do brief continuam válidas.
+    variante: str | None = None
 
 
 class PeticaoARefazer(Modelo):
     """Uma linha de `saida/correcoes/a_refazer.jsonl`: petição aprovada com o erro."""
 
     rodada: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     correcoes: list[str]
     quando: datetime.datetime
 
@@ -1577,7 +1604,7 @@ class PeticaoRefeita(Modelo):
     """Uma linha de `saida/correcoes/refeitas.jsonl`: a nova foi aprovada e baixa a lista."""
 
     rodada_origem: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     rodada_nova: str
     quando: datetime.datetime
 
@@ -1598,7 +1625,7 @@ class RespostaAtualizacao(Modelo):
 class OrigemVersao(Modelo):
     """`saida/base/<rodada>/versoes/<id>_r<n>.json`: de onde veio a versão `r<n>`."""
 
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     rodada: str
     numero: Annotated[int, Field(ge=2)]
     origem: Literal["versao_correta", "correcao"]
@@ -1619,7 +1646,7 @@ class AtualizacaoTrecho(Modelo):
 
     origem: str  # id da correção (K0001) ou do exemplo da versão correta
     rodada: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")]
+    caso: IdCaso
     trecho: str
     situacao: Literal["atualizado", "mantido", "a_revisar"]
     justificativa: str
@@ -1687,7 +1714,7 @@ class EventoSugestao(Modelo):
     evento: EventoDeSugestao
     data: datetime.datetime
     rodada: str
-    caso: Annotated[str, Field(pattern=r"^B\d{2}$")] | None
+    caso: IdCaso | None
     trecho: str | None
     tipo_peca: NomeCurto
     acao: Literal["liberar_existente", "criar_novo"]
@@ -1724,6 +1751,91 @@ class ComplementoCatalogo(Modelo):
 
 
 # ---------------------------------------------------------------------------
+# Variantes de elemento (brief 038)
+# ---------------------------------------------------------------------------
+
+
+class VarianteElemento(Modelo):
+    codigo: CodigoElemento
+    id: IdVariante
+    nome: str
+    descricao: str
+    quando_usar: str
+
+
+class VariantesAprovadas(Modelo):
+    """`dados/elementos/variantes_aprovadas.json`, aprovadas pelo responsável."""
+
+    versao: str
+    variantes: list[VarianteElemento]
+    origem: str
+
+
+class VariantePedida(Modelo):
+    codigo: CodigoElemento
+    variante: IdVariante
+    nome: str
+    descricao: str
+
+
+class VariantesDoCaso(Modelo):
+    """`saida/base/<rodada>/<id>_variantes.json`: a escolha, gravada antes do pedido."""
+
+    variantes_pedidas: list[VariantePedida]
+
+
+class CasoCobertura(Modelo):
+    caso: CasoBase
+    codigo: CodigoElemento
+    variante: IdVariante
+
+
+class CasosCobertura(Modelo):
+    """`saida/base/<rodada>/casos_cobertura.json`: os casos que cobrem as variantes."""
+
+    casos: list[CasoCobertura]
+
+
+class RespostaClassificacaoVariante(Modelo):
+    """A resposta da tarefa `classificar_variante`."""
+
+    variante: str
+    justificativa: str
+
+
+class VarianteProposta(Modelo):
+    id: str
+    nome: str
+    descricao: str
+    quando_usar: str
+
+
+class RespostaPropostaVariantes(Modelo):
+    """A resposta da tarefa `propor_variantes`."""
+
+    variantes: list[VarianteProposta]
+
+
+EventoDeVariante = Literal["pedida", "proposta", "aprovada", "recusada", "validacao_desfeita"]
+
+
+class EventoVariante(Modelo):
+    """Uma linha de `saida/elementos/variantes.jsonl`, só acrescentado."""
+
+    id: Annotated[str, Field(pattern=r"^V\d{4}$")]
+    evento: EventoDeVariante
+    data: datetime.datetime
+    codigo: CodigoElemento
+    tipos: str  # "Quais tipos?", do responsável, no pedido
+    rodada: str
+    caso: IdCaso | None
+    trecho: str | None
+    variantes: list[VarianteElemento]  # na proposta
+    observacao: str  # a do responsável, na validação
+    pedido: str  # o pedido à API que gerou a proposta, ou vazio
+
+
+# ---------------------------------------------------------------------------
 # Esquema das respostas estruturadas
 # ---------------------------------------------------------------------------
 
@@ -1742,6 +1854,8 @@ MODELOS_RESPOSTA: dict[str, type[Modelo]] = {
     "CorrecaoClassificada": CorrecaoClassificada,  # brief 035
     "RespostaAtualizacao": RespostaAtualizacao,  # brief 036
     "RespostaSugestaoElemento": RespostaSugestaoElemento,  # brief 037
+    "RespostaClassificacaoVariante": RespostaClassificacaoVariante,  # brief 038
+    "RespostaPropostaVariantes": RespostaPropostaVariantes,  # brief 038
 }
 
 
@@ -1818,6 +1932,8 @@ class ConfigTarefas(Modelo):
     classificar_correcao: ConfigTarefa  # brief 035
     atualizar_trecho: ConfigTarefa  # brief 036
     sugerir_elemento: ConfigTarefa  # brief 037
+    classificar_variante: ConfigTarefa  # brief 038
+    propor_variantes: ConfigTarefa  # brief 038
 
 
 class ConfigApi(Modelo):

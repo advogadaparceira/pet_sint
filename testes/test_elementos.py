@@ -33,6 +33,7 @@ from testes.test_base import (
     RODADA,
     Ambiente,
     _parte,
+    com_variante,
     conferencia,
     resposta_redacao,
     sem_marcas,
@@ -288,7 +289,8 @@ def test_aprovada_grava_limpa_e_marcada(amb: Ambiente) -> None:
     pasta = amb.pasta() / "aprovadas"
     limpa = (pasta / "B01.md").read_text("utf-8")
     assert limpa == f"{MARCA}\n\n{sem_marcas(PETICAO_OK)}" and "<!--" not in limpa
-    assert (pasta / "B01_marcada.md").read_text("utf-8") == f"{MARCA}\n\n{PETICAO_OK}"
+    marcada = (pasta / "B01_marcada.md").read_text("utf-8")
+    assert marcada == f"{MARCA}\n\n{com_variante(PETICAO_OK, 'C04-gerais')}"  # brief 038
     ficha = json.loads((pasta / "B01_ficha_escolha.json").read_text("utf-8"))
     assert ficha["versao_catalogo"] == "7" and ficha["elementos"][0] == "C01"
 
@@ -571,7 +573,8 @@ def test_pedido_de_conferencia_traz_fichas_e_marcadores(amb: Ambiente) -> None:
     amb.rodar(["B01"])
     pedido = amb.pedido(f"{RODADA}_B01_v1_base_conferencia_t1")
     assert "## Elementos do catálogo (versão 7)" in (_parte(pedido, "estrutura") or "")
-    assert json.loads(_parte(pedido, "conteudo") or "")["peticao"] == PETICAO_OK
+    peticao = json.loads(_parte(pedido, "conteudo") or "")["peticao"]
+    assert peticao == com_variante(PETICAO_OK, "C04-gerais")  # brief 038
 
 
 def test_marcacao_invalida_refaz_com_motivo(amb: Ambiente) -> None:
