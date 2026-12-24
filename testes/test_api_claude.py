@@ -17,9 +17,17 @@ import pytest
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude, ErroApi
 from fabrica.comum.arquivos import Arquivos
-from fabrica.comum.formatos import Extracao, Pedido, Resposta, RespostaChecklist, esquema_resposta
+from fabrica.comum.formatos import (
+    Extracao,
+    Pedido,
+    Resposta,
+    RespostaBase,
+    RespostaChecklist,
+    esquema_resposta,
+)
 from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.registro import Registro
+from testes.apoio_api import ComFluxo, FluxoFalso
 
 RAIZ = Path(__file__).resolve().parent.parent
 CHAVE_FALSA = "sk-ant-chave-falsa-do-teste-0000"
@@ -77,7 +85,7 @@ def erro_sobrecarga() -> Exception:
     )
 
 
-class Mensagens:
+class Mensagens(ComFluxo):
     def __init__(self, cliente: ClienteFalso) -> None:
         self.cliente = cliente
 
@@ -521,3 +529,53 @@ def test_canais_locais_continuam_livres() -> None:
     finally:
         um.close()
         outro.close()
+
+
+# Correção depois da primeira execução no Mac (brief 033) ---------------------
+
+
+def test_teto_de_32000_coleta_por_stream_e_nunca_por_create(raiz: Path) -> None:
+    valida = {
+        "peticao": "## Endereçamento",
+        "quando_usar": "u",
+        "quando_nao_usar": "n",
+        "fatos_a_substituir": [],
+        "pedidos": [],
+        "recusas": [],
+    }
+    resposta = mensagem(json.dumps(valida), saida=31_000, modelo="claude-opus-5-5")
+    amb = ambiente(raiz)
+    usados: list[str] = []
+
+    def proibido(**argumentos: Any) -> Any:
+        usados.append("create")
+        raise AssertionError("messages.create não pode ser chamado")
+
+    def stream(**argumentos: Any) -> Any:
+        usados.append("stream")
+        amb.cliente.enviados.append(argumentos)
+        return FluxoFalso(resposta)
+
+    amb.cliente.messages.create = proibido  # type: ignore[method-assign]
+    amb.cliente.messages.stream = stream  # type: ignore[attr-defined]
+    partes = {"instrucoes": "Redija.", "ficha": "{}"}
+
+    def gravar() -> str:
+        return amb.api.gravar_pedido("b01", "b01_B01", 1, "base_redacao", partes, RespostaBase)
+
+    caminho = gravar()
+    pedido = amb.arquivos.ler_json(caminho, Pedido)
+    assert pedido.teto_saida == 32_000
+    # Retomada: o pedido já gravado é o mesmo, sem criar outro, e é enviado agora.
+    assert gravar() == caminho
+    assert amb.arquivos.listar("saida/pedidos", "*.json") == [caminho]
+    assert amb.api.coletar(caminho) == "ok"
+    assert usados == ["stream"]
+    enviado = amb.cliente.enviados[0]
+    assert set(enviado) == {"model", "max_tokens", "messages", "output_config"}
+    assert enviado["max_tokens"] == 32_000 and enviado["model"] == pedido.modelo
+    # O resultado gravado é o mesmo que o caminho de antes gravaria com essa mensagem.
+    gravada = amb.arquivos.ler_json(f"saida/respostas/{pedido.nome}.json", Resposta)
+    antes = amb.api._resposta(pedido, resposta, gravada.recebida_em)
+    assert gravada == antes
+    assert amb.registro.chamadas()[-1].tokens_saida == 31_000

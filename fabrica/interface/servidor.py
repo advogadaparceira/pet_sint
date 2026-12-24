@@ -1,0 +1,727 @@
+"""Servidor local da página de revisão (brief 036): `python -m fabrica revisar --rodada bNN`.
+
+Só a biblioteca padrão (`http.server`). Escuta só em 127.0.0.1, na primeira porta
+livre a partir da do `config.toml` (`[revisao] porta_inicial`), e abre o navegador
+padrão na página. `Ctrl+C` no Terminal encerra.
+
+As rotas `/api/...` respondem JSON e só servem à página. Toda decisão é gravada na
+hora no formulário `<id>_revisao.md` da pasta de aprovação, o mesmo do caminho pelo
+Terminal; o servidor não guarda estado próprio, fora o andamento da aplicação em
+curso. Escrita só dentro de `peticoes_para_aprovar/` ou `saida/`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import webbrowser
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from fabrica import atualizacao, elementos, revisao_trechos, sugestao_elemento, variantes
+from fabrica.comum.formatos import AtualizacaoTrecho, FichaEscolha
+from fabrica.estado import Servicos
+
+__all__ = ["criar", "dentro_das_pastas", "rodar"]
+
+HOST = "127.0.0.1"
+PORTAS_TENTADAS = 50
+PAGINA = Path(__file__).resolve().parent / "revisao.html"
+PASTAS_DE_ESCRITA = (revisao_trechos.PASTA_APROVACAO, "saida")
+_FORMULARIO = re.compile(r"^(B\d{2}(?:-[CDEGHIJK]\d{2}-[a-z0-9]+)?)_revisao\.md$")  # 038
+
+
+def dentro_das_pastas(raiz: Path, caminho: Path) -> bool:
+    """O caminho, resolvido, fica dentro de `peticoes_para_aprovar/` ou de `saida/`."""
+    alvo = caminho.resolve()
+    for pasta in PASTAS_DE_ESCRITA:
+        permitida = (raiz / pasta).resolve()
+        if alvo == permitida or permitida in alvo.parents:
+            return True
+    return False
+
+
+class ErroPedido(Exception):
+    """Pedido da página que não faz sentido: responde 400 com a frase."""
+
+    mudou = False  # brief 041: o trecho mudou depois que a página o leu
+
+
+class ErroTrechoMudou(ErroPedido):
+    mudou = True
+
+
+@dataclass
+class _Estado:
+    servicos: Servicos
+    rodada: str | None
+    trava: threading.Lock = field(default_factory=threading.Lock)
+    rodando: bool = False
+    linhas: list[str] = field(default_factory=list)
+    erro: str | None = None
+    resultado: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Leitura dos formulários
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Trecho:
+    numero: int
+    total: int
+    trecho: str
+    titulo: str
+    texto: str
+    decisao: str | None
+    motivo: str
+    versao: str
+    erro: str  # brief 041: o erro de preenchimento do bloco
+
+
+def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
+    """Os trechos como estão no formulário agora (o Terminal pode tê-lo mudado)."""
+    texto = caminho.read_text(encoding="utf-8")
+    lidos = {b.trecho: b for b in revisao_trechos.ler_blocos(texto, caminho.name)}
+    trechos: list[_Trecho] = []
+    atual: tuple[int, int, str, str] | None = None
+    corpo: list[str] = []
+
+    def fechar() -> None:
+        if atual is None:
+            return
+        numero, total, trecho, titulo = atual
+        fim = next((i for i, li in enumerate(corpo) if li.startswith("Decisão:")), len(corpo))
+        d = lidos.get(trecho)
+        trechos.append(
+            _Trecho(
+                numero=numero,
+                total=total,
+                trecho=trecho,
+                titulo=titulo,
+                texto="\n".join(corpo[:fim]).strip("\n"),
+                decisao=d.decisao if d else None,
+                motivo=d.motivo if d else "",
+                versao=d.versao if d else "",
+                erro=d.erro if d else "",
+            )
+        )
+
+    for linha in texto.split("\n"):
+        achado = revisao_trechos._BLOCO.match(linha)
+        if achado:
+            fechar()
+            titulo = linha.split(" — ", 1)[1].rsplit("<!--", 1)[0].strip() if " — " in linha else ""
+            atual = (int(achado.group(1)), int(achado.group(2)), achado.group(3), titulo)
+            corpo = []
+        elif atual is not None:
+            corpo.append(linha)
+    fechar()
+    return trechos
+
+
+def _formularios(estado: _Estado, rodada: str) -> list[tuple[str, Path]]:
+    pasta = revisao_trechos.pasta_de_aprovacao(estado.servicos.arquivos, rodada)
+    if not pasta.is_dir():
+        return []
+    achados = [(m.group(1), c) for c in sorted(pasta.iterdir()) if (m := _FORMULARIO.match(c.name))]
+    return achados
+
+
+def _rodadas(estado: _Estado) -> list[str]:
+    raiz = estado.servicos.arquivos.raiz / revisao_trechos.PASTA_APROVACAO
+    if not raiz.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in raiz.iterdir()
+        if revisao_trechos.RODADA.match(p.name) and _formularios(estado, p.name)
+    )
+
+
+def _ficha(estado: _Estado, rodada: str, caso: str) -> FichaEscolha | None:
+    caminho = f"{revisao_trechos.PASTA_BASE}/{rodada}/aprovadas/{caso}_ficha_escolha.json"
+    arquivos = estado.servicos.arquivos
+    return arquivos.ler_json(caminho, FichaEscolha) if arquivos.existe(caminho) else None
+
+
+def _contagem(trechos: list[_Trecho]) -> dict[str, int]:
+    return {
+        "total": len(trechos),
+        "revisados": sum(t.decisao is not None for t in trechos),
+        "aprovados": sum(t.decisao == "aprovo" for t in trechos),
+        "reprovados": sum(t.decisao == "reprovo" for t in trechos),
+    }
+
+
+def _validar_rodada(rodada: str) -> str:
+    if not revisao_trechos.RODADA.match(rodada):
+        raise ErroPedido(f"rodada {rodada!r}: b e dois dígitos (b01, b02...)")
+    return rodada
+
+
+# ---------------------------------------------------------------------------
+# Rotas
+# ---------------------------------------------------------------------------
+
+
+def _api_rodadas(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    lista = []
+    for rodada in _rodadas(estado):
+        trechos = [t for _, c in _formularios(estado, rodada) for t in _trechos_do_formulario(c)]
+        contagem = _contagem(trechos)
+        lista.append(
+            {
+                "rodada": rodada,
+                "peticoes": len(_formularios(estado, rodada)),
+                "trechos": contagem["total"],
+                "revisados": contagem["revisados"],
+            }
+        )
+    inicial = estado.rodada or (lista[0]["rodada"] if lista else None)
+    return {"rodadas": lista, "inicial": inicial}
+
+
+def _correcoes(estado: _Estado) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": c.id,
+            "tipo": revisao_trechos.NOMES_DOS_TIPOS[c.classificada.tipo],
+            "alcance": c.classificada.alcance,
+            "texto": c.classificada.texto,
+            "motivo": c.motivo,
+            "caso": c.caso,
+            "rodada": c.rodada,
+            "codigo": c.codigo,
+        }
+        for c in revisao_trechos.ler_correcoes(estado.servicos.arquivos)
+    ]
+
+
+def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
+    rodada = _validar_rodada(q.get("rodada", ""))
+    pendentes: dict[tuple[str, str], int] = {}
+    for s in sugestao_elemento.estados(estado.servicos.arquivos).values():
+        if s.situacao == "pendente":
+            for chave in dict.fromkeys((t.rodada, t.caso) for t in s.trechos):
+                pendentes[chave] = pendentes.get(chave, 0) + 1
+    lista = []
+    for caso, caminho in _formularios(estado, rodada):
+        ficha = _ficha(estado, rodada, caso)
+        trechos = _trechos_do_formulario(caminho)
+        lista.append(
+            {
+                "id": caso,
+                "rotulo": ficha.rotulo if ficha else caso,
+                "tipo": ficha.tipo if ficha else "",
+                "materia": ficha.materia.replace("_", " ") if ficha else "",
+                **_contagem(trechos),
+                "atualizados": sum(revisao_trechos.ATUALIZADO in t.titulo for t in trechos),
+                "sugestoes": pendentes.get((rodada, caso), 0),  # brief 037
+            }
+        )
+    return {"rodada": rodada, "peticoes": lista, "correcoes": _correcoes(estado)}
+
+
+def _pendentes(estado: _Estado) -> list[AtualizacaoTrecho]:
+    linhas = estado.servicos.arquivos.ler_linhas(atualizacao.ATUALIZACOES, AtualizacaoTrecho)
+    return [a for a in linhas if a.situacao == "a_revisar"]
+
+
+def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
+    rodada = _validar_rodada(q.get("rodada", ""))
+    caso = q.get("id", "")
+    caminho = dict(_formularios(estado, rodada)).get(caso)
+    if caminho is None:
+        raise ErroPedido(f"{caso!r}: não há formulário na rodada {rodada}")
+    arquivos = estado.servicos.arquivos
+    ficha = _ficha(estado, rodada, caso)
+    origens = (
+        {o.trecho_novo: o for o in atualizacao.origens_da_peticao(arquivos, rodada, caso)}
+        if ficha
+        else {}
+    )
+    correcoes = {c.id: c for c in revisao_trechos.ler_correcoes(arquivos)}
+    pendentes = {a.trecho: a for a in _pendentes(estado) if (a.rodada, a.caso) == (rodada, caso)}
+    banco = elementos.Banco(arquivos)
+    todas = variantes.todas(arquivos)  # brief 038
+    trechos = []
+    for t in _trechos_do_formulario(caminho):
+        o = origens.get(t.trecho)
+        troca = None
+        if o is not None:
+            c = correcoes.get(o.causa)
+            troca = {
+                "origem": o.origem,
+                "causa": o.causa,
+                "correcao": c.classificada.texto if c else "",
+                "motivo": c.motivo if c else "",
+                "texto_antigo": o.texto_antigo,
+                "texto_novo": o.texto_novo,
+                "justificativa": o.justificativa,
+                "avisos": o.avisos,
+                "versao": o.numero,
+            }
+        p = pendentes.get(t.trecho)
+        codigo = banco.codigo_de(t.trecho)
+        variante = banco.variante_de(t.trecho) if codigo in todas else None
+        trechos.append(
+            {
+                "numero": t.numero,
+                "total": t.total,
+                "trecho": t.trecho,
+                "codigo": codigo,
+                # Brief 038: a variante do trecho e as do elemento, para "Trocar variante".
+                "variante": variante,
+                "variante_nome": variantes.nome_da_variante(arquivos, variante),
+                "variantes": [{"id": v.id, "nome": v.nome} for v in todas.get(codigo, [])],
+                "nome": t.titulo.replace(f" — {revisao_trechos.ATUALIZADO}", ""),
+                "texto": t.texto,
+                "decisao": t.decisao,
+                "motivo": t.motivo,
+                "versao": t.versao,
+                "erro": t.erro,
+                "atualizado": revisao_trechos.ATUALIZADO in t.titulo,
+                "troca": troca,
+                "a_revisar": {"origem": p.origem, "motivo": p.motivo} if p else None,
+            }
+        )
+    return {
+        "rodada": rodada,
+        "id": caso,
+        "rotulo": ficha.rotulo if ficha else caso,
+        "materia": ficha.materia.replace("_", " ") if ficha else "",
+        "tese": ficha.tese if ficha else "",
+        "trechos": trechos,
+    }
+
+
+def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
+    trecho = q.get("trecho", "")
+    if not trecho:
+        raise ErroPedido("falta o trecho")
+    arquivos = estado.servicos.arquivos
+    banco = elementos.Banco(arquivos)
+    codigo = banco.codigo_de(trecho)
+    do_elemento = variantes.todas(arquivos).get(codigo, [])  # brief 038
+    lista = []
+    for rodada in _rodadas(estado):
+        for caso, caminho in _formularios(estado, rodada):
+            for t in _trechos_do_formulario(caminho):
+                if banco.codigo_de(t.trecho) == codigo:
+                    lista.append(
+                        {
+                            "rodada": rodada,
+                            "id": caso,
+                            "trecho": t.trecho,
+                            "numero": t.numero,
+                            "total": t.total,
+                            "nome": t.titulo.replace(f" — {revisao_trechos.ATUALIZADO}", ""),
+                            "texto": t.texto,
+                            "decisao": t.decisao,
+                            "motivo": t.motivo,
+                            "versao": t.versao,
+                            "erro": t.erro,
+                            "igual": t.trecho == trecho,
+                            "variante": banco.variante_de(t.trecho) if do_elemento else None,
+                        }
+                    )
+    return {
+        "codigo": codigo,
+        "trechos": lista,
+        "variantes": [{"id": v.id, "nome": v.nome} for v in do_elemento],
+    }
+
+
+def _api_sugestoes(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    """Brief 037: as sugestões de elemento, com os trechos que cada uma cobre."""
+    arquivos = estado.servicos.arquivos
+    catalogo = elementos.ler_catalogo_gravado(arquivos)
+    nomes = {e.codigo: e.nome for e in catalogo.elementos}
+    banco = elementos.Banco(arquivos)
+    lista = []
+    for s in sugestao_elemento.estados(arquivos).values():
+        trechos = []
+        for t in s.trechos:
+            exemplo = banco.exemplo(t.trecho)
+            ficha = _ficha(estado, t.rodada, t.caso)
+            trechos.append(
+                {
+                    "rodada": t.rodada,
+                    "id": t.caso,
+                    "trecho": t.trecho,
+                    "rotulo": ficha.rotulo if ficha else "",
+                    "titulo": exemplo.bloco_titulo if exemplo else "",
+                    "texto": exemplo.texto if exemplo else "",
+                }
+            )
+        nome = s.ficha.nome if s.acao == "criar_novo" and s.ficha else nomes.get(s.codigo, "")
+        lista.append(
+            {
+                "id": s.id,
+                "situacao": s.situacao,
+                "acao": s.acao,
+                "codigo": s.codigo,
+                "nome": nome,
+                "ficha": s.ficha.model_dump() if s.ficha else None,
+                "bloco": s.bloco,
+                "tipo_peca": s.tipo_peca,
+                "justificativa": s.justificativa,
+                "observacao": s.observacao,
+                "trechos": trechos,
+            }
+        )
+    return {"sugestoes": lista, "pendentes": sum(s["situacao"] == "pendente" for s in lista)}
+
+
+def _post_sugestao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    try:
+        s = sugestao_elemento.validar(
+            _texto(corpo, "id"),
+            _texto(corpo, "decisao"),
+            _texto(corpo, "observacao"),
+            estado.servicos,
+        )
+    except sugestao_elemento.ErroSugestao as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"id": s.id, "situacao": s.situacao}
+
+
+# ---------------------------------------------------------------------------
+# Variantes (brief 038)
+# ---------------------------------------------------------------------------
+
+
+def _api_variantes(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    """As propostas de variantes novas e a tabela de cobertura."""
+    arquivos = estado.servicos.arquivos
+    catalogo = elementos.ler_catalogo_gravado(arquivos)
+    nomes = {e.codigo: e.nome for e in catalogo.elementos}
+    propostas = [
+        {
+            "id": p.id,
+            "codigo": p.codigo,
+            "nome": nomes.get(p.codigo, p.codigo),
+            "situacao": p.situacao,
+            "tipos": p.tipos,
+            "observacao": p.observacao,
+            "origem": {"rodada": p.rodada, "id": p.caso, "trecho": p.trecho},
+            "variantes": [v.model_dump() for v in p.variantes],
+        }
+        for p in variantes.estados(arquivos).values()
+    ]
+    cobertura = [
+        {
+            "codigo": li.codigo,
+            "variante": li.variante,
+            "nome": li.nome,
+            "tipo": li.tipo,
+            "quantas": li.quantas,
+            "falta": li.falta,
+        }
+        for li in variantes.cobertura(arquivos)
+    ]
+    return {
+        "propostas": propostas,
+        "pendentes": sum(p["situacao"] == "pendente" for p in propostas),
+        "pedidas": sum(p["situacao"] == "pedida" for p in propostas),
+        "cobertura": cobertura,
+    }
+
+
+def _post_variante(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """ "Trocar variante": vale como correção do banco, sem API."""
+    try:
+        variantes.trocar(
+            _validar_rodada(_texto(corpo, "rodada")),
+            _texto(corpo, "id"),
+            _texto(corpo, "trecho"),
+            _texto(corpo, "variante"),
+            estado.servicos,
+        )
+    except variantes.ErroVariantes as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"salvo": True}
+
+
+def _post_pedir_variantes(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """ "Este elemento tem tipos diferentes": grava o pedido de proposta."""
+    trecho = _texto(corpo, "trecho")
+    codigo = elementos.Banco(estado.servicos.arquivos).codigo_de(trecho)
+    try:
+        p = variantes.pedir(
+            codigo,
+            _texto(corpo, "tipos"),
+            _validar_rodada(_texto(corpo, "rodada")),
+            _texto(corpo, "id"),
+            trecho,
+            estado.servicos,
+        )
+    except (variantes.ErroVariantes, revisao_trechos.ErroRevisao) as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"id": p.id, "situacao": p.situacao, "codigo": p.codigo}
+
+
+def _post_validar_variantes(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    try:
+        p = variantes.validar(
+            _texto(corpo, "id"),
+            _texto(corpo, "decisao"),
+            _texto(corpo, "observacao"),
+            estado.servicos,
+        )
+    except variantes.ErroVariantes as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"id": p.id, "situacao": p.situacao}
+
+
+def _api_andamento(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    with estado.trava:
+        return {
+            "rodando": estado.rodando,
+            "linhas": list(estado.linhas),
+            "erro": estado.erro,
+            "resultado": estado.resultado,
+        }
+
+
+def _texto(corpo: dict[str, Any], nome: str) -> str:
+    valor = corpo.get(nome, "")
+    if not isinstance(valor, str):
+        raise ErroPedido(f"{nome}: texto")
+    return valor
+
+
+def _lido(corpo: dict[str, Any]) -> tuple[str, str, str] | None:
+    """Brief 041: a decisão, o motivo e a versão que a página leu do servidor."""
+    lido = corpo.get("lido")
+    if lido is None:
+        return None
+    if not isinstance(lido, dict):
+        raise ErroPedido("lido: objeto com decisao, motivo e versao")
+    return _texto(lido, "decisao"), _texto(lido, "motivo"), _texto(lido, "versao")
+
+
+def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    rodada, caso = _texto(corpo, "rodada"), _texto(corpo, "id")
+    raiz = estado.servicos.arquivos.raiz
+    caminho = raiz / revisao_trechos.PASTA_APROVACAO / rodada / f"{caso}_revisao.md"
+    if not dentro_das_pastas(raiz, caminho):
+        raise ErroPedido("caminho fora de peticoes_para_aprovar/ e de saida/: recusado")
+    try:
+        decisao, motivo, versao = revisao_trechos.salvar_decisao(
+            estado.servicos.arquivos,
+            rodada,
+            caso,
+            _texto(corpo, "trecho"),
+            _texto(corpo, "decisao"),
+            _texto(corpo, "motivo"),
+            _texto(corpo, "versao"),
+            _lido(corpo),
+        )
+    except revisao_trechos.TrechoMudou as erro:
+        raise ErroTrechoMudou(str(erro)) from None
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"salvo": True, "lido": {"decisao": decisao, "motivo": motivo, "versao": versao}}
+
+
+def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    rodada = _validar_rodada(_texto(corpo, "rodada"))
+    try:
+        e = revisao_trechos.estimar(rodada, estado.servicos)
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    return {
+        "decisoes": e.decisoes,
+        "classificacoes": e.classificacoes,
+        "versoes": e.versoes,
+        "trechos": e.trechos,
+        "dolares": round(e.dolares, 2),
+        "aviso": e.aviso,
+        "limite_dolares": e.limite_centavos / 100,
+        "avisos": list(e.avisos),  # brief 041
+    }
+
+
+def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
+    feitas = r.atualizacoes
+    return {
+        "aprovados": len(r.aprovados),
+        "reprovados": len(r.reprovados),
+        "desfeitos": len(r.desfeitos),  # brief 041
+        "avisos": list(r.avisos),  # brief 041
+        "correcoes": len(r.correcoes),
+        "versoes": len(r.versoes),
+        "olhados": len(feitas),
+        "atualizados": sum(a.situacao == "atualizado" for a in feitas),
+        "mantidos": sum(a.situacao == "mantido" for a in feitas),
+        "a_revisar": sum(a.situacao == "a_revisar" for a in feitas),
+        "a_refazer": len(r.a_refazer),
+        "dolares": round(r.custo_milionesimos / revisao_trechos.MILIONESIMOS_POR_DOLAR, 2),
+        "arquivo": str(r.arquivo) if r.arquivo else None,
+    }
+
+
+def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    rodada = _validar_rodada(_texto(corpo, "rodada"))
+    estado.rodando, estado.linhas, estado.erro, estado.resultado = True, [], None, None
+
+    def anotar(linha: str) -> None:
+        with estado.trava:
+            estado.linhas.append(linha)
+
+    def trabalhar() -> None:
+        resultado: dict[str, Any] | None = None
+        erro: str | None = None
+        try:
+            feito = revisao_trechos.aplicar(rodada, estado.servicos, avisar=anotar)
+            resultado = _resumo(feito)
+        except revisao_trechos.Parada as parada:
+            erro = (
+                f"parou ({parada.situacao}): clique de novo em Aplicar revisão para retomar; "
+                "o que já foi feito não é pedido de novo"
+            )
+        except Exception as falha:  # a página mostra a falha em vez de travar
+            erro = f"{type(falha).__name__}: {falha}"
+        with estado.trava:
+            estado.rodando, estado.erro, estado.resultado = False, erro, resultado
+
+    threading.Thread(target=trabalhar, daemon=True).start()
+    return {"iniciado": True}
+
+
+ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {
+    "/api/rodadas": _api_rodadas,
+    "/api/peticoes": _api_peticoes,
+    "/api/peticao": _api_peticao,
+    "/api/parecidos": _api_parecidos,
+    "/api/andamento": _api_andamento,
+    "/api/sugestoes": _api_sugestoes,  # brief 037
+    "/api/variantes": _api_variantes,  # brief 038
+}
+ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
+    "/api/decisao": _post_decisao,
+    "/api/estimar": _post_estimar,
+    "/api/aplicar": _post_aplicar,
+    "/api/sugestao": _post_sugestao,  # brief 037
+    "/api/variante": _post_variante,  # brief 038
+    "/api/variantes/pedir": _post_pedir_variantes,  # brief 038
+    "/api/variantes/validar": _post_validar_variantes,  # brief 038
+}
+
+
+# As que só leem; toda outra rota de ROTAS_POST grava e passa pela trava (brief 041).
+SO_LEITURA = frozenset({"/api/estimar"})
+
+
+def _atender_post(estado: _Estado, caminho: str, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Uma gravação por vez, e nenhuma com a revisão sendo aplicada: `rodando` é lido e
+    marcado dentro da mesma trava."""
+    rota = ROTAS_POST[caminho]
+    if caminho in SO_LEITURA:
+        return rota(estado, corpo)
+    with estado.trava:
+        if estado.rodando:
+            raise ErroPedido("a revisão está sendo aplicada; espere terminar")
+        return rota(estado, corpo)
+
+
+def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
+    class Manipulador(BaseHTTPRequestHandler):
+        def log_message(self, formato: str, *args: Any) -> None:  # sem barulho no Terminal
+            return
+
+        def _responder(self, status: int, corpo: bytes, tipo: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(corpo)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def _json(self, status: int, dados: dict[str, Any]) -> None:
+            corpo = json.dumps(dados, ensure_ascii=False).encode("utf-8")
+            self._responder(status, corpo, "application/json; charset=utf-8")
+
+        def do_GET(self) -> None:  # noqa: N802 - nome da biblioteca padrão
+            partes = urlsplit(self.path)
+            if partes.path in ("/", "/index.html"):
+                pagina = PAGINA.read_text(encoding="utf-8").encode("utf-8")
+                self._responder(200, pagina, "text/html; charset=utf-8")
+                return
+            rota = ROTAS_GET.get(partes.path)
+            if rota is None:
+                self._json(404, {"erro": "rota desconhecida"})
+                return
+            q = {k: v[0] for k, v in parse_qs(partes.query).items()}
+            try:
+                self._json(200, rota(estado, q))
+            except ErroPedido as erro:
+                self._json(400, {"erro": str(erro)})
+
+        def do_POST(self) -> None:  # noqa: N802 - nome da biblioteca padrão
+            caminho = urlsplit(self.path).path
+            if caminho not in ROTAS_POST:
+                self._json(404, {"erro": "rota desconhecida"})
+                return
+            tamanho = int(self.headers.get("Content-Length") or 0)
+            try:
+                corpo = json.loads(self.rfile.read(tamanho).decode("utf-8") or "{}")
+                if not isinstance(corpo, dict):
+                    raise ErroPedido("o corpo do pedido é um objeto JSON")
+                self._json(200, _atender_post(estado, caminho, corpo))
+            except (ErroPedido, ValueError) as erro:
+                self._json(400, {"erro": str(erro), "mudou": getattr(erro, "mudou", False)})
+
+    return Manipulador
+
+
+def criar(servicos: Servicos, rodada: str | None, porta_inicial: int) -> ThreadingHTTPServer:
+    """O servidor em 127.0.0.1, na primeira porta livre a partir de `porta_inicial`."""
+    if rodada is not None:
+        revisao_trechos._rodada(rodada)
+    manipulador = _manipulador(_Estado(servicos=servicos, rodada=rodada))
+    for porta in range(porta_inicial, porta_inicial + PORTAS_TENTADAS):
+        try:
+            http = ThreadingHTTPServer((HOST, porta), manipulador)
+        except OSError:
+            continue
+        http.daemon_threads = True
+        return http
+    raise revisao_trechos.ErroRevisao(
+        f"nenhuma porta livre de {porta_inicial} a {porta_inicial + PORTAS_TENTADAS - 1}"
+    )
+
+
+def rodar(
+    servicos: Servicos,
+    rodada: str | None,
+    avisar: Callable[[str], None] = print,
+    abrir: Callable[[str], object] = webbrowser.open,
+) -> None:
+    """Sobe o servidor, abre o navegador e atende até o `Ctrl+C`."""
+    if rodada is not None:
+        revisao_trechos._rodada(rodada)
+        pasta = revisao_trechos.pasta_de_aprovacao(servicos.arquivos, rodada)
+        if not any(pasta.glob("B[0-9][0-9]*_revisao.md")):
+            raise revisao_trechos.ErroRevisao(
+                f"{revisao_trechos.PASTA_APROVACAO}/{rodada}/ não tem formulário de revisão: "
+                f"rode antes `revisao --preparar --rodada {rodada}`"
+            )
+    http = criar(servicos, rodada, servicos.config.geral.revisao.porta_inicial)
+    url = f"http://{HOST}:{http.server_address[1]}/"
+    avisar(f"revisar: página em {url} (Ctrl+C aqui no Terminal encerra)")
+    abrir(url)
+    try:
+        http.serve_forever()
+    except KeyboardInterrupt:
+        avisar("revisar: encerrado.")
+    finally:
+        http.server_close()

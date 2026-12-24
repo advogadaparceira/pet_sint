@@ -58,6 +58,38 @@ teto_saida_tokens = 8000   # PLANO §3.1; ARQUITETURA §7.1
 modelo = "sonnet"   # PLANO §3.1; ARQUITETURA §7.1
 esforco = "medium"   # PLANO §3.1; ARQUITETURA §7.1
 teto_saida_tokens = 8000   # PLANO §3.1; ARQUITETURA §7.1
+[tarefas.base_redacao]
+modelo = "opus"   # brief 032, decisão 3
+esforco = "high"   # brief 032, decisão 3
+teto_saida_tokens = 32000   # brief 032: raciocínio alto e peça inteira
+[tarefas.base_conferencia]
+modelo = "opus"   # brief 032, decisão 3
+esforco = "high"   # brief 032: a base serve de modelo para tudo
+teto_saida_tokens = 16000   # brief 032
+[tarefas.classificar_correcao]
+modelo = "opus"   # brief 035, seção 4
+esforco = "medium"   # brief 035, seção 4
+teto_saida_tokens = 8000   # brief 035, seção 4
+
+[tarefas.atualizar_trecho]
+modelo = "opus"   # brief 036, seção 3
+esforco = "medium"   # brief 036, seção 3
+teto_saida_tokens = 8000   # brief 036, seção 3
+
+[tarefas.sugerir_elemento]
+modelo = "opus"   # brief 037, seção 1
+esforco = "medium"   # brief 037, seção 1
+teto_saida_tokens = 8000   # brief 037, seção 1
+
+[tarefas.classificar_variante]
+modelo = "opus"   # brief 038, seção 4
+esforco = "low"   # brief 038, seção 4
+teto_saida_tokens = 2000   # brief 038, seção 4
+
+[tarefas.propor_variantes]
+modelo = "opus"   # brief 038, seção 5
+esforco = "medium"   # brief 038, seção 5
+teto_saida_tokens = 6000   # brief 038, seção 5
 
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
@@ -162,3 +194,7 @@ diferenca_minima_valor_trocado = 0.01   # ARQUITETURA §5.7 e Anexo C.1
 
 [comparacao]                             # ARQUITETURA, Anexo D
 diferenca_maxima_arredondamento = 0.01   # ARQUITETURA, Anexo D
+
+[revisao]                                # brief 036: a página de revisão
+porta_inicial = 8765                     # a primeira porta livre a partir desta
+aviso_estimativa_centavos = 500          # estimativa acima de US$ 5,00: aviso em destaque

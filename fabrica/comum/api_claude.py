@@ -267,15 +267,7 @@ class ApiClaude:
             return "corte"
         inicio = self._relogio()
         try:
-            mensagem = self._com_novas_tentativas(
-                lambda: self._cliente.messages.create(
-                    model=pedido.modelo,
-                    max_tokens=pedido.teto_saida,
-                    messages=self._mensagens(pedido),
-                    output_config=self._saida(pedido),
-                ),
-                cobra=True,
-            )
+            mensagem = self._com_novas_tentativas(lambda: self._enviar(pedido), cobra=True)
         except _Esgotado as esgotado:
             return self._pausa(pedido, str(esgotado))
         fim = self._relogio()
@@ -283,6 +275,21 @@ class ApiClaude:
         self._arquivos.gravar_json(caminho_resposta, resposta)
         self._registrar(pedido, resposta, inicio, fim)
         return resposta.situacao
+
+    def _enviar(self, pedido: Pedido) -> Any:
+        """Envio por streaming, com os mesmos parâmetros, para toda tarefa.
+
+        O SDK recusa a chamada sem streaming quando estima mais de 10 minutos (teto de
+        saída acima de cerca de 21 mil tokens, como os 32 mil da `base_redacao`).
+        `get_final_message` devolve a mesma `Message` da chamada sem streaming.
+        """
+        with self._cliente.messages.stream(
+            model=pedido.modelo,
+            max_tokens=pedido.teto_saida,
+            messages=self._mensagens(pedido),
+            output_config=self._saida(pedido),
+        ) as fluxo:
+            return fluxo.get_final_message()
 
     def _registrar(
         self, pedido: Pedido, resposta: Resposta, inicio: datetime.datetime, fim: datetime.datetime

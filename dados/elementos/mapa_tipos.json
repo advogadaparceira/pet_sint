@@ -1,0 +1,52 @@
+{
+  "versao_catalogo": "7",
+  "tipos": [
+    {
+      "tipo": "peticao_inicial_jec",
+      "blocos": {
+        "enderecamento": ["C01"],
+        "qualificacao": ["C03", "C04", "C05", "C10"],
+        "fatos": ["C11"],
+        "tentativa_previa": ["sem_codigo"],
+        "fundamentos": ["C12", "C24"],
+        "tutela_urgencia": ["E01", "C22"],
+        "pedidos": ["C13", "C19"],
+        "provas": ["C15", "C09"],
+        "audiencia_conciliacao": ["sem_codigo"],
+        "valor_causa": ["C14"],
+        "fecho": ["C06", "C07", "C08", "C09"]
+      },
+      "obrigatorios": ["C01", "C03", "C04", "C11", "C12", "C13", "C14", "C15", "C08"],
+      "peca_inteira": ["C25", "C17"]
+    },
+    {
+      "tipo": "embargos_declaracao",
+      "blocos": {
+        "enderecamento": ["C01"],
+        "identificacao": ["C02", "C03", "C04", "C05", "C10"],
+        "tempestividade": ["H02"],
+        "cabimento": ["H01", "H03"],
+        "vicio": ["H12"],
+        "razoes": ["H12"],
+        "efeito_modificativo": ["H08"],
+        "pedidos": ["H08"],
+        "fecho": ["C06", "C07", "C08"]
+      },
+      "obrigatorios": ["C01", "C02", "C03", "C04", "H02", "H01", "H03", "H12", "H08", "C08"],
+      "peca_inteira": []
+    },
+    {
+      "tipo": "manifestacao_ar_negativo",
+      "blocos": {
+        "enderecamento": ["C01"],
+        "identificacao": ["C02", "C03", "C04", "C05", "C10"],
+        "exposicao": ["K27"],
+        "novo_endereco": ["sem_codigo"],
+        "pedidos": ["K27"],
+        "fecho": ["C06", "C07", "C08"]
+      },
+      "obrigatorios": ["C01", "C02", "C03", "C04", "K27", "C08"],
+      "peca_inteira": []
+    }
+  ]
+}

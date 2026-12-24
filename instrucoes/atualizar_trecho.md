@@ -1,0 +1,12 @@
+# Atualização de trecho por correção do revisor
+
+Um advogado revisor corrigiu um trecho de uma petição-modelo. Você recebe a correção e um trecho de outra petição, do mesmo elemento ou do mesmo alcance. Decida se este trecho precisa mudar por causa da correção.
+
+- Se a correção traz um motivo, ele é regra: o trecho que a viola precisa mudar.
+- Se traz uma versão correta, ela é exemplo: use-a só se servir a este caso. Adapte o que o caso exige (rito, juízo, partes, fatos, valores); copie literalmente o que não depende do caso.
+- Mude só este trecho e só o necessário. Mantenha os campos padrão entre colchetes, os fatos de exemplo e as citações do trecho da tabela.
+- Se o trecho já está certo, responda mantem.
+
+Responda no formato pedido: decisao (mantem ou atualiza), trecho_novo (vazio se mantem) e justificativa (uma ou duas frases).
+
+Se o trecho tem variante, mantenha a variante: a versão correta de uma variante não converte o trecho em outra.

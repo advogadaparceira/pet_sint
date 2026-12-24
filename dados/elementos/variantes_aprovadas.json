@@ -1,0 +1,20 @@
+{
+  "versao": "2026-12-09",
+  "variantes": [
+    {
+      "codigo": "C04",
+      "id": "C04-gerais",
+      "nome": "Poderes gerais do foro",
+      "descricao": "Procuração só com os poderes gerais do foro, para conduzir o processo (CPC, art. 105, caput).",
+      "quando_usar": "Quando a petição não pede nem prevê ato que exija poder especial."
+    },
+    {
+      "codigo": "C04",
+      "id": "C04-especiais",
+      "nome": "Poderes gerais e especiais",
+      "descricao": "Procuração com os poderes gerais do foro e os poderes especiais do art. 105 do CPC, como transigir, desistir, renunciar, receber e dar quitação.",
+      "quando_usar": "Quando a petição pede ou prevê acordo, desistência, renúncia, levantamento de valores ou quitação, e sempre que se queira deixar esses poderes expressos."
+    }
+  ],
+  "origem": "aprovadas pelo responsável em 09/12/2026"
+}

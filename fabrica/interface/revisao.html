@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Revisão de petições por trechos</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #F6F6F3; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: #1B1B1A; }
+  a { color: #1F4FB8; } a:hover { color: #163a87; }
+  button { font-family: inherit; cursor: pointer; }
+  textarea, select { font-family: inherit; }
+  .pagina { min-height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 32px; background: #FFFFFF; border-bottom: 1px solid #E3E2DC; }
+  .sobretitulo { font-size: 12px; color: #5F5E57; letter-spacing: 0.04em; text-transform: uppercase; }
+  .titulo { font-size: 20px; font-weight: 700; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .titulo select { font-size: 15px; padding: 4px 8px; border: 1px solid #E3E2DC; border-radius: 8px; background: #FFFFFF; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  .chip.a { background: #EEF2FB; color: #1F4FB8; }
+  .chip.r { background: #FDF0E6; color: #9A4A0B; }
+  .chip.p { background: #EFEFEA; color: #4A4943; }
+  .corpo { display: flex; flex-wrap: wrap; gap: 24px; padding: 24px 32px; flex-grow: 1; align-items: flex-start; }
+  nav { flex: 1 1 220px; max-width: 260px; display: flex; flex-direction: column; gap: 8px; }
+  .rotulo-secao { font-size: 12px; font-weight: 600; color: #5F5E57; text-transform: uppercase; letter-spacing: 0.04em; }
+  .peticao { display: flex; flex-direction: column; gap: 2px; padding: 12px; border-radius: 10px; text-decoration: none; color: #1B1B1A; background: #FFFFFF; border: 1px solid #E3E2DC; text-align: left; font-size: inherit; }
+  .peticao.ativa { border: 2px solid #1B1B1A; }
+  .peticao .nome { font-weight: 600; font-size: 14px; }
+  .peticao .materia { font-size: 13px; color: #5F5E57; }
+  .peticao .progresso { font-size: 12px; color: #5F5E57; }
+  .nota { margin-top: 12px; padding: 12px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E3E2DC; font-size: 13px; line-height: 1.45; color: #4A4943; }
+  main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  .cabeca { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h1 { margin: 0; font-size: 22px; }
+  .sub { font-size: 13px; color: #5F5E57; }
+  .filtro { display: flex; flex-wrap: wrap; gap: 6px; }
+  .filtro button { padding: 6px 12px; border-radius: 999px; border: 1px solid #E3E2DC; background: #FFFFFF; color: #4A4943; font-size: 13px; font-weight: 600; }
+  .filtro button.ativo { background: #1B1B1A; color: #FFFFFF; border-color: #1B1B1A; }
+  .cartao { background: #FFFFFF; border: 1px solid #E3E2DC; border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .cartao.aprovado { border-color: #1F4FB8; }
+  .cartao.reprovado { border-color: #C2620F; }
+  .cartao.escolhido { box-shadow: 0 0 0 3px #EEF2FB; }
+  .topo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+  .topo .quem { display: flex; flex-direction: column; gap: 2px; }
+  .pequeno { font-size: 12px; color: #5F5E57; }
+  .elemento { font-size: 16px; font-weight: 600; }
+  .botoes { display: flex; gap: 8px; }
+  .bt { min-height: 44px; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; background: #FFFFFF; }
+  .bt.a { border: 1px solid #1F4FB8; color: #1F4FB8; }
+  .bt.r { border: 1px solid #C2620F; color: #C2620F; }
+  .bt.oculto { visibility: hidden; }
+  .rotulo-estado { align-self: flex-start; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #EFEFEA; color: #4A4943; }
+  .rotulo-estado.aprovado { background: #EEF2FB; color: #1F4FB8; }
+  .rotulo-estado.reprovado { background: #FDF0E6; color: #9A4A0B; }
+  .rotulo-estado.atualizado { background: #FFF6D6; color: #6B5300; }
+  .texto { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 15px; line-height: 1.6; white-space: pre-line; color: #22221F; }
+  .aprovado-nota { font-size: 13px; color: #1F4FB8; }
+  .reprovar { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 10px; background: #FDF6F0; }
+  .campo { display: flex; flex-direction: column; gap: 6px; }
+  .campo label { font-size: 13px; font-weight: 600; color: #9A4A0B; }
+  .campo textarea { padding: 10px; border: 1px solid #E0B38E; border-radius: 8px; font-size: 14px; resize: vertical; background: #FFFFFF; width: 100%; overflow-x: hidden; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .campo textarea.serif { font-size: 15px; font-family: Georgia, "Times New Roman", serif; }
+  .efeito { font-size: 13px; line-height: 1.5; color: #22221F; border-top: 1px solid #EBD3BE; padding-top: 10px; white-space: pre-line; }
+  .situacao { font-size: 12px; color: #5F5E57; }
+  .desfazer { min-height: 44px; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid #E3E2DC; background: #FFFFFF; color: #4A4943; }
+  .desfazer.oculto { visibility: hidden; }
+  .confirmar { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: #EFEFEA; font-size: 13px; line-height: 1.45; }
+  .salvar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .salvar button { min-height: 44px; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; border: 1px solid #C2620F; background: #C2620F; color: #FFFFFF; }
+  .salvar button:disabled { background: #FFFFFF; color: #B9B7AE; border-color: #E3E2DC; cursor: default; }
+  .estado-salvo { font-size: 13px; font-weight: 600; color: #1F4FB8; }
+  .estado-salvo.sujo { color: #9A4A0B; }
+  .situacao.erro { color: #9A4A0B; font-weight: 600; }
+  .outras { font-size: 12px; color: #5F5E57; border-top: 1px dashed #E3E2DC; padding-top: 8px; }
+  .troca { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: #EEF2FB; font-size: 13px; line-height: 1.45; }
+  .troca .selo { font-weight: 700; color: #1F4FB8; }
+  .troca .antes { font-family: Georgia, "Times New Roman", serif; font-size: 14px; color: #5F5E57; text-decoration: line-through; white-space: pre-line; }
+  .troca .depois { font-family: Georgia, "Times New Roman", serif; font-size: 14px; color: #22221F; white-space: pre-line; }
+  .alerta { padding: 12px; border-radius: 10px; background: #FDF0E6; color: #9A4A0B; font-size: 13px; line-height: 1.45; white-space: pre-line; }
+  aside { flex: 1 1 280px; max-width: 340px; display: flex; flex-direction: column; gap: 16px; }
+  .caixa { background: #FFFFFF; border: 1px solid #E3E2DC; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .caixa .titulo-caixa { font-size: 14px; font-weight: 700; }
+  .item { font-size: 13px; line-height: 1.45; padding: 10px; background: #F6F6F3; border-radius: 8px; }
+  .ligacao { font-size: 13px; font-weight: 600; background: none; border: 0; padding: 0; color: #1F4FB8; text-align: left; text-decoration: underline; }
+  footer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 32px; background: #1B1B1A; color: #FFFFFF; }
+  footer .resumo { font-size: 14px; line-height: 1.45; }
+  footer button { padding: 12px 20px; min-height: 44px; border: 0; border-radius: 8px; background: #FFFFFF; color: #1B1B1A; font-size: 14px; font-weight: 700; }
+  footer button:disabled { opacity: 0.6; cursor: default; }
+  .fundo { position: fixed; inset: 0; background: rgba(27, 27, 26, 0.45); display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .janela { background: #FFFFFF; border-radius: 12px; padding: 20px 24px; max-width: 560px; width: 100%; display: flex; flex-direction: column; gap: 12px; max-height: 85vh; overflow: auto; }
+  .janela h2 { margin: 0; font-size: 18px; }
+  .janela ul { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
+  .janela .linhas { font-size: 12px; color: #4A4943; max-height: 200px; overflow: auto; white-space: pre-line; background: #F6F6F3; border-radius: 8px; padding: 8px; }
+  .destaque { padding: 12px; border-radius: 10px; background: #C2620F; color: #FFFFFF; font-weight: 700; font-size: 14px; }
+  .acoes { display: flex; gap: 8px; justify-content: flex-end; }
+  .acoes button { min-height: 44px; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; border: 1px solid #1B1B1A; background: #FFFFFF; }
+  .acoes button.principal { background: #1B1B1A; color: #FFFFFF; }
+  .vazio { font-size: 14px; color: #5F5E57; }
+  .variante { font-size: 13px; color: #4A4943; }
+  .variante strong { color: #1B1B1A; }
+  .lista-variantes { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px; border-radius: 10px; background: #F6F6F3; }
+  .lista-variantes button { min-height: 36px; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid #E3E2DC; background: #FFFFFF; color: #1B1B1A; }
+  .tipos { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: #F6F6F3; }
+  .tipos textarea { padding: 8px; border: 1px solid #E3E2DC; border-radius: 8px; font-size: 14px; width: 100%; }
+  .tipos button { align-self: flex-start; min-height: 40px; padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid #1B1B1A; background: #FFFFFF; }
+  .cobertura { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .cobertura th, .cobertura td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #EFEFEA; vertical-align: top; }
+  .cobertura td.falta { color: #9A4A0B; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="pagina">
+  <header>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <div class="sobretitulo">pet_sint · revisão</div>
+      <div class="titulo" id="titulo">Petições para aprovar</div>
+    </div>
+    <div class="chips">
+      <span class="chip a" id="n-aprov">0 aprovados</span>
+      <span class="chip r" id="n-reprov">0 reprovados</span>
+      <span class="chip p" id="n-pend">0 a revisar</span>
+    </div>
+  </header>
+  <div class="corpo">
+    <nav aria-label="Petições">
+      <div class="rotulo-secao">Petições</div>
+      <div id="peticoes" style="display: flex; flex-direction: column; gap: 8px"></div>
+      <div class="nota">Ver por <strong>parte da petição</strong>: compara o mesmo trecho em todas as petições da rodada. Clique num trecho e use o quadro à direita.</div>
+    </nav>
+    <main>
+      <div class="cabeca">
+        <h1 id="nome-peticao"></h1>
+        <span class="sub" id="sub-peticao"></span>
+      </div>
+      <div class="filtro" id="filtro" role="group" aria-label="Filtro dos trechos"></div>
+      <div id="trechos" style="display: flex; flex-direction: column; gap: 16px"></div>
+    </main>
+    <aside>
+      <div class="caixa" id="parecidos"></div>
+      <div class="caixa" id="correcoes"></div>
+      <div class="caixa" id="cobertura"></div>
+    </aside>
+  </div>
+  <footer>
+    <div class="resumo" id="resumo"></div>
+    <button type="button" id="aplicar">Aplicar revisão</button>
+  </footer>
+</div>
+<div id="janela"></div>
+<script>
+"use strict";
+const estado = {
+  rodadas: [], rodada: null, peticoes: [], correcoes: [], atual: null, peticao: null,
+  filtro: "todos", escolhido: null, porParte: false, parecidos: null,
+  abertos: {}, rascunhos: {}, mensagens: {},
+  sujos: {}, salvosEm: {}, confirmando: {},
+  lidos: {}, nomes: {},  // brief 041: o que o servidor tinha em cada trecho quando a página o leu
+  sugestoes: [], pendentesSug: 0, observacoes: {},
+  propostas: [], pendentesVar: 0, cobertura: [], trocandoVariante: {}, pedindoTipos: {}, tipos: {}, filtroVariante: "",  // brief 038  // brief 037  // alterações não salvas e o horário do último salvamento
+};
+
+const EFEITO = {
+  dois: "• O motivo vira regra fixa (guardrail), e o agente revisa por raciocínio todas as petições parecidas com a regra nova.\n• Esta petição recebe a versão correta, literalmente. Ela vira exemplo, e o agente confere por raciocínio se o exemplo serve às petições parecidas antes de atualizá-las.",
+  motivo: "• O motivo vira regra fixa (guardrail).\n• O agente revisa por raciocínio todas as petições parecidas e atualiza as que violam a regra nova.",
+  versao: "• Esta petição recebe a versão correta, literalmente.\n• A versão vira exemplo; o agente confere por raciocínio se ela serve a cada petição parecida e atualiza as que devem mudar.",
+  nada: "Nada ainda: preencha o motivo, a versão correta ou os dois.",
+};
+function efeito(m, v) {
+  if (m && v) return EFEITO.dois;
+  if (m) return EFEITO.motivo;
+  if (v) return EFEITO.versao;
+  return EFEITO.nada;
+}
+
+function el(tag, atributos, ...filhos) {
+  const no = document.createElement(tag);
+  for (const [nome, valor] of Object.entries(atributos || {})) {
+    if (valor === undefined || valor === null || valor === false) continue;
+    if (nome.startsWith("on")) no.addEventListener(nome.slice(2), valor);
+    else if (nome === "class") no.className = valor;
+    else no.setAttribute(nome, valor === true ? "" : valor);
+  }
+  for (const filho of filhos.flat()) {
+    if (filho === null || filho === undefined || filho === false) continue;
+    no.append(filho instanceof Node ? filho : document.createTextNode(String(filho)));
+  }
+  return no;
+}
+
+async function pegar(caminho) {
+  const r = await fetch(caminho, { cache: "no-store" });
+  const dados = await r.json();
+  if (!r.ok) throw new Error(dados.erro || "falha");
+  return dados;
+}
+async function enviar(caminho, corpo) {
+  const r = await fetch(caminho, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+  const dados = await r.json();
+  if (!r.ok) throw Object.assign(new Error(dados.erro || "falha"), { mudou: !!dados.mudou });
+  return dados;
+}
+const q = (s) => encodeURIComponent(s);
+const chave = (rodada, id, trecho) => rodada + "|" + id + "|" + trecho;
+
+// Brief 041: guarda o que o servidor tem em cada trecho, para mandar junto com a decisão.
+// O trecho com texto não salvo fica com o que foi lido antes de o senhor começar a escrever:
+// é assim que o servidor percebe que outra aba, ou o Terminal, mudou o formulário.
+function anotarLidos(trechos, rodada, id) {
+  for (const t of trechos) {
+    const k = chave(rodada || t.rodada, id || t.id, t.trecho);
+    estado.nomes[k] = (rodada || t.rodada) + ", " + (id || t.id) + ", trecho " + t.numero + " (" + t.nome + ")";
+    if (estado.sujos[k] && estado.lidos[k]) continue;
+    estado.lidos[k] = { decisao: t.decisao || "", motivo: t.motivo || "", versao: t.versao || "" };
+    if (!estado.sujos[k]) delete estado.rascunhos[k];
+  }
+}
+// Uma gravação de cada vez: a seguinte já leva o que a anterior deixou no servidor.
+let fila = Promise.resolve();
+function naFila(acao) {
+  const feita = fila.then(acao);
+  fila = feita.catch(() => {});
+  return feita;
+}
+const comTexto = (r) => !!(r && (r.motivo.trim() || r.versao.trim()));
+
+// --- carga ----------------------------------------------------------------------------
+
+async function carregarTudo() {
+  const r = await pegar("/api/rodadas");
+  estado.rodadas = r.rodadas;
+  if (!estado.rodada) estado.rodada = r.inicial;
+  if (!estado.rodada) {
+    document.getElementById("trechos").replaceChildren(el("div", { class: "vazio" }, "Nenhuma rodada tem petições para aprovar."));
+    return;
+  }
+  await carregarRodada();
+}
+
+async function carregarSugestoes() {
+  const s = await pegar("/api/sugestoes");
+  estado.sugestoes = s.sugestoes; estado.pendentesSug = s.pendentes;
+  const v = await pegar("/api/variantes");  // brief 038
+  estado.propostas = v.propostas; estado.pendentesVar = v.pendentes; estado.cobertura = v.cobertura;
+}
+
+async function carregarRodada() {
+  await carregarSugestoes();
+  const r = await pegar("/api/peticoes?rodada=" + q(estado.rodada));
+  estado.peticoes = r.peticoes;
+  estado.correcoes = r.correcoes;
+  if (!estado.atual || !estado.peticoes.some((p) => p.id === estado.atual)) {
+    estado.atual = estado.peticoes.length ? estado.peticoes[0].id : null;
+  }
+  await carregarPeticao();
+}
+
+async function carregarPeticao() {
+  estado.peticao = estado.atual ? await pegar("/api/peticao?rodada=" + q(estado.rodada) + "&id=" + q(estado.atual)) : null;
+  if (estado.peticao) anotarLidos(estado.peticao.trechos, estado.peticao.rodada, estado.peticao.id);
+  if (estado.escolhido) await carregarParecidos(estado.escolhido);
+  desenhar();
+}
+
+async function carregarParecidos(trecho) {
+  estado.escolhido = trecho;
+  estado.parecidos = await pegar("/api/parecidos?trecho=" + q(trecho));
+  anotarLidos(estado.parecidos.trechos);
+}
+
+async function recarregar() {
+  await carregarSugestoes();
+  const r = await pegar("/api/peticoes?rodada=" + q(estado.rodada));
+  estado.peticoes = r.peticoes;
+  estado.correcoes = r.correcoes;
+  await carregarPeticao();
+}
+
+// --- decisões -------------------------------------------------------------------------
+
+// A situação por escrito no alto do cartão, e só as ações possíveis em cada uma.
+function situacaoDoTrecho(t) {
+  if (t.decisao === "aprovo") return ["Aprovado", "aprovado"];
+  if (t.decisao === "reprovo") return ["Reprovado", "reprovado"];
+  if (t.atualizado) return ["Atualizado pelo agente", "atualizado"];
+  return ["A revisar", ""];
+}
+const ACOES_DO_TRECHO = { "": ["aprovar", "reprovar"], aprovo: ["reprovar", "desfazer"], reprovo: ["aprovar", "desfazer"] };
+const ACOES_DA_SUGESTAO = { pendente: ["aprovar", "recusar"], aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] };
+// Brief 038: as variantes propostas pela IA seguem o mesmo padrão; "pedida" ainda não tem proposta.
+const ACOES_DAS_VARIANTES = { pedida: [], pendente: ["aprovar", "recusar"], aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] };
+
+// Texto selecionado na página: o clique que termina a seleção não abre o painel.
+function temSelecao() {
+  const s = window.getSelection();
+  return !!s && !s.isCollapsed && s.toString().trim() !== "";
+}
+
+function salvar(t, rodada, id, decisao) {
+  return naFila(() => salvarAgora(t, rodada, id, decisao));
+}
+
+async function salvarAgora(t, rodada, id, decisao) {
+  const k = chave(rodada, id, t.trecho);
+  const enviado = estado.rascunhos[k];
+  const lido = estado.lidos[k] || { decisao: t.decisao || "", motivo: t.motivo || "", versao: t.versao || "" };
+  const rascunho = enviado || lido;
+  // O texto escrito vai sempre junto: trocar ou desfazer a decisão nunca o apaga.
+  const corpo = { rodada, id, trecho: t.trecho, decisao, motivo: rascunho.motivo, versao: rascunho.versao, lido: lido };
+  if (decisao === "reprovo" && !comTexto(corpo)) {
+    estado.abertos[k] = true;
+    estado.mensagens[k] = { erro: true, texto: "Preencha o motivo, a versão correta ou os dois; sem eles, a reprovação não é salva." };
+    desenhar();
+    return;
+  }
+  const antes = t.decisao;
+  try {
+    const r = await enviar("/api/decisao", corpo);
+    estado.lidos[k] = r.lido;
+    // O campo pode ter mudado de novo enquanto o pedido ia: aí o texto novo continua não salvo.
+    if (estado.rascunhos[k] === enviado) { delete estado.rascunhos[k]; delete estado.sujos[k]; }
+    if (decisao === "reprovo") {
+      delete estado.mensagens[k];
+      estado.salvosEm[k] = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    } else {
+      const texto = decisao === "aprovo" ? "Aprovado e salvo no formulário."
+        : antes === "reprovo" ? "Reprovação desfeita. O motivo e a versão correta continuam no formulário."
+        : "Aprovação desfeita.";
+      estado.mensagens[k] = { erro: false, texto };
+      delete estado.salvosEm[k];
+      if (!estado.sujos[k]) delete estado.abertos[k];  // o texto foi junto
+    }
+  } catch (falha) {
+    // Recusado: o que o senhor digitou fica no campo, como não salvo.
+    if (falha.mudou) delete estado.lidos[k];  // a recarga abaixo lê de novo o trecho
+    estado.mensagens[k] = { erro: true, texto: falha.message };
+  }
+  delete estado.confirmando[k];
+  await recarregar();
+}
+
+function aoClicar(t, rodada, id, botao) {
+  const k = chave(rodada, id, t.trecho);
+  delete estado.confirmando[k];
+  if (botao === "a") {
+    // Clicar de novo em Aprovar não desfaz nada: desfazer só pelo botão próprio.
+    if (t.decisao === "aprovo") return;
+    return salvar(t, rodada, id, "aprovo");
+  }
+  // Clicar de novo em Reprovar não desfaz nada: o quadro continua aberto.
+  // De aprovado, Reprovar abre os dois campos, com o texto já escrito; nada se apaga.
+  if (t.decisao === "reprovo") return;
+  if (estado.abertos[k]) { desenhar(); return; }
+  estado.abertos[k] = true;
+  const r = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
+  if (r.motivo.trim() || r.versao.trim()) return salvar(t, rodada, id, "reprovo");
+  desenhar();
+}
+
+function pedirDesfazer(t, rodada, id) {
+  estado.confirmando[chave(rodada, id, t.trecho)] = true;
+  desenhar();
+}
+
+// --- desenho --------------------------------------------------------------------------
+
+function cartao(t, rodada, id, compacto) {
+  const k = chave(rodada, id, t.trecho);
+  // Brief 041: o bloco com erro de preenchimento, e o texto não salvo, ficam à vista.
+  const aberto = t.decisao === "reprovo" || estado.abertos[k] || !!t.erro || (estado.sujos[k] && comTexto(estado.rascunhos[k]));
+  const rascunho = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
+  const classe = "cartao" + (t.decisao === "aprovo" ? " aprovado" : aberto ? " reprovado" : "") + (!compacto && estado.escolhido === t.trecho ? " escolhido" : "");
+  const temTexto = (r) => !!(r.motivo.trim() || r.versao.trim());
+  const salva = t.decisao === "reprovo";
+  const podeSalvar = temTexto(rascunho) && (estado.sujos[k] || !salva);
+  const avisoSalvo = () => estado.sujos[k] ? "Alterações não salvas"
+    : salva ? (estado.salvosEm[k] ? "Correção salva às " + estado.salvosEm[k] : "Correção salva") : "";
+  const mudar = (campo) => (ev) => {
+    estado.rascunhos[k] = { ...(estado.rascunhos[k] || rascunho), [campo]: ev.target.value };
+    estado.sujos[k] = true;
+    const quadro = ev.target.closest(".reprovar");
+    const r = estado.rascunhos[k];
+    quadro.querySelector(".efeito-texto").textContent = efeito(r.motivo.trim(), r.versao.trim());
+    quadro.querySelector(".salvar button").disabled = !temTexto(r);
+    const aviso = quadro.querySelector(".estado-salvo");
+    aviso.textContent = avisoSalvo();
+    aviso.classList.add("sujo");
+  };
+  const gravar = () => {
+    const r = estado.rascunhos[k] || rascunho;
+    if (temTexto(r) && (estado.sujos[k] || !salva)) salvar(t, rodada, id, "reprovo");
+  };
+  const sair = () => {
+    const r = estado.rascunhos[k] || rascunho;
+    if (temTexto(r)) gravar();
+    else if (salva) { estado.mensagens[k] = { erro: true, texto: "Sem motivo e sem versão correta a reprovação não muda; a anterior continua salva." }; desenhar(); }
+  };
+  const idM = "motivo-" + k.replace(/[^a-zA-Z0-9]/g, "-");
+  const idV = "versao-" + k.replace(/[^a-zA-Z0-9]/g, "-");
+  const msg = estado.mensagens[k];
+  const [rotulo, classeRotulo] = situacaoDoTrecho(t);
+  const acoes = ACOES_DO_TRECHO[t.decisao || ""];
+  // Clique no cartão abre o painel só sem texto selecionado.
+  const abrirParecidos = (ev) => {
+    if (ev.target.closest("button,textarea,input,select,a") || ev.detail > 1) return;
+    if (temSelecao()) return;
+    escolher(t.trecho);
+  };
+  return el("section", { class: classe, "data-trecho": compacto ? null : t.trecho, onclick: compacto ? null : abrirParecidos },
+    el("span", { class: "rotulo-estado" + (classeRotulo ? " " + classeRotulo : "") }, rotulo),
+    el("div", { class: "topo" },
+      el("div", { class: "quem" },
+        el("span", { class: "pequeno" }, (compacto ? id + " · " : "") + "Trecho " + t.numero + " de " + t.total + " · elemento " + t.codigo),
+        el("span", { class: "elemento" }, t.nome),
+        (t.variantes || []).length ? el("span", { class: "variante" }, el("strong", null, "Variante: "), t.variante_nome || "sem variante — escolha em “Trocar variante”") : null,
+        compacto ? null : el("button", { type: "button", class: "ligacao", onclick: () => escolher(t.trecho) }, "Ver nas outras petições")),
+      el("div", { class: "botoes" },
+        // Só as ações possíveis aparecem; o lugar de cada botão fica sempre reservado,
+        // para Aprovar e Reprovar nunca mudarem de lugar. Nenhum botão fica "aceso".
+        botao("desfazer", acoes.includes("desfazer"), () => pedirDesfazer(t, rodada, id), t.decisao === "reprovo" ? "Desfazer reprovação" : "Desfazer aprovação"),
+        botao("bt a", acoes.includes("aprovar"), () => aoClicar(t, rodada, id, "a"), "Aprovar"),
+        botao("bt r", acoes.includes("reprovar"), () => aoClicar(t, rodada, id, "r"), "Reprovar"))),
+    compacto ? null : variantesDoCartao(t, rodada, id),
+    estado.confirmando[k] && t.decisao ? el("div", { class: "confirmar", role: "alertdialog" },
+      el("div", null, el("strong", null, t.decisao === "aprovo" ? "Desfazer a aprovação deste trecho?" : "Desfazer a reprovação deste trecho?"),
+        " O trecho volta a “a revisar”. O motivo e a versão correta continuam no formulário."),
+      el("div", { class: "acoes" },
+        el("button", { type: "button", onclick: () => { delete estado.confirmando[k]; desenhar(); } }, "Cancelar"),
+        el("button", { type: "button", class: "principal", onclick: () => salvar(t, rodada, id, "") }, t.decisao === "aprovo" ? "Desfazer aprovação" : "Desfazer reprovação"))) : null,
+    t.atualizado && t.troca ? el("div", { class: "troca" },
+      el("div", { class: "selo" }, "Atualizado pelo agente (versão r" + t.troca.versao + ") — confira e decida de novo"),
+      el("div", { class: "pequeno" }, "Antes"),
+      el("div", { class: "antes" }, t.troca.texto_antigo),
+      el("div", { class: "pequeno" }, "Depois"),
+      el("div", { class: "depois" }, t.troca.texto_novo),
+      el("div", null, el("strong", null, "Justificativa do agente: "), t.troca.justificativa),
+      el("div", null, el("strong", null, "Correção que causou a mudança: "), t.troca.causa + (t.troca.correcao ? " — " + t.troca.correcao : " — versão correta escrita pelo senhor em outra petição"))) : null,
+    t.atualizado && t.troca ? null : el("p", { class: "texto" }, t.texto),
+    t.troca && t.troca.origem === "versao_correta" && t.troca.avisos.length ? el("div", { class: "alerta" }, "Versão correta aplicada como o senhor escreveu. Avisos do programa:\n" + t.troca.avisos.map((a) => "• " + a).join("\n")) : null,
+    t.a_revisar ? el("div", { class: "alerta" }, "O agente não conseguiu atualizar este trecho (" + t.a_revisar.origem + "); fica para o senhor revisar:\n" + t.a_revisar.motivo) : null,
+    t.erro ? el("div", { class: "alerta" }, "Erro de preenchimento no formulário (" + t.erro + "). O texto escrito está abaixo; escolha Aprovar ou Reprovar.") : null,
+    t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
+    aberto ? el("div", { class: "reprovar" },
+      el("div", { style: "font-size: 13px; color: #4A4943" }, "Preencha um dos campos ou os dois."),
+      el("div", { class: "campo" },
+        el("label", { for: idM }, "1. Motivo do erro"),
+        (() => { const a = el("textarea", { id: idM, rows: "3", placeholder: "O que está errado e por quê, em linguagem comum", oninput: mudar("motivo"), onchange: sair }); a.value = rascunho.motivo; return a; })()),
+      el("div", { class: "campo" },
+        el("label", { for: idV }, "2. Versão correta"),
+        (() => { const a = el("textarea", { id: idV, rows: "3", class: "serif", placeholder: "O trecho como deve ficar, escrito por inteiro", oninput: mudar("versao"), onchange: sair }); a.value = rascunho.versao; return a; })()),
+      el("div", { class: "efeito" }, el("strong", null, "O que o agente vai fazer:"), "\n", el("span", { class: "efeito-texto" }, efeito(rascunho.motivo.trim(), rascunho.versao.trim()))),
+      el("div", { class: "salvar" },
+        el("button", { type: "button", disabled: !podeSalvar, onmousedown: (ev) => ev.preventDefault(), onclick: gravar }, "Salvar correção"),
+        el("span", { class: "estado-salvo" + (estado.sujos[k] ? " sujo" : "") }, avisoSalvo())),
+      el("div", { class: "situacao" }, "Salva ao clicar em Salvar correção ou ao sair do campo.")) : null,
+    msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : "") }, msg.texto) : null);
+}
+
+// --- variantes do trecho (brief 038) ------------------------------------------------
+
+async function trocarVariante(t, rodada, id, variante) {
+  const k = chave(rodada, id, t.trecho);
+  try {
+    await enviar("/api/variante", { rodada, id, trecho: t.trecho, variante });
+    estado.mensagens[k] = { erro: false, texto: "Variante trocada e salva no banco de exemplos." };
+  } catch (falha) {
+    estado.mensagens[k] = { erro: true, texto: falha.message };
+  }
+  delete estado.trocandoVariante[k];
+  await recarregar();
+}
+
+async function pedirVariantes(t, rodada, id) {
+  const k = chave(rodada, id, t.trecho);
+  try {
+    const r = await enviar("/api/variantes/pedir", { rodada, id, trecho: t.trecho, tipos: estado.tipos[k] || "" });
+    estado.mensagens[k] = { erro: false, texto: "Pedido " + r.id + " gravado. Para a IA propor as variantes, rode no Terminal: uv run python -m fabrica elementos --propor-variantes" };
+    delete estado.pedindoTipos[k];
+  } catch (falha) {
+    estado.mensagens[k] = { erro: true, texto: falha.message };
+  }
+  await recarregar();
+}
+
+function variantesDoCartao(t, rodada, id) {
+  const k = chave(rodada, id, t.trecho);
+  const lista = t.variantes || [];
+  const filhos = [];
+  const ligacoes = [];
+  if (lista.length) {
+    ligacoes.push(el("button", { type: "button", class: "ligacao", onclick: () => { estado.trocandoVariante[k] = !estado.trocandoVariante[k]; desenhar(); } }, "Trocar variante"));
+  }
+  if (t.codigo && t.codigo !== "sem_codigo") {
+    ligacoes.push(el("button", { type: "button", class: "ligacao", onclick: () => { estado.pedindoTipos[k] = !estado.pedindoTipos[k]; desenhar(); } }, "Este elemento tem tipos diferentes"));
+  }
+  if (ligacoes.length) filhos.push(el("div", { style: "display: flex; flex-wrap: wrap; gap: 16px" }, ...ligacoes));
+  if (estado.trocandoVariante[k] && lista.length) {
+    filhos.push(el("div", { class: "lista-variantes", role: "group", "aria-label": "Variantes do elemento" },
+      ...lista.map((v) => el("button", { type: "button", disabled: v.id === t.variante, onclick: () => trocarVariante(t, rodada, id, v.id) }, v.nome + (v.id === t.variante ? " (atual)" : "")))));
+  }
+  if (estado.pedindoTipos[k]) {
+    const campo = el("textarea", { id: "tipos-" + k.replace(/[^a-zA-Z0-9]/g, "-"), rows: "2", placeholder: "Opcional: os tipos que o senhor vê neste elemento", oninput: (ev) => { estado.tipos[k] = ev.target.value; } });
+    campo.value = estado.tipos[k] || "";
+    filhos.push(el("div", { class: "tipos" },
+      el("label", { for: campo.id, style: "font-size: 13px; font-weight: 600" }, "Quais tipos?"), campo,
+      el("button", { type: "button", onclick: () => pedirVariantes(t, rodada, id) }, "Pedir proposta de variantes")));
+  }
+  return filhos.length ? el("div", { style: "display: flex; flex-direction: column; gap: 8px" }, ...filhos) : null;
+}
+
+function botao(classe, visivel, acao, texto) {
+  return el("button", { type: "button", class: classe + (visivel ? "" : " oculto"), disabled: !visivel, "aria-hidden": visivel ? null : "true", tabindex: visivel ? null : "-1", onclick: acao }, texto);
+}
+
+function passa(t) {
+  switch (estado.filtro) {
+    case "revisar": return t.decisao === null;
+    case "aprovados": return t.decisao === "aprovo";
+    case "reprovados": return t.decisao === "reprovo";
+    case "atualizados": return t.atualizado;
+    default: return true;
+  }
+}
+
+function desenharCabecalho() {
+  const titulo = document.getElementById("titulo");
+  titulo.replaceChildren("Petições para aprovar — rodada ");
+  if (estado.rodadas.length > 1) {
+    const s = el("select", { "aria-label": "Rodada", onchange: async (ev) => { estado.rodada = ev.target.value; estado.atual = null; estado.escolhido = null; estado.parecidos = null; await carregarRodada(); } },
+      estado.rodadas.map((r) => el("option", { value: r.rodada, selected: r.rodada === estado.rodada }, r.rodada)));
+    titulo.append(s);
+  } else {
+    titulo.append(estado.rodada || "");
+  }
+  const total = estado.peticoes.reduce((s, p) => s + p.total, 0);
+  const aprov = estado.peticoes.reduce((s, p) => s + p.aprovados, 0);
+  const reprov = estado.peticoes.reduce((s, p) => s + p.reprovados, 0);
+  document.getElementById("n-aprov").textContent = aprov + " aprovados";
+  document.getElementById("n-reprov").textContent = reprov + " reprovados";
+  document.getElementById("n-pend").textContent = (total - aprov - reprov) + " a revisar";
+  document.getElementById("resumo").textContent = aprov + " trechos viram modelo · " + reprov + " reprovados viram correção · o agente atualiza as petições parecidas";
+}
+
+function desenharPeticoes() {
+  document.getElementById("peticoes").replaceChildren(...estado.peticoes.map((p) =>
+    el("button", { type: "button", class: "peticao" + (p.id === estado.atual ? " ativa" : ""), onclick: async () => { estado.atual = p.id; await carregarPeticao(); window.scrollTo(0, 0); } },
+      el("span", { class: "nome" }, p.id + " · " + p.rotulo),
+      el("span", { class: "materia" }, p.materia),
+      el("span", { class: "progresso" }, p.revisados + " de " + p.total + " trechos revisados" + (p.atualizados ? " · " + p.atualizados + " atualizado(s) pelo agente" : "")),
+      p.sugestoes ? el("span", { class: "progresso", style: "color: #9A4A0B; font-weight: 600" }, p.sugestoes + " sugestão(ões) de elemento a validar") : null)));
+}
+
+function desenharPeticao() {
+  const p = estado.peticao;
+  if (!p) return;
+  document.getElementById("nome-peticao").textContent = p.id + " · " + p.rotulo;
+  const visiveis = p.trechos.filter(passa);
+  document.getElementById("sub-peticao").textContent = p.materia + " · " + visiveis.length + " de " + p.trechos.length + " trechos";
+  const opcoes = [["todos", "Todos"], ["revisar", "A revisar"], ["aprovados", "Aprovados"], ["reprovados", "Reprovados"], ["atualizados", "Atualizados pelo agente"], ["sugestoes", "Sugestões de elemento (" + estado.pendentesSug + ")"], ["variantes", "Variantes a validar (" + estado.pendentesVar + ")"]];
+  document.getElementById("filtro").replaceChildren(...opcoes.map(([v, nome]) =>
+    el("button", { type: "button", class: estado.filtro === v ? "ativo" : "", "aria-pressed": estado.filtro === v ? "true" : "false", onclick: () => { estado.filtro = v; desenhar(); } }, nome)));
+  if (estado.filtro === "variantes") {  // brief 038: as propostas de variantes novas
+    document.getElementById("sub-peticao").textContent = estado.pendentesVar + " proposta(s) de variantes a validar";
+    document.getElementById("trechos").replaceChildren(...(estado.propostas.length ? estado.propostas.map(cartaoVariantes) : [el("div", { class: "vazio" }, "Nenhum pedido de variantes ainda. Use “Este elemento tem tipos diferentes” no cartão do trecho.")]));
+    return;
+  }
+  if (estado.filtro === "sugestoes") {  // brief 037: as sugestões de todas as petições
+    document.getElementById("sub-peticao").textContent = estado.pendentesSug + " sugestão(ões) a validar, de todas as petições";
+    document.getElementById("trechos").replaceChildren(...(estado.sugestoes.length ? estado.sugestoes.map(cartaoSugestao) : [el("div", { class: "vazio" }, "Nenhuma sugestão de elemento ainda.")]));
+    return;
+  }
+  document.getElementById("trechos").replaceChildren(...(visiveis.length ? visiveis.map((t) => cartao(t, p.rodada, p.id, false)) : [el("div", { class: "vazio" }, "Nenhum trecho neste filtro.")]));
+}
+
+async function escolher(trecho) {
+  if (estado.escolhido === trecho && estado.parecidos) return;  // nada muda: não redesenha
+  await carregarParecidos(trecho);
+  // Só o painel e o destaque do cartão mudam: os cartões não são refeitos, e o texto
+  // selecionado neles continua selecionado.
+  for (const c of document.querySelectorAll("#trechos .cartao[data-trecho]")) c.classList.toggle("escolhido", c.dataset.trecho === trecho);
+  desenharParecidos();
+}
+
+function desenharParecidos() {
+  const caixa = document.getElementById("parecidos");
+  const lista = estado.parecidos;
+  if (!lista || !estado.escolhido) {
+    caixa.replaceChildren(el("div", { class: "titulo-caixa" }, "Mesmo trecho nas outras petições"),
+      el("div", { class: "pequeno", style: "font-size: 13px" }, "Clique num trecho, ou em “Ver nas outras petições”, para ver o mesmo elemento nas outras petições."));
+    return;
+  }
+  const meu = lista.trechos.find((t) => t.trecho === estado.escolhido && t.id === estado.atual) || lista.trechos.find((t) => t.trecho === estado.escolhido);
+  const nomesVar = Object.fromEntries((lista.variantes || []).map((v) => [v.id, v.nome]));
+  const filtroVar = (lista.variantes || []).some((v) => v.id === estado.filtroVariante) ? estado.filtroVariante : "";
+  const outros = lista.trechos.filter((t) => !(t.id === estado.atual && t.rodada === estado.rodada) && (!filtroVar || t.variante === filtroVar));
+  const itens = outros.map((t) => el("div", { class: "item" }, el("strong", null, t.id), (t.rodada !== estado.rodada ? " (" + t.rodada + ")" : ""),
+    (lista.variantes || []).length ? " · variante: " + (nomesVar[t.variante] || "sem variante") : "", " · ",
+    t.igual && meu ? "copiou o trecho de " + estado.atual + " sem mudança" : t.texto.length > 160 ? t.texto.slice(0, 160) + "…" : t.texto));
+  const filhos = [el("div", { class: "titulo-caixa" }, "Mesmo trecho nas outras petições"),
+    el("div", { class: "pequeno", style: "font-size: 13px" }, (meu ? meu.nome : lista.codigo)),
+    (lista.variantes || []).length ? el("select", { "aria-label": "Filtrar por variante", onchange: (ev) => { estado.filtroVariante = ev.target.value; desenharParecidos(); } },
+      el("option", { value: "", selected: !filtroVar }, "Todas as variantes"),
+      ...lista.variantes.map((v) => el("option", { value: v.id, selected: v.id === filtroVar }, v.nome))) : null,
+    ...(itens.length ? itens : [el("div", { class: "pequeno" }, filtroVar ? "Nenhuma outra petição tem este elemento nesta variante." : "Nenhuma outra petição tem este elemento.")])];
+  if (lista.trechos.length > 1) {
+    filhos.push(el("button", { type: "button", class: "ligacao", onclick: () => { estado.porParte = !estado.porParte; desenhar(); } },
+      estado.porParte ? "Fechar a vista por parte da petição" : "Ver por parte da petição: revisar os " + lista.trechos.length + " juntos"));
+  }
+  if (estado.porParte) filhos.push(...lista.trechos.map((t) => cartao(t, t.rodada, t.id, true)));
+  caixa.replaceChildren(...filhos);
+}
+
+function desenharCorrecoes() {
+  const caixa = document.getElementById("correcoes");
+  const filhos = [el("div", { class: "titulo-caixa" }, "Correções já criadas")];
+  if (!estado.correcoes.length) {
+    filhos.push(el("div", { class: "pequeno", style: "font-size: 13px; line-height: 1.45" }, "Nenhuma ainda. O motivo do erro vira regra fixa; a versão correta vira exemplo. Em ambos os casos o agente atualiza, por raciocínio, as petições parecidas."));
+  } else {
+    filhos.push(...estado.correcoes.map((c) => el("div", { class: "item" }, el("strong", null, c.id), " · " + c.tipo + ", alcance " + c.alcance + " (" + c.caso + ", " + c.codigo + ")", el("br"), c.texto)));
+  }
+  caixa.replaceChildren(...filhos);
+}
+
+function desenharCobertura() {  // brief 038
+  const caixa = document.getElementById("cobertura");
+  const filhos = [el("div", { class: "titulo-caixa" }, "Cobertura das variantes")];
+  if (!estado.cobertura.length) {
+    filhos.push(el("div", { class: "pequeno", style: "font-size: 13px" }, "Nenhum elemento com variantes."));
+  } else {
+    const faltam = estado.cobertura.filter((li) => li.falta).length;
+    filhos.push(el("div", { class: "pequeno", style: "font-size: 13px; line-height: 1.45" }, faltam
+      ? faltam + " combinação(ões) sem exemplo. Para gerar as petições que faltam: uv run python -m fabrica base --rodada " + (estado.rodada || "bNN") + " --cobrir-variantes"
+      : "Toda variante tem exemplo em cada tipo de peça."));
+    filhos.push(el("table", { class: "cobertura" },
+      el("thead", null, el("tr", null, el("th", null, "Elemento"), el("th", null, "Variante"), el("th", null, "Tipo de peça"), el("th", null, "Petições"))),
+      el("tbody", null, ...estado.cobertura.map((li) => el("tr", null,
+        el("td", null, li.codigo), el("td", null, li.nome), el("td", null, li.tipo.replace(/_/g, " ")),
+        el("td", { class: li.falta ? "falta" : "" }, li.falta ? "0 — falta exemplo" : String(li.quantas)))))));
+  }
+  caixa.replaceChildren(...filhos);
+}
+
+function desenhar() {
+  desenharCabecalho();
+  desenharPeticoes();
+  desenharPeticao();
+  desenharParecidos();
+  desenharCorrecoes();
+  desenharCobertura();
+}
+
+// --- sugestões de elemento (brief 037) ------------------------------------------------
+
+const SITUACAO = { pendente: "A validar", aprovada: "Aprovada", recusada: "Recusada" };
+const CAMPOS_FICHA = [["nivel", "Nível"], ["presenca", "Presença"], ["peso", "Peso"], ["funcao", "Função"], ["onde_aparece", "Onde aparece"], ["fundamento", "Fundamento"], ["subelementos", "Subelementos"], ["consequencia", "Consequência da falta ou do erro"], ["erros_comuns", "Erros comuns"], ["ordem_tipica", "Ordem típica"]];
+
+async function validarSugestao(s, decisao) {
+  const k = "sug|" + s.id;
+  delete estado.confirmando[k];
+  const observacao = estado.observacoes[s.id] !== undefined ? estado.observacoes[s.id] : (s.observacao || "");
+  try {
+    await enviar("/api/sugestao", { id: s.id, decisao, observacao });
+    estado.mensagens[k] = { erro: false, texto: decisao === "aprovar" ? "Sugestão aprovada." : decisao === "recusar" ? "Sugestão recusada." : "Validação desfeita: a sugestão volta a “a validar”." };
+  } catch (falha) {
+    estado.mensagens[k] = { erro: true, texto: falha.message };
+  }
+  await recarregar();
+}
+
+function aoValidar(s, decisao) {
+  // Segundo clique não desfaz nada: desfazer só pelo botão próprio.
+  if ((decisao === "aprovar" && s.situacao === "aprovada") || (decisao === "recusar" && s.situacao === "recusada")) return;
+  validarSugestao(s, decisao);
+}
+
+function cartaoSugestao(s) {
+  const k = "sug|" + s.id;
+  const classe = "cartao" + (s.situacao === "aprovada" ? " aprovado" : s.situacao === "recusada" ? " reprovado" : "");
+  const desfazerTexto = s.situacao === "aprovada" ? "Desfazer aprovação da sugestão" : "Desfazer recusa da sugestão";
+  const acao = s.acao === "liberar_existente"
+    ? el("div", { class: "elemento" }, "Usar o elemento existente: " + s.nome + " (" + s.codigo + ")")
+    : s.ficha
+      ? el("div", { class: "elemento" }, "Criar elemento novo: " + s.nome + " (" + s.codigo + ")")
+      : el("div", { class: "alerta" }, "Criar elemento novo: a IA não escreveu a ficha. Recuse para que ela sugira de novo.");
+  const ficha = s.acao === "criar_novo" && s.ficha
+    ? el("div", { class: "item" }, ...CAMPOS_FICHA.map(([c, nome]) => el("div", null, el("strong", null, nome + ": "), String(s.ficha[c]))))
+    : null;
+  const obs = el("textarea", { id: "obs-" + s.id, rows: "2", placeholder: "Opcional: por que aprova ou recusa", oninput: (ev) => { estado.observacoes[s.id] = ev.target.value; } });
+  obs.value = estado.observacoes[s.id] !== undefined ? estado.observacoes[s.id] : (s.observacao || "");
+  const msg = estado.mensagens[k];
+  const acoes = ACOES_DA_SUGESTAO[s.situacao];
+  const classeRotulo = s.situacao === "aprovada" ? " aprovado" : s.situacao === "recusada" ? " reprovado" : "";
+  return el("section", { class: classe },
+    el("span", { class: "rotulo-estado" + classeRotulo }, SITUACAO[s.situacao]),
+    el("div", { class: "topo" },
+      el("div", { class: "quem" },
+        el("span", { class: "pequeno" }, "Sugestão " + s.id + " · bloco " + s.bloco),
+        acao),
+      el("div", { class: "botoes" },
+        botao("desfazer", acoes.includes("desfazer"), () => { estado.confirmando[k] = true; desenhar(); }, desfazerTexto),
+        botao("bt a", acoes.includes("aprovar"), () => aoValidar(s, "aprovar"), "Aprovar sugestão"),
+        botao("bt r", acoes.includes("recusar"), () => aoValidar(s, "recusar"), "Recusar sugestão"))),
+    estado.confirmando[k] && s.situacao !== "pendente" ? el("div", { class: "confirmar", role: "alertdialog" },
+      el("div", null, el("strong", null, desfazerTexto + "?"), " A sugestão volta a “a validar”" + (s.situacao === "aprovada" ? " e os trechos voltam a ficar sem elemento." : ".")),
+      el("div", { class: "acoes" },
+        el("button", { type: "button", onclick: () => { delete estado.confirmando[k]; desenhar(); } }, "Cancelar"),
+        el("button", { type: "button", class: "principal", onclick: () => validarSugestao(s, "desfazer") }, desfazerTexto))) : null,
+    ficha,
+    el("div", null, el("strong", null, "Justificativa da IA: "), s.justificativa),
+    el("div", { class: "pequeno" }, "Trechos que a sugestão cobre (" + s.trechos.length + "):"),
+    ...s.trechos.map((t) => el("div", { class: "item" }, el("strong", null, t.id), " · " + t.rotulo + (t.titulo ? " · " + t.titulo : ""), el("p", { class: "texto", style: "font-size: 14px; margin-top: 6px" }, t.texto))),
+    el("div", { class: "campo" }, el("label", { for: "obs-" + s.id, style: "color: #4A4943" }, "Observação"), obs),
+    el("div", { class: "situacao" }, "A observação vai junto com a decisão. Nada muda no catálogo antes da sua aprovação."),
+    msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : "") }, msg.texto) : null);
+}
+
+// --- variantes novas (brief 038) --------------------------------------------------------
+
+const SITUACAO_VARIANTES = { pedida: "Pedida — espera a proposta da IA", pendente: "A validar", aprovada: "Aprovadas", recusada: "Recusadas" };
+
+async function validarVariantes(p, decisao) {
+  const k = "var|" + p.id;
+  delete estado.confirmando[k];
+  const observacao = estado.observacoes[k] !== undefined ? estado.observacoes[k] : (p.observacao || "");
+  try {
+    await enviar("/api/variantes/validar", { id: p.id, decisao, observacao });
+    estado.mensagens[k] = { erro: false, texto: decisao === "aprovar" ? "Variantes aprovadas." : decisao === "recusar" ? "Proposta recusada." : "Validação desfeita: a proposta volta a “a validar”." };
+  } catch (falha) {
+    estado.mensagens[k] = { erro: true, texto: falha.message };
+  }
+  await recarregar();
+}
+
+function cartaoVariantes(p) {
+  const k = "var|" + p.id;
+  const acoes = ACOES_DAS_VARIANTES[p.situacao] || [];
+  const classe = "cartao" + (p.situacao === "aprovada" ? " aprovado" : p.situacao === "recusada" ? " reprovado" : "");
+  const classeRotulo = p.situacao === "aprovada" ? " aprovado" : p.situacao === "recusada" ? " reprovado" : "";
+  const desfazerTexto = p.situacao === "aprovada" ? "Desfazer aprovação das variantes" : "Desfazer recusa das variantes";
+  const obs = el("textarea", { id: "obs-" + p.id, rows: "2", placeholder: "Opcional: por que aprova ou recusa", oninput: (ev) => { estado.observacoes[k] = ev.target.value; } });
+  obs.value = estado.observacoes[k] !== undefined ? estado.observacoes[k] : (p.observacao || "");
+  const msg = estado.mensagens[k];
+  return el("section", { class: classe },
+    el("span", { class: "rotulo-estado" + classeRotulo }, SITUACAO_VARIANTES[p.situacao] || p.situacao),
+    el("div", { class: "topo" },
+      el("div", { class: "quem" },
+        el("span", { class: "pequeno" }, "Pedido " + p.id + " · elemento " + p.codigo + (p.origem.id ? " · pedido no trecho de " + p.origem.id : "")),
+        el("span", { class: "elemento" }, p.nome + " (" + p.codigo + ")")),
+      el("div", { class: "botoes" },
+        botao("desfazer", acoes.includes("desfazer"), () => { estado.confirmando[k] = true; desenhar(); }, desfazerTexto),
+        botao("bt a", acoes.includes("aprovar"), () => { if (p.situacao !== "aprovada") validarVariantes(p, "aprovar"); }, "Aprovar variantes"),
+        botao("bt r", acoes.includes("recusar"), () => { if (p.situacao !== "recusada") validarVariantes(p, "recusar"); }, "Recusar"))),
+    estado.confirmando[k] && (p.situacao === "aprovada" || p.situacao === "recusada") ? el("div", { class: "confirmar", role: "alertdialog" },
+      el("div", null, el("strong", null, desfazerTexto + "?"), " A proposta volta a “a validar”."),
+      el("div", { class: "acoes" },
+        el("button", { type: "button", onclick: () => { delete estado.confirmando[k]; desenhar(); } }, "Cancelar"),
+        el("button", { type: "button", class: "principal", onclick: () => validarVariantes(p, "desfazer") }, desfazerTexto))) : null,
+    p.tipos ? el("div", null, el("strong", null, "Quais tipos (o senhor): "), p.tipos) : null,
+    p.situacao === "pedida" ? el("div", { class: "alerta" }, "A IA ainda não propôs. Rode no Terminal: uv run python -m fabrica elementos --propor-variantes") : null,
+    ...p.variantes.map((v) => el("div", { class: "item" },
+      el("div", null, el("strong", null, v.nome), " (" + v.id + ")"),
+      el("div", null, el("strong", null, "Descrição: "), v.descricao),
+      el("div", null, el("strong", null, "Quando usar: "), v.quando_usar))),
+    p.situacao === "pedida" ? null : el("div", { class: "campo" }, el("label", { for: "obs-" + p.id, style: "color: #4A4943" }, "Observação"), obs),
+    p.situacao === "pedida" ? null : el("div", { class: "situacao" }, "Nada vale antes da sua aprovação. Aprovadas, as partes deste elemento entram na próxima classificação (elementos --classificar-variantes)."),
+    msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : "") }, msg.texto) : null);
+}
+
+// --- aplicar --------------------------------------------------------------------------
+
+function janela(...filhos) {
+  document.getElementById("janela").replaceChildren(el("div", { class: "fundo" }, el("div", { class: "janela", role: "dialog", "aria-modal": "true" }, ...filhos)));
+}
+function fecharJanela() { document.getElementById("janela").replaceChildren(); }
+
+// Brief 041: a revisão não começa com texto não salvo; aqui o senhor vê onde ele está.
+function avisarNaoSalvos(chaves) {
+  janela(el("h2", null, "Há texto não salvo"),
+    el("div", { class: "alerta" }, "Salve ou descarte antes de aplicar a revisão:"),
+    ...chaves.map((k) => el("div", { class: "item" }, el("strong", null, estado.nomes[k] || k),
+      el("div", { class: "linhas" }, [estado.rascunhos[k].motivo, estado.rascunhos[k].versao].filter((s) => s.trim()).join("\n\n")),
+      el("button", { type: "button", class: "ligacao", onclick: () => { delete estado.rascunhos[k]; delete estado.sujos[k]; delete estado.mensagens[k]; fecharJanela(); recarregar(); } }, "Descartar este texto"))),
+    el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Voltar e salvar")));
+}
+
+async function aoAplicar() {
+  await fila;  // o que já foi mandado salvar termina antes
+  const naoSalvos = Object.keys(estado.sujos).filter((k) => estado.sujos[k] && comTexto(estado.rascunhos[k]));
+  if (naoSalvos.length) { avisarNaoSalvos(naoSalvos); return; }
+  let e;
+  try { e = await enviar("/api/estimar", { rodada: estado.rodada }); }
+  catch (falha) { janela(el("h2", null, "Não dá para aplicar"), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
+  const avisos = e.avisos.length ? el("div", { class: "alerta" }, e.avisos.map((a) => "• " + a).join("\n")) : null;
+  if (!e.decisoes) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
+  janela(el("h2", null, "Aplicar a revisão da rodada " + estado.rodada + "?"),
+    el("ul", null,
+      el("li", null, e.decisoes + " decisão(ões) nova(s)"),
+      el("li", null, e.classificacoes + " correção(ões) a classificar pela IA"),
+      el("li", null, e.versoes + " versão(ões) correta(s) a aplicar"),
+      el("li", null, e.trechos + " trecho(s) para o agente olhar nas petições parecidas"),
+      el("li", null, "Custo estimado: US$ " + e.dolares.toFixed(2))),
+    e.aviso ? el("div", { class: "destaque" }, "Atenção: a estimativa passa de US$ " + e.limite_dolares.toFixed(2) + ".") : null,
+    avisos,
+    el("div", { class: "pequeno" }, "A estimativa é pessimista: conta o teto de saída de cada pedido e uma conferência por trecho."),
+    el("div", { class: "acoes" },
+      el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
+      el("button", { type: "button", class: "principal", onclick: confirmar }, "Confirmar e aplicar")));
+}
+
+async function confirmar() {
+  try { await enviar("/api/aplicar", { rodada: estado.rodada }); }
+  catch (falha) { janela(el("h2", null, "Não deu para começar"), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
+  document.getElementById("aplicar").disabled = true;
+  acompanhar();
+}
+
+async function acompanhar() {
+  const a = await pegar("/api/andamento");
+  if (a.rodando) {
+    janela(el("h2", null, "Aplicando a revisão…"), el("div", { class: "pequeno" }, "Pode levar alguns minutos. Não feche o Terminal."), el("div", { class: "linhas" }, a.linhas.join("\n") || "começando"));
+    setTimeout(acompanhar, 2000);
+    return;
+  }
+  document.getElementById("aplicar").disabled = false;
+  const r = a.resultado;
+  janela(el("h2", null, a.erro ? "A aplicação parou" : "Revisão aplicada"),
+    a.erro ? el("div", { class: "alerta" }, a.erro) : null,
+    r ? el("ul", null,
+      el("li", null, r.aprovados + " trecho(s) aprovado(s) viram modelo"),
+      r.desfeitos ? el("li", null, r.desfeitos + " decisão(ões) desfeita(s)") : null,
+      el("li", null, r.correcoes + " correção(ões) criada(s); " + r.versoes + " versão(ões) correta(s) aplicada(s)"),
+      el("li", null, "Trechos olhados pelo agente: " + r.olhados + "; atualizados: " + r.atualizados + "; mantidos: " + r.mantidos + "; a revisar pelo senhor: " + r.a_revisar),
+      el("li", null, "Petições a refazer inteiras: " + r.a_refazer),
+      el("li", null, "Custo: US$ " + r.dolares.toFixed(2))) : null,
+    r && r.avisos.length ? el("div", { class: "alerta" }, r.avisos.map((a) => "• " + a).join("\n")) : null,
+    r && r.arquivo ? el("div", { class: "pequeno" }, "Resultado completo em " + r.arquivo) : null,
+    r && r.atualizados ? el("div", null, "Os trechos mudados aparecem no filtro “Atualizados pelo agente”, com o antes e o depois, para o senhor conferir.") : null,
+    a.linhas.length ? el("div", { class: "linhas" }, a.linhas.join("\n")) : null,
+    el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Fechar")));
+  // Brief 041: o que está como não salvo fica no campo.
+  for (const k of Object.keys(estado.abertos)) if (!estado.sujos[k]) delete estado.abertos[k];
+  await carregarTudo();
+}
+
+document.getElementById("aplicar").addEventListener("click", aoAplicar);
+// Fechar ou recarregar com alteração não salva: o navegador avisa antes.
+window.addEventListener("beforeunload", (ev) => {
+  if (Object.values(estado.sujos).some(Boolean)) { ev.preventDefault(); ev.returnValue = ""; }
+});
+carregarTudo().then(async () => {
+  const a = await pegar("/api/andamento");
+  if (a.rodando) { document.getElementById("aplicar").disabled = true; acompanhar(); }
+}).catch((falha) => {
+  document.getElementById("trechos").replaceChildren(el("div", { class: "alerta" }, "Não consegui ler as petições: " + falha.message));
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+# Classificação de correção do revisor
+
+Um advogado revisor reprovou um trecho de uma petição-modelo e escreveu o motivo. Transforme o motivo numa correção que valha para todas as petições, não só para este trecho.
+
+Escolha um tipo:
+- regra_do_programa: o erro pode ser achado com certeza por um padrão de texto (palavra, expressão ou fórmula proibida) ou evitado por uma fórmula obrigatória. Prefira este tipo sempre que der.
+- orientacao_ao_redator: o erro é de conteúdo e se evita dizendo ao redator como escrever.
+- pergunta_ao_conferente: o erro exige raciocínio jurídico para ser achado; escreva uma pergunta de sim ou não para o conferente, feita de modo que "sim" quer dizer que a petição está certa (passa) e "não", que tem o erro (nao_passa).
+
+Escolha o alcance: variante (só a variante do trecho, quando o elemento tem variantes e o motivo diz respeito só a ela), elemento (só este elemento do catálogo), tipo_de_peca (todo este tipo de peça) ou todas (todas as petições).
+
+Para regra_do_programa, dê um padrao_proibido (expressão regular, sem diferença entre maiúsculas e minúsculas) ou uma formula_obrigatoria (texto exato), nunca os dois. O padrão não pode achar nada nos trechos aprovados pelo revisor que você recebeu.
+
+Escreva o texto em português claro. Não corrija o trecho: o aplicativo refaz as petições.
+
+Se o revisor também escreveu a versão correta, use-a para entender o motivo; ela será aplicada à parte.

@@ -34,6 +34,7 @@ from fabrica.comum.formatos import (
     Rodadas,
 )
 from fabrica.conferencia.regras import MARCA
+from testes.apoio_api import ComFluxo
 from testes.test_conferencia_etapas import EMB, INICIAL, MAN, TIPOS, amb
 from testes.test_erros_programa import cartao, gravar_peca, pecas
 from testes.test_fichas import RAIZ, Ambiente
@@ -81,7 +82,7 @@ def mensagem(texto: str, modelo: str) -> anthropic.types.Message:
 Responder = Callable[[str, dict[str, Any]], Any]
 
 
-class FalsoBanco:
+class FalsoBanco(ComFluxo):
     """Opus, Haiku e Sonnet falsos, escolhidos pela instrução do pedido."""
 
     def __init__(self, amb: Ambiente) -> None:

@@ -37,6 +37,7 @@ from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.estado import FORA_DO_FORMATO, RefPeca, Servicos
 from testes import apoio_config
+from testes.apoio_api import ComFluxo
 from testes.test_modelo_local import tags_do_config
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -109,7 +110,7 @@ def erro_rede() -> Exception:
     return anthropic.APIConnectionError(request=REQUISICAO)
 
 
-class Mensagens:
+class Mensagens(ComFluxo):
     def __init__(self, cliente: ClienteFalso) -> None:
         self.cliente = cliente
 

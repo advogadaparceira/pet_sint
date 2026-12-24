@@ -1,0 +1,359 @@
+{
+  "versao": "2026-12-01",
+  "casos": [
+    {
+      "id": "B01",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "negativacao_indevida",
+      "tese": "inscrição em cadastro de inadimplentes por dívida inexistente",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O autor descobre, ao pedir crédito, inscrição de R$ 1.380,00 por um contrato de financiamento que nunca firmou com a ré.",
+      "pedidos_esperados": [
+        "declaração de inexistência da dívida",
+        "exclusão da inscrição, com tutela de urgência",
+        "dano moral de R$ 10.000,00"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": null
+    },
+    {
+      "id": "B02",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "negativacao_indevida",
+      "tese": "manutenção da inscrição depois da quitação da dívida",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O autor quitou um acordo de R$ 2.450,00 em parcela única e a inscrição continuou ativa 40 dias depois do pagamento.",
+      "pedidos_esperados": [
+        "exclusão da inscrição",
+        "dano moral de R$ 8.000,00"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": null
+    },
+    {
+      "id": "B03",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "voo_atrasado_cancelado",
+      "tese": "atraso de voo superior a quatro horas sem assistência ao passageiro",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "Voo nacional atrasou 9 horas; a companhia não ofereceu alimentação nem hospedagem; o autor gastou R$ 380,00 com refeição e hotel e perdeu um compromisso profissional.",
+      "pedidos_esperados": [
+        "danos materiais de R$ 380,00",
+        "dano moral de R$ 6.000,00"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": null
+    },
+    {
+      "id": "B04",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "voo_atrasado_cancelado",
+      "tese": "cancelamento de voo sem reacomodação adequada",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O voo foi cancelado na véspera; a única reacomodação oferecida era 3 dias depois; o autor comprou outra passagem por R$ 1.950,00.",
+      "pedidos_esperados": [
+        "danos materiais de R$ 1.950,00",
+        "dano moral de R$ 7.000,00"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": null
+    },
+    {
+      "id": "B05",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "vicio_produto",
+      "tese": "vício do produto não sanado no prazo de trinta dias",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "Geladeira de R$ 3.200,00 parou de resfriar no segundo mês; ficou 45 dias na assistência técnica e voltou com o mesmo defeito.",
+      "pedidos_esperados": [
+        "restituição imediata de R$ 3.200,00, corrigida",
+        "dano moral de R$ 4.000,00"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": null
+    },
+    {
+      "id": "B06",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "vicio_produto",
+      "tese": "produto entregue diferente do anunciado",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "Notebook anunciado com 16 GB de memória e 512 GB de armazenamento, por R$ 4.500,00, foi entregue com 8 GB e 256 GB; a loja recusou a troca.",
+      "pedidos_esperados": [
+        "substituição por produto conforme o anúncio ou restituição de R$ 4.500,00"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": null
+    },
+    {
+      "id": "B07",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "cobranca_indevida_telefonia_internet",
+      "tese": "cobrança por serviço não contratado",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "A fatura do plano móvel trouxe por 8 meses um pacote adicional de R$ 49,90 que o autor nunca contratou, num total de R$ 399,20.",
+      "pedidos_esperados": [
+        "cancelamento do pacote",
+        "restituição em dobro de R$ 798,40",
+        "dano moral de R$ 3.000,00"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": null
+    },
+    {
+      "id": "B08",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "cobranca_indevida_telefonia_internet",
+      "tese": "cobrança mantida depois do cancelamento do plano",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O autor cancelou o plano de internet com protocolo e continuou recebendo 3 faturas de R$ 129,90, num total de R$ 389,70.",
+      "pedidos_esperados": [
+        "declaração de inexigibilidade das faturas",
+        "restituição em dobro do que foi pago"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": null
+    },
+    {
+      "id": "B09",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "falha_servico_bancario",
+      "tese": "desconto em conta não autorizado pelo cliente",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "Uma transferência de R$ 2.300,00 que o autor não reconhece saiu da conta; o banco negou a contestação administrativa sem apurar.",
+      "pedidos_esperados": [
+        "restituição de R$ 2.300,00, corrigida",
+        "dano moral de R$ 5.000,00"
+      ],
+      "complexidade": "simples",
+      "estilo": "detalhado",
+      "peca_anterior": null
+    },
+    {
+      "id": "B10",
+      "tipo": "peticao_inicial_jec",
+      "rotulo": "Petição Inicial em Juizado Especial Cível",
+      "area": "Consumidor",
+      "materia": "falha_servico_bancario",
+      "tese": "cobrança de tarifa não contratada",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O autor, microempreendedor individual, teve debitada por 24 meses uma tarifa de pacote de serviços de R$ 39,90, num total de R$ 957,60, sem contratação.",
+      "pedidos_esperados": [
+        "cessação da cobrança",
+        "restituição em dobro de R$ 1.915,20"
+      ],
+      "complexidade": "media",
+      "estilo": "conciso",
+      "peca_anterior": null
+    },
+    {
+      "id": "B11",
+      "tipo": "embargos_declaracao",
+      "rotulo": "Embargos de Declaração",
+      "area": "Consumidor",
+      "materia": "negativacao_indevida",
+      "tese": "omissão: a sentença não apreciou o pedido de dano moral",
+      "rito": "Procedimento comum, vara cível",
+      "polo": "autor",
+      "situacao_de_fato": "A sentença declarou inexistente a dívida de R$ 1.380,00 e mandou excluir a inscrição, mas não decidiu o pedido de dano moral de R$ 10.000,00.",
+      "pedidos_esperados": [
+        "suprir a omissão, com o julgamento do pedido de dano moral"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "A sentença de procedência parcial, descrita na situação de fato"
+    },
+    {
+      "id": "B12",
+      "tipo": "embargos_declaracao",
+      "rotulo": "Embargos de Declaração",
+      "area": "Consumidor",
+      "materia": "voo_atrasado_cancelado",
+      "tese": "omissão: a sentença não fixou o termo inicial dos juros e da correção",
+      "rito": "Procedimento comum, vara cível",
+      "polo": "autor",
+      "situacao_de_fato": "A sentença condenou a ré a pagar R$ 6.000,00 de dano moral e R$ 380,00 de dano material, sem dizer desde quando correm os juros e a correção.",
+      "pedidos_esperados": [
+        "suprir a omissão quanto aos termos iniciais de juros e correção"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "A sentença condenatória, descrita na situação de fato"
+    },
+    {
+      "id": "B13",
+      "tipo": "embargos_declaracao",
+      "rotulo": "Embargos de Declaração",
+      "area": "Consumidor",
+      "materia": "vicio_produto",
+      "tese": "contradição entre a fundamentação e o dispositivo",
+      "rito": "Procedimento comum, vara cível",
+      "polo": "autor",
+      "situacao_de_fato": "A fundamentação da sentença reconhece o vício não sanado em 30 dias, mas o dispositivo julga improcedente o pedido de restituição de R$ 3.200,00.",
+      "pedidos_esperados": [
+        "eliminar a contradição, com efeito modificativo, para julgar procedente a restituição"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": "A sentença, descrita na situação de fato"
+    },
+    {
+      "id": "B14",
+      "tipo": "embargos_declaracao",
+      "rotulo": "Embargos de Declaração",
+      "area": "Consumidor",
+      "materia": "cobranca_indevida_telefonia_internet",
+      "tese": "obscuridade quanto à forma da restituição",
+      "rito": "Procedimento comum, vara cível",
+      "polo": "réu",
+      "situacao_de_fato": "A sentença condena a ré a \"restituir os valores cobrados\", sem dizer se a restituição é simples ou em dobro, em pedido que era de restituição em dobro de R$ 798,40.",
+      "pedidos_esperados": [
+        "esclarecer a forma e o valor da restituição"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "A sentença, descrita na situação de fato"
+    },
+    {
+      "id": "B15",
+      "tipo": "embargos_declaracao",
+      "rotulo": "Embargos de Declaração",
+      "area": "Consumidor",
+      "materia": "falha_servico_bancario",
+      "tese": "erro material no valor da condenação",
+      "rito": "Procedimento comum, vara cível",
+      "polo": "réu",
+      "situacao_de_fato": "A fundamentação fixa a restituição em R$ 2.300,00, mas o dispositivo condena a pagar R$ 23.000,00.",
+      "pedidos_esperados": [
+        "corrigir o erro material do dispositivo"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "A sentença, descrita na situação de fato"
+    },
+    {
+      "id": "B16",
+      "tipo": "embargos_declaracao",
+      "rotulo": "Embargos de Declaração",
+      "area": "Consumidor",
+      "materia": "falha_servico_bancario",
+      "tese": "omissão: a sentença não enfrentou a tese de culpa exclusiva de terceiro",
+      "rito": "Procedimento comum, vara cível",
+      "polo": "réu",
+      "situacao_de_fato": "O banco alegou na contestação que a transferência foi feita com a senha pessoal do cliente, por golpe de terceiro; a sentença condenou sem examinar essa defesa.",
+      "pedidos_esperados": [
+        "suprir a omissão, com o exame da tese de defesa"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": "A sentença e a contestação, descritas na situação de fato"
+    },
+    {
+      "id": "B17",
+      "tipo": "manifestacao_ar_negativo",
+      "rotulo": "Manifestação sobre Aviso de Recebimento Negativo",
+      "area": "Consumidor",
+      "materia": "negativacao_indevida",
+      "tese": "ré mudou de endereço",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O aviso de recebimento da citação voltou com a anotação \"mudou-se\"; o autor localizou o endereço atual da ré.",
+      "pedidos_esperados": [
+        "informar o novo endereço",
+        "nova citação no novo endereço"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "O aviso de recebimento negativo, com o motivo \"mudou-se\""
+    },
+    {
+      "id": "B18",
+      "tipo": "manifestacao_ar_negativo",
+      "rotulo": "Manifestação sobre Aviso de Recebimento Negativo",
+      "area": "Consumidor",
+      "materia": "voo_atrasado_cancelado",
+      "tese": "destinatário ausente em três tentativas",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O aviso voltou com a anotação \"ausente\" depois de três tentativas do correio no endereço correto da sede da ré.",
+      "pedidos_esperados": [
+        "renovação da citação no mesmo endereço, por oficial de justiça"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "O aviso de recebimento negativo, com o motivo \"ausente\""
+    },
+    {
+      "id": "B19",
+      "tipo": "manifestacao_ar_negativo",
+      "rotulo": "Manifestação sobre Aviso de Recebimento Negativo",
+      "area": "Consumidor",
+      "materia": "vicio_produto",
+      "tese": "endereço insuficiente",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O aviso voltou com a anotação \"endereço insuficiente\" porque faltava o número da sala no edifício comercial da ré.",
+      "pedidos_esperados": [
+        "complementação do endereço",
+        "renovação da citação"
+      ],
+      "complexidade": "simples",
+      "estilo": "conciso",
+      "peca_anterior": "O aviso de recebimento negativo, com o motivo \"endereço insuficiente\""
+    },
+    {
+      "id": "B20",
+      "tipo": "manifestacao_ar_negativo",
+      "rotulo": "Manifestação sobre Aviso de Recebimento Negativo",
+      "area": "Consumidor",
+      "materia": "cobranca_indevida_telefonia_internet",
+      "tese": "destinatário desconhecido no endereço",
+      "rito": "Juizado Especial Cível (Lei 9.099/1995)",
+      "polo": "autor",
+      "situacao_de_fato": "O aviso voltou com a anotação \"desconhecido\"; o autor não tem outro endereço da ré, e no juizado não cabe citação por edital.",
+      "pedidos_esperados": [
+        "pesquisa de endereço nos sistemas conveniados do juízo",
+        "nova citação no endereço encontrado"
+      ],
+      "complexidade": "media",
+      "estilo": "detalhado",
+      "peca_anterior": "O aviso de recebimento negativo, com o motivo \"desconhecido\""
+    }
+  ]
+}

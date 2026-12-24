@@ -26,6 +26,7 @@ from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.estado import RefPeca, Servicos
+from testes.apoio_api import ComFluxo
 
 RAIZ = Path(__file__).resolve().parent.parent
 INICIO = datetime.datetime(2026, 11, 21, 23, 0).astimezone()
@@ -54,7 +55,7 @@ def mensagem(texto: str) -> anthropic.types.Message:
     )
 
 
-class Mensagens:
+class Mensagens(ComFluxo):
     def __init__(self, cliente: ClienteFalso) -> None:
         self.cliente = cliente
 

@@ -45,6 +45,7 @@ from fabrica.comum.registro import Registro
 from fabrica.conferencia.local import EtapaLocal
 from fabrica.estado import RefPeca, Servicos
 from testes import apoio_config
+from testes.apoio_api import ComFluxo
 from testes.test_conferencia_etapas import resposta_embargos
 from testes.test_fichas import INICIO, RAIZ, resposta_inicial, resposta_manifestacao
 from testes.test_modelo_local import tags_do_config
@@ -137,7 +138,7 @@ def tipo_no_texto(textos: list[str]) -> str | None:
     return None
 
 
-class ApiFalsa:
+class ApiFalsa(ComFluxo):
     """Responde pela instrução que abre o pedido (o código lê cada uma do arquivo) e
     pelo tipo da peça. `especiais[(instrução, tipo)]` é uma fila de respostas que passa
     na frente da resposta padrão."""

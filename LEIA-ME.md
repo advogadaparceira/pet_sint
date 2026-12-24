@@ -32,6 +32,16 @@ uv sync
 
 - **Conferir o código (o gate):** `scripts/verificar.sh`. Não gasta nada: nenhum teste chama a API da Claude nem o modelo local.
 - **Comandos da fábrica:** `python -m fabrica <comando>`. Nesta versão inicial nenhum comando existe ainda: o programa recusa qualquer comando. Os comandos previstos (preparação, fichas, avançar, revisar, ensaio, erros plantados, teste dos conferentes, publicação e relatório) entram um a um, nos briefs que os constroem, e cada um é registrado em `docs/ARQUITETURA.md`, seção 8, e neste arquivo.
+- **Base de petições-modelo (brief 032):** `python -m fabrica base --rodada b01 [--casos B01,B11]` escreve e confere pelo Opus as 20 petições-modelo de `dados/base/`, fora da esteira; o resultado fica em `saida/base/<rodada>/`. Desde o brief 033, as partes das petições aprovadas ficam no banco de exemplos, em `saida/banco_exemplos/`, e `--reprovar B03 --motivo "..."` tira do banco as partes de uma petição reprovada.
+- **Revisão por trechos (brief 035):** `python -m fabrica revisao --preparar --rodada b01` grava em `peticoes_para_aprovar/b01/` as petições aprovadas, cada uma com o formulário de revisão, sem gastar API.
+- **Página de revisão (brief 036):** `uv run python -m fabrica revisar --rodada b01` abre no navegador a revisão por trechos, com aprovar, reprovar (motivo, versão correta ou os dois) e "Aplicar revisão"; `Ctrl+C` no Terminal fecha.
+- **Sugestões de elemento (brief 037):** `uv run python -m fabrica elementos --sugerir --rodada b01` pede à IA o elemento dos trechos sem elemento (mostra o custo e pede confirmação); a validação é na página, no filtro "Sugestões de elemento".
+- **Classificar as variantes das petições já feitas (brief 038):** `uv run python -m fabrica elementos --classificar-variantes --rodada b01` pede à IA a variante de cada parte de elemento com variantes (mostra o custo e pede confirmação).
+- **Propor variantes novas (brief 038):** `uv run python -m fabrica elementos --propor-variantes` pede à IA as variantes dos elementos marcados na página com "Este elemento tem tipos diferentes"; a validação é na página, no filtro "Variantes a validar".
+- **Cobrir as variantes sem exemplo (brief 038):** `uv run python -m fabrica base --rodada b01 --cobrir-variantes` gera as petições que faltam na tabela de cobertura (mostra quantas e o custo, e pede confirmação).
+- **Aplicar a revisão (brief 035):** `python -m fabrica revisao --aplicar --rodada b01` lê os formulários: trecho aprovado vira modelo; reprovado vira correção para todas as petições, classificada pela IA (centavos por trecho).
+- **Refazer as petições com erro (brief 035):** `python -m fabrica base --rodada b02 --refazer` refaz, numa rodada nova, as petições da lista "a refazer".
+- **Catálogo de elementos (brief 033):** `python -m fabrica elementos --importar docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md` grava `dados/elementos/catalogo_v7.json`.
 - A chave da API da Claude fica numa variável de ambiente da máquina, nunca num arquivo do repositório.
 
 ## Convivência com o Ollama (modelo local)

@@ -2,7 +2,7 @@
 
 **Nome do arquivo:** `ESTADO_ATUAL_pet_sint.md`.
 
-**Versão:** 1 · **Data:** 2026-11-28 · **Medido em:** 2026-11-28
+**Versão:** 7 · **Data:** 2026-12-23 · **Medido em:** a data de cada linha; o gate, em 2026-12-23
 
 Situação de hoje. Cada versão nova substitui esta; as anteriores ficam no histórico do git. Todo número vem com a data da medição. Substitui, desde o brief 030, as seções vivas de `docs/PLAN.md`, que fica no lugar só porque testes e briefs antigos o citam. O histórico dos briefs está em `CONTEXT_pet_sint.md`.
 
@@ -14,20 +14,36 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | Peça | Onde está | Estado | Medição |
 |---|---|---|---|
-| Fábrica, com os comandos `preparar`, `ensaio`, `fichas`, `avancar`, `revisar`, `erros`, `testar`, `publicar`, `relatorio` | `fabrica/` (ponto de entrada `fabrica/__main__.py`) | Pronta para o ensaio, ainda não rodado | 34 arquivos de código no mypy (2026-11-28) |
-| Gate | `scripts/verificar.sh` | Em uso | 1231 testes passando no Mac (2026-11-28, brief 030) |
+| Fábrica, com os comandos `preparar`, `ensaio`, `fichas`, `avancar`, `revisar`, `erros`, `testar`, `publicar`, `relatorio` | `fabrica/` (ponto de entrada `fabrica/__main__.py`) | Ensaio `e01` rodado em 2026-11-28: 42 chamadas, US$ 0,67; as três peças descartadas na terceira versão, sobretudo pelas regras de comparação de forma (`saida/conferencias/e01_*_v3.json`, no Mac) | 42 arquivos de código no mypy (2026-12-09, brief 038) |
+| Base de petições-modelo: comando `base`, fora da esteira | `fabrica/base.py`, `dados/base/`, `instrucoes/base_*.md` | Construído no brief 032; catálogo de elementos e banco de exemplos no brief 033; `--refazer` e pasta de aprovação no brief 035; rodada `b01` com B01, B03 e B11 aprovadas na versão 1, no Mac | 20 casos (2026-12-01); 3 aprovadas (2026-12-02) |
+| Revisão por trechos e correções do revisor: comando `revisao` | `fabrica/revisao_trechos.py`; `peticoes_para_aprovar/` e `saida/correcoes/` (fora do git) | Construído no brief 035; `peticoes_para_aprovar/b01/` preparada no Mac; espera a revisão do responsável | 3 petições, 56 trechos nos formulários (2026-12-02) |
+| Sugestões de elemento validadas pelo responsável: `elementos --sugerir` e o filtro da página | `fabrica/sugestao_elemento.py`; `saida/elementos/` (fora do git) | Construído no brief 037; a rodada `b01` espera o responsável rodar `elementos --sugerir` | 2 trechos sem elemento na `b01`, em B01 e B03 (2026-12-03) |
+| Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; aberta no Mac com a rodada `b01`, sem aplicar nada | 3 petições, 56 trechos na página (2026-12-03) |
+| Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033 | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
+| Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 68 eventos (2026-12-02) |
+| Gate | `scripts/verificar.sh` | Em uso | 1483 testes passando no Mac (2026-12-23, brief 041) |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
 | Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
-| Instruções aos modelos | `instrucoes/` | Sem a frase que provocava a recusa do Opus (brief 030) | 7 arquivos |
+| Instruções aos modelos | `instrucoes/` | Sem a frase que provocava a recusa do Opus (brief 030) | 14 arquivos (2026-12-09, brief 038) |
 | Roteiro do ensaio | `docs/roteiros/roteiro_ensaio_2026-11-21.md` | Pronto | — |
 
 ## 3. Em andamento
 
 | O quê | Brief | Situação |
 |---|---|---|
-| Adaptação aos padrões da máquina e correções do teste real | 030 | Executado em 2026-11-28, no ramo `auditoria-029` |
-| Ensaio de três peças | 024 | Espera o responsável |
+| Correções para integrar o `base-032` | 041 | Entregue em 2026-12-23, no ramo `base-032`; espera a integração pelo responsável |
+| Auditoria do ramo `base-032` | 040 | Feita em 2026-12-23: integra depois das nove correções do 041; os outros defeitos ficaram no 042 |
+| Regras de comparação e os outros defeitos da auditoria | 042 | Escrito, com as decisões do responsável de 2026-12-23; não executado; roda depois da integração |
+| Base de 20 petições-modelo pelo Opus | 032 | Entregue em 2026-12-01, no ramo `base-032`; espera a integração |
+| Catálogo de elementos e banco de exemplos na base | 033 (versão 2) | Entregue em 2026-12-02, no mesmo ramo `base-032`; espera a integração e o responsável rodar as 10 primeiras petições |
+| Variantes de elemento, com exemplos de cada uma na base | 038 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --classificar-variantes --rodada b01` e, depois de ver a tabela de cobertura, `base --rodada b01 --cobrir-variantes` |
+| Sugestão de elemento validada pelo responsável | 037 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --sugerir --rodada b01` e validar as sugestões |
+| Interface de revisão e correção em dois campos | 036 | Entregue no mesmo ramo `base-032`; espera a integração e a revisão das 3 petições pela página |
+| Revisão por trechos e pasta de aprovação | 035 | Entregue no mesmo ramo `base-032`; espera a integração e a revisão das 3 petições de `peticoes_para_aprovar/b01/` |
+| Endereçamento do CPC de 2015, regras fixas (guardrails) e pasta de aprovação | 034 | Escrito e não executado, substituído pelo 035 |
+| Base de petições (versão anterior) | 031 | Escrito e não executado, substituído pelo 032 |
+| Ensaio de três peças | 024 | Rodado (`e01`, 2026-11-28); as três peças descartadas na terceira versão |
 
 Linhas que vinham de `docs/PLAN.md`, Doing:
 
@@ -44,6 +60,20 @@ Resumo, como estava em `docs/PLAN.md`:
 - Máquina de produção: MacBook Pro M5, 48 GB de memória, com Python 3.12, Bash 5 do Homebrew, Ollama com `gemma3:27b` e `porteiro`, conferida em 2026-11-23.
 - Bloqueios: nenhum. O responsável autorizou, em 2026-11-21, seguir até o fim da fila sem novas aprovações; onde um brief pede resposta dele e ela não veio, vale o provisório escrito, registrado no relatório como decisão por falta de resposta.
 - Documentos de origem: arquitetura do MVP, versão 10 (2026-11-21); plano v15 (fechado); lista consolidada de peças. Arquitetura dada como pronta para virar instruções na revisão de 2026-11-21. Fila de briefs revista em 2026-11-21 (de 19 para 25 briefs).
+
+As nove correções do brief 041 (A1 a A9 do relatório do 040):
+
+1. Trecho com erro de preenchimento continua no formulário, com o texto escrito, e aparece na página com o erro.
+2. Motivo e versão correta ainda não aplicados passam para o trecho novo quando o agente troca o antigo, com a decisão vazia e um aviso.
+3. Mudar ou desfazer decisão já aplicada vale ao aplicar de novo; em cada petição vale a última decisão (evento novo `decisao_desfeita`).
+4. Trocar a variante, voltar e trocar de novo fica gravado.
+5. Trecho que saiu do banco não vai em nenhum pedido novo de redação, nem na versão 2 nem na retomada.
+6. A retomada não usa, sobre a versão correta do responsável, a resposta dada pelo agente ao texto antigo.
+7. Uma gravação por vez no servidor, e nenhuma durante a aplicação; decisão feita sobre texto que mudou é recusada.
+8. "Aplicar revisão" não começa com texto não salvo, e o fim da aplicação não o apaga.
+9. Segundo pedido de tipos do mesmo elemento, com outro texto, é recusado com aviso.
+
+Próximo passo: o responsável integra o `base-032` em `main`; depois, o brief 042.
 
 ## 4. Parado
 
@@ -65,6 +95,76 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 - 025 · Rodada do MVP: roteiro para o responsável e leitura do relatório (Fase 13) · não iniciado · — · —
 
 ## 5. Decisões em vigor
+
+Decisões do responsável de 2026-12-01, aplicadas pelo brief 032:
+
+1. **Petição sintética é peça-modelo.** Um agente de IA recebe o caso do usuário, escolhe na base a petição-modelo mais próxima e a adapta. O valor está nos fatos de exemplo, na tese, nos fundamentos e nos pedidos.
+2. **Todo dado de identificação é campo padrão**, em maiúsculas entre colchetes: nomes e qualificação das partes; CPF, CNPJ e endereço; cidade, comarca e juízo; número do processo; datas e local; nome do advogado e OAB. Valores em dinheiro, durações e quantidades continuam concretos.
+3. **A base de 20 é escrita direto pelo Opus**, numa chamada por petição, com esforço alto, fora da esteira. Outra chamada do Opus, separada, confere. Reprovada, a peça é refeita uma vez; reprovada de novo, é descartada.
+4. **As regras do programa só reprovam erro objetivo:** dado de identificação fora de campo padrão; citação fora da tabela de leis conferida; termo de lei revogada. Nenhuma comparação de forma.
+5. **A marca "DOCUMENTO SINTÉTICO — FICTÍCIO" é inserida pelo programa** na primeira linha do arquivo gravado. Nunca é pedida ao modelo e nunca reprova.
+6. **Cada petição aprovada sai com a ficha de escolha:** tipo, área, matéria, tese, situação de fato, rito, polo, pedidos, quando usar, quando não usar e os fatos a substituir.
+7. **Os 20 casos são os de `dados/base/casos_base.json`:** 10 petições iniciais em juizado especial cível, 6 embargos de declaração e 4 manifestações sobre aviso de recebimento negativo.
+
+Decisões do responsável de 2026-12-02, aplicadas pelo brief 033 (as de 6 a 11 foram tomadas no Project, não pelo executor):
+
+1. **O catálogo v7 é a fonte do banco de exemplos.** O código do elemento (C01 a K29) é fixo e é a chave do banco. O mapa das fontes não entra no repositório nem no banco.
+2. **O banco guarda partes de peça, não peças inteiras.** Cada parte marcada de uma peça aprovada vira um exemplo do elemento.
+3. **Ao escrever, o redator busca no banco, reavalia e decide:** usa o exemplo como está, adapta ou recusa, com o motivo. Toda adaptação vira exemplo novo, ligado ao de origem.
+4. **Cada exemplo guarda o histórico:** usos aceitos, adaptações, recusas e erros apontados pela conferência.
+5. **O programa confia no banco sem curadoria humana.** A escolha dos exemplos usa o histórico; a leitura humana é opcional.
+6. **A estrutura aprovada continua decidindo os títulos e a ordem dos blocos**, onde o esqueleto do catálogo difere.
+7. **Marcadores no texto, não campo duplicado**: um comentário de Markdown numa linha própria.
+8. **O programa reprova só três falhas de marcação, todas objetivas:** código fora do catálogo ou do tipo; `base` não oferecida ou de outro código; obrigatório do tipo sem parte marcada.
+9. **Pontos abertos do catálogo ficam fora do banco:** ficha com "[conferir]" (E03, I08, I19 e K08) não entra no mapa. No recurso especial (H16), o exemplo traz a data do acórdão recorrido, e o tópico de relevância aparece quando o acórdão for publicado depois de 3/9/2026.
+10. **Exemplo com dois ou mais erros apontados deixa de ser oferecido**; continua no banco, com o histórico.
+11. **A base roda em ordem (B01 a B20), e o banco é atualizado a cada peça aprovada.**
+12. **Primeiro, 10 petições para o responsável aprovar:** B01, B03, B05, B07, B09, B11, B13, B16, B17 e B20. A que ele reprovar sai do banco pelo `--reprovar`; os outros 10 casos só rodam depois da leitura dele.
+
+Decisões do responsável de 2026-12-02, aplicadas pelo brief 035 (o brief 034, escrito e não executado, foi substituído pelo 035):
+
+1. **Pasta de aprovação.** As petições aprovadas pela conferência automática ficam em `~/github/pet_sint/peticoes_para_aprovar/<rodada>/`, para o responsável revisar, sem abrir as pastas internas do programa.
+2. **A revisão é por trecho**: cada parte marcada com o código do elemento do catálogo.
+3. **Trecho aprovado vira modelo** para os trechos parecidos das outras petições: mesmo elemento, mesmo tipo de peça, de preferência a mesma matéria.
+4. **Trecho reprovado vira informação para as regras fixas.** O responsável escreve o motivo em linguagem comum; a IA classifica a correção.
+5. **A correção vale para todas as petições**: as já feitas são conferidas de novo, as com o mesmo erro são refeitas pelo aplicativo, as futuras já nascem com a correção.
+6. **Nenhuma sessão do Project nem do Claude Code corrige petição à mão.** Quem escreve e refaz é o aplicativo.
+7. **A interface em HTML vem depois**, num brief próprio; até lá, a revisão é feita no formulário de texto ao lado de cada petição.
+
+Decisões do responsável de 2026-12-03, aplicadas pelo brief 037:
+
+1. **Trecho sem elemento do catálogo gera uma sugestão da IA**: liberar para o tipo de peça um elemento que já existe ou criar um elemento novo, com a ficha completa.
+2. **Nada muda sem a validação do responsável**, que aprova ou recusa cada sugestão na página de revisão.
+3. **O catálogo aprovado (versão 7) não é reescrito**: liberações e elementos novos aprovados ficam num complemento à parte (`saida/elementos/complemento.json`), com data e origem.
+4. **Códigos congelados**: elemento novo recebe o próximo número livre da família; nenhum código existente muda.
+5. **Enquanto a sugestão não é validada**, o trecho continua "sem elemento" e pode ser revisado normalmente.
+
+Correção do 037, decidida pelo responsável em 2026-12-09: com `mesma_sugestao`, o id da sugestão vale no campo `sugestao` ou no `codigo`; a retomada de `elementos --sugerir` relê, pela regra nova, as respostas já gravadas e recusadas antes de pedir de novo. Na `b01`, isso liga o trecho `sem_codigo_b01_B03_13` à S0001 sem chamada à API.
+
+Decisões do responsável de 2026-12-09, aplicadas pelo brief 038:
+
+1. **Um elemento pode ter variantes.** A variante é uma marca dentro do elemento; o código do catálogo não muda.
+2. **As petições sintéticas precisam ter exemplos de todas as variantes viáveis**: para cada variante aprovada, pelo menos uma petição aprovada com ela em cada tipo de peça em que o elemento aparece.
+3. **Representação processual (C04)** tem duas variantes aprovadas: poderes gerais do foro (procuração só para conduzir o processo) e poderes gerais e especiais (acrescenta os poderes especiais do art. 105 do CPC, como transigir, desistir, renunciar, receber e dar quitação).
+4. **Variantes novas**: o responsável indica na página que um elemento tem mais de um tipo; a IA propõe as variantes; o responsável valida, como nas sugestões de elemento.
+5. **Modelos e correções valem por variante**: um modelo serve só aos trechos da mesma variante, e uma correção numa variante só atualiza os trechos dessa variante, salvo quando a correção diz respeito ao elemento inteiro.
+
+Decisões do responsável de 2026-12-03, aplicadas pelo brief 036 (modelo de tela aprovado):
+
+1. **Visual aprovado**: petições à esquerda, com o andamento; a petição aberta no centro, um cartão por trecho, com Aprovar e Reprovar; à direita, o mesmo trecho nas outras petições e as correções já criadas; embaixo, o resumo e o botão "Aplicar revisão".
+2. **A correção tem dois campos**, ao reprovar: motivo do erro e versão correta; o responsável preenche um, outro ou os dois, e a página mostra o que o agente vai fazer.
+3. **Só o motivo**: entra nas regras fixas (guardrail), com a classificação do brief 035, e o agente revisa por raciocínio as petições parecidas, atualizando as que violam a regra nova.
+4. **Só a versão correta**: a petição revisada a recebe literalmente; a versão vira exemplo, e o agente confere se ela serve a cada petição parecida e atualiza as que devem mudar.
+5. **Os dois campos**: as duas ações.
+6. **A atualização é por trecho**, não pela petição inteira; o `--refazer` do brief 035 fica para a petição que não se conserta por trecho.
+
+Decisões do responsável de 2026-12-03 sobre as pendências do brief 035:
+
+1. **A regra 11 da redação** ("Use o modelo aprovado pelo responsável…") fica em `instrucoes/base_redacao.md`.
+2. **Pergunta ao conferente:** "sim" quer dizer que a petição está certa (passa); escrito em `instrucoes/classificar_correcao.md`.
+
+Decisões anteriores:
+
 
 - O modelo local continua o `gemma3:27b`, na porta 11434; ocupa cerca de 22 GB num teto de 26 GB, e o porteiro diz a cada `avancar` se cabe (2026-11-28, brief 030, decisão 1).
 - Recusa da API (`stop_reason: refusal`): não se faz o segundo pedido igual; a peça vai direto ao destino de §5.12.8, com a causa "recusa" registrada (2026-11-28, brief 030, decisão 4).
@@ -121,6 +221,10 @@ As regras do executor estão em `AGENTS_pet_sint.md`. Exceções ao padrão comu
 - **instrucoes/** — Parece prático escrever o texto enviado ao modelo dentro do módulo que faz o pedido. O texto escaparia do congelamento, que só calcula a impressão digital da pasta `instrucoes/`, e a versão gravada em cada peça não diria nada. Em vez disso: cada instrução num arquivo de `instrucoes/`, criado pelo brief do módulo que a usa, e lido pelo código. Origem: revisão da fila de briefs, 2026-11-21.
 
 ## 7. Pendências
+
+Pendências de Sidarta Borges abertas pelos briefs 032 e 033 (2026-12-02):
+
+- **Aceitar o pedido de integração do ramo `base-032` em `main`** (briefs 032 a 041; as correções que a auditoria do 040 exigia estão feitas) e depois rodar `python -m fabrica base --rodada b01 --casos B01,B03,B11` (cerca de US$ 1,50); se os três saírem bem, as 10 petições da decisão 12 (US$ 6 a 9); ler as versões limpas, reprovar com `--reprovar` as que não servirem e só então rodar os outros 10 casos. Roteiro no relatório do 033, que substitui o do 032.
 
 Pendências de Sidarta Borges, como estavam em `docs/PLAN.md`:
 

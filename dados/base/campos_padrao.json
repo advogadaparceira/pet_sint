@@ -1,0 +1,9 @@
+{
+  "campos": [
+    "[NOME DA PARTE AUTORA]", "[QUALIFICAÇÃO DA PARTE AUTORA]", "[CPF/CNPJ DA PARTE AUTORA]", "[ENDEREÇO DA PARTE AUTORA]",
+    "[NOME DA PARTE RÉ]", "[QUALIFICAÇÃO DA PARTE RÉ]", "[CNPJ DA PARTE RÉ]", "[ENDEREÇO DA PARTE RÉ]",
+    "[JUÍZO]", "[COMARCA/UF]", "[NÚMERO DO PROCESSO]",
+    "[NOME DO ADVOGADO]", "[OAB/UF Nº]", "[LOCAL]", "[DATA]"
+  ],
+  "prefixo_livre": ["[DATA DE ", "[NOVO ENDEREÇO DA PARTE RÉ]"]
+}

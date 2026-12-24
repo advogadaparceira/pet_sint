@@ -19,6 +19,8 @@ from typing import Any
 import anthropic
 
 from fabrica import (
+    base,
+    elementos,
     erros_plantados,
     estado,
     estruturas,
@@ -27,7 +29,10 @@ from fabrica import (
     redacao,
     relatorios,
     revisao,
+    revisao_trechos,
+    sugestao_elemento,
     teste_conferentes,
+    variantes,
 )
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude, ErroApi
@@ -38,6 +43,7 @@ from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.conferencia import checklist, decisao, desempate, extracao, local, regras, semelhanca
 from fabrica.estado import Servicos
+from fabrica.interface import servidor
 
 RAIZ = Path(__file__).resolve().parent.parent
 VARIAVEL_DA_CHAVE = "ANTHROPIC_API_KEY"
@@ -291,13 +297,23 @@ def comando_erros(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerL
 
 
 def comando_revisar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
-    """Única entrada das respostas do responsável (brief 020)."""
+    """Única entrada das respostas do responsável (brief 020). Brief 036: com
+    `--rodada bNN`, abre a página de revisão das petições-modelo no navegador."""
+    uso = "uso: python -m fabrica revisar [--resumo]\n     python -m fabrica revisar --rodada bNN"
     if list(argumentos) == ["--resumo"]:
         revisao.resumo(servicos)
         return 0
     if argumentos:
-        print("uso: python -m fabrica revisar [--resumo]", file=sys.stderr)
-        return 2
+        opcoes = _opcoes(argumentos, ["--rodada"])
+        if opcoes is None or "--rodada" not in opcoes:
+            print(uso, file=sys.stderr)
+            return 2
+        try:
+            servidor.rodar(servicos, opcoes["--rodada"], avisar=avisar)
+        except revisao_trechos.ErroRevisao as erro:
+            print(f"revisar recusado: {erro}", file=sys.stderr)
+            return 2
+        return 0
     revisao.revisar(servicos, ler_linha)
     return 0
 
@@ -356,14 +372,305 @@ def comando_testar(argumentos: Sequence[str], servicos: Servicos, ler_linha: Ler
     return 0
 
 
+def comando_base(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
+    """Escreve e confere a base de petições-modelo, fora da esteira (brief 032);
+    `--reprovar` retira do banco os exemplos de uma peça reprovada (brief 033);
+    `--refazer` refaz as petições da lista "a refazer" numa rodada nova (brief 035);
+    `--cobrir-variantes` monta e roda os casos que cobrem as variantes sem exemplo
+    (brief 038)."""
+    refazer = "--refazer" in argumentos
+    cobrir = "--cobrir-variantes" in argumentos
+    resto = [a for a in argumentos if a not in ("--refazer", "--cobrir-variantes")]
+    opcoes = _opcoes(resto, ["--rodada", "--casos", "--reprovar", "--motivo"])
+    uso = (
+        "uso: python -m fabrica base --rodada bNN [--casos B01,B11]\n"
+        '     python -m fabrica base --rodada bNN --reprovar B03 --motivo "texto do motivo"\n'
+        "     python -m fabrica base --rodada bNN --refazer\n"
+        "     python -m fabrica base --rodada bNN --cobrir-variantes"
+    )
+    if opcoes is None or "--rodada" not in opcoes:
+        print(uso, file=sys.stderr)
+        return 2
+    if (refazer or cobrir) and (len(opcoes) > 1 or (refazer and cobrir)):
+        print(uso, file=sys.stderr)
+        return 2
+    if "--reprovar" in opcoes or "--motivo" in opcoes:
+        if "--casos" in opcoes or "--reprovar" not in opcoes or "--motivo" not in opcoes:
+            print(uso, file=sys.stderr)
+            return 2
+        return _reprovar_base(opcoes, servicos)
+    casos = opcoes["--casos"].split(",") if "--casos" in opcoes else None
+    try:
+        if cobrir:
+            coberta = base.cobrir_variantes(
+                opcoes["--rodada"],
+                servicos,
+                _confirmar_chamadas("base", "caso(s) a rodar", ler_linha),
+                avisar,
+            )
+            if coberta is None:
+                print("base: nada foi pedido.", file=sys.stderr)
+                return 1
+            if not coberta.desfechos and coberta.parada is None:
+                print("base: nenhuma variante a cobrir com caso aprovado do mesmo tipo.")
+                return 0
+            execucao = coberta
+        elif refazer:
+            execucao = base.refazer(opcoes["--rodada"], servicos, avisar=avisar)
+            if not execucao.desfechos and execucao.parada is None:
+                print("base: nenhuma petição a refazer.")
+                return 0
+        else:
+            execucao = base.rodar(opcoes["--rodada"], casos, servicos, avisar=avisar)
+    except base.ErroBase as erro:
+        print(f"base recusado: {erro}", file=sys.stderr)
+        print(uso, file=sys.stderr)
+        return 2
+    except ErroApi as erro:
+        print(f"base parou: {erro}", file=sys.stderr)
+        return 2
+    if execucao.parada is not None:
+        print(
+            f"parado ({execucao.parada}): rode o mesmo comando de novo para retomar; "
+            "o que já foi feito não é pedido de novo.",
+            file=sys.stderr,
+        )
+        return 1
+    aprovadas = sum(d.situacao == "aprovada" for d in execucao.desfechos.values())
+    print(f"base: {aprovadas} aprovada(s) de {len(execucao.desfechos)} caso(s).")
+    print(f"relatório em {execucao.relatorio}")
+    if execucao.pasta_de_aprovacao is not None:
+        print(f"petições para aprovar em {execucao.pasta_de_aprovacao}")
+    return 0
+
+
+def comando_revisao(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
+    """Revisão por trechos (brief 035): `--preparar` grava a pasta de aprovação de uma
+    rodada já feita, sem API; `--aplicar` aplica as decisões dos formulários."""
+    uso = (
+        "uso: python -m fabrica revisao --preparar --rodada bNN\n"
+        "     python -m fabrica revisao --aplicar --rodada bNN"
+    )
+    acoes = [a for a in argumentos if a in ("--preparar", "--aplicar")]
+    opcoes = _opcoes([a for a in argumentos if a not in acoes], ["--rodada"])
+    if len(acoes) != 1 or opcoes is None or "--rodada" not in opcoes:
+        print(uso, file=sys.stderr)
+        return 2
+    rodada = opcoes["--rodada"]
+    try:
+        if acoes[0] == "--preparar":
+            preparo = revisao_trechos.preparar(rodada, servicos)
+            print(
+                f"revisao: {preparo.peticoes} petição(ões) em {preparo.pasta}; "
+                f"{preparo.formularios_novos} formulário(s) novo(s)."
+            )
+            return 0
+        resultado = revisao_trechos.aplicar(
+            rodada, servicos, avisar=avisar, confirmar=_confirmar(ler_linha)
+        )
+    except revisao_trechos.Cancelada:
+        print("revisao: nada foi aplicado.", file=sys.stderr)
+        return 1
+    except revisao_trechos.ErroRevisao as erro:
+        print(f"revisao recusado: {erro}", file=sys.stderr)
+        return 2
+    except revisao_trechos.Parada as parada:
+        print(
+            f"revisao parou ({parada.situacao}): rode o mesmo comando de novo para retomar.",
+            file=sys.stderr,
+        )
+        return 1
+    except ErroApi as erro:
+        print(f"revisao parou: {erro}", file=sys.stderr)
+        return 2
+    print(
+        f"revisao: {len(resultado.aprovados)} trecho(s) aprovado(s), "
+        f"{len(resultado.reprovados)} reprovado(s), {len(resultado.correcoes)} correção(ões); "
+        f"{len(resultado.a_refazer)} petição(ões) a refazer."
+    )
+    print(f"resultado em {resultado.arquivo}")
+    return 0
+
+
+def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bool]:
+    """Brief 036: antes de gastar, a estimativa no Terminal e a confirmação."""
+
+    def confirmar(estimativa: revisao_trechos.Estimativa) -> bool:
+        print(
+            f"revisao: {estimativa.decisoes} decisão(ões) nova(s); "
+            f"{estimativa.classificacoes} correção(ões) a classificar; "
+            f"{estimativa.versoes} versão(ões) correta(s); "
+            f"{estimativa.trechos} trecho(s) para o agente olhar; "
+            f"custo estimado: US$ {estimativa.dolares:.2f}.",
+            flush=True,
+        )
+        if estimativa.aviso:
+            limite = estimativa.limite_centavos / 100
+            print(f"ATENÇÃO: a estimativa passa de US$ {limite:.2f}.", flush=True)
+        return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
+
+    return confirmar
+
+
+def _reprovar_base(opcoes: dict[str, str], servicos: Servicos) -> int:
+    try:
+        feita = base.reprovar(
+            opcoes["--rodada"], opcoes["--reprovar"], opcoes["--motivo"], servicos
+        )
+    except base.ErroBase as erro:
+        print(f"base recusado: {erro}", file=sys.stderr)
+        return 2
+    if not feita.nova:
+        print(f"{opcoes['--reprovar']} já estava reprovada; nada foi gravado ({feita.nota}).")
+        return 0
+    print(
+        f"{opcoes['--reprovar']} reprovada: {len(feita.exemplos)} exemplo(s) retirado(s) "
+        f"do banco; nota em {feita.nota}"
+    )
+    return 0
+
+
+def _confirmar_chamadas(
+    comando: str, o_que: str, ler_linha: LerLinha
+) -> Callable[[int, int], bool]:
+    """Brief 038: quantas chamadas (ou casos) e o custo estimado, e a confirmação."""
+
+    def confirmar(quantos: int, custo: int) -> bool:
+        dolares = custo / revisao_trechos.MILIONESIMOS_POR_DOLAR
+        print(f"{comando}: {quantos} {o_que}; custo estimado: US$ {dolares:.2f}.", flush=True)
+        return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
+
+    return confirmar
+
+
+def _variantes(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
+    """Brief 038: `--classificar-variantes --rodada bNN` e `--propor-variantes`."""
+    try:
+        if "--propor-variantes" in argumentos:
+            confirmar = _confirmar_chamadas("elementos", "chamada(s) à API", ler_linha)
+            feitas = variantes.propor_pendentes(servicos, confirmar, avisar)
+            if feitas is None:
+                print("elementos: nada foi pedido.", file=sys.stderr)
+                return 1
+            print(f"elementos: {len(feitas)} proposta(s) de variantes a validar na página.")
+            return 0
+        opcoes = _opcoes([a for a in argumentos if a != "--classificar-variantes"], ["--rodada"])
+        if opcoes is None or list(opcoes) != ["--rodada"]:
+            print(
+                "uso: python -m fabrica elementos --classificar-variantes --rodada bNN",
+                file=sys.stderr,
+            )
+            return 2
+        confirmar = _confirmar_chamadas("elementos", "chamada(s) à API", ler_linha)
+        classificadas = variantes.classificar_rodada(
+            opcoes["--rodada"], servicos, confirmar, avisar
+        )
+    except (variantes.ErroVariantes, revisao_trechos.ErroRevisao) as erro:
+        print(f"elementos recusado: {erro}", file=sys.stderr)
+        return 2
+    except revisao_trechos.Parada as parada:
+        print(
+            f"elementos parou ({parada.situacao}): rode o mesmo comando de novo para retomar.",
+            file=sys.stderr,
+        )
+        return 1
+    except ErroApi as erro:
+        print(f"elementos parou: {erro}", file=sys.stderr)
+        return 2
+    if classificadas is None:
+        print("elementos: nada foi pedido.", file=sys.stderr)
+        return 1
+    print(
+        f"elementos: {len(classificadas.atribuidas)} parte(s) classificada(s); "
+        f"{len(classificadas.sem_variante)} sem variante (escolha na página)."
+    )
+    return 0
+
+
+def comando_elementos(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
+    """Importa o catálogo de elementos v7 para `dados/elementos/` (brief 033);
+    `--sugerir --rodada bNN` pede as sugestões de elemento da rodada (brief 037);
+    `--classificar-variantes --rodada bNN` e `--propor-variantes` (brief 038)."""
+    uso = (
+        "uso: python -m fabrica elementos --importar <caminho do catálogo .md>\n"
+        "     python -m fabrica elementos --sugerir --rodada bNN\n"
+        "     python -m fabrica elementos --classificar-variantes --rodada bNN\n"
+        "     python -m fabrica elementos --propor-variantes"
+    )
+    if "--propor-variantes" in argumentos:
+        if list(argumentos) != ["--propor-variantes"]:
+            print(uso, file=sys.stderr)
+            return 2
+        return _variantes(argumentos, servicos, ler_linha)
+    if "--classificar-variantes" in argumentos:
+        return _variantes(argumentos, servicos, ler_linha)
+    if "--sugerir" in argumentos:
+        opcoes = _opcoes([a for a in argumentos if a != "--sugerir"], ["--rodada"])
+        if opcoes is None or list(opcoes) != ["--rodada"]:
+            print(uso, file=sys.stderr)
+            return 2
+        return _sugerir_elementos(opcoes["--rodada"], servicos, ler_linha)
+    opcoes = _opcoes(argumentos, ["--importar"])
+    if not opcoes or "--importar" not in opcoes:
+        print(uso, file=sys.stderr)
+        return 2
+    destino = servicos.arquivos.raiz / elementos.CATALOGO
+    try:
+        catalogo = elementos.importar(Path(opcoes["--importar"]), destino)
+    except (elementos.ErroCatalogo, OSError) as erro:
+        print(f"elementos recusado: {erro}", file=sys.stderr)
+        return 2
+    print(
+        f"catálogo v{catalogo.versao}: {len(catalogo.elementos)} elementos em {elementos.CATALOGO}"
+    )
+    return 0
+
+
+def _sugerir_elementos(rodada: str, servicos: Servicos, ler_linha: LerLinha) -> int:
+    def confirmar(chamadas: int, custo: int) -> bool:
+        dolares = custo / revisao_trechos.MILIONESIMOS_POR_DOLAR
+        print(
+            f"elementos: {chamadas} chamada(s) à API (uma por petição com trecho sem "
+            f"elemento); custo estimado: US$ {dolares:.2f}.",
+            flush=True,
+        )
+        return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
+
+    try:
+        feita = sugestao_elemento.sugerir_rodada(rodada, servicos, confirmar, avisar=avisar)
+    except (sugestao_elemento.ErroSugestao, revisao_trechos.ErroRevisao) as erro:
+        print(f"elementos recusado: {erro}", file=sys.stderr)
+        return 2
+    except revisao_trechos.Parada as parada:
+        print(
+            f"elementos parou ({parada.situacao}): rode o mesmo comando de novo para retomar.",
+            file=sys.stderr,
+        )
+        return 1
+    except ErroApi as erro:
+        print(f"elementos parou: {erro}", file=sys.stderr)
+        return 2
+    if feita is None:
+        print("elementos: nada foi pedido.", file=sys.stderr)
+        return 1
+    print(
+        f"elementos: {len(dict.fromkeys(feita.sugestoes))} sugestão(ões) a validar na página; "
+        f"{len(feita.sem_sugestao)} trecho(s) sem sugestão."
+    )
+    return 0
+
+
 COMANDOS: dict[str, Comando] = {
     "avancar": comando_avancar,
+    "base": comando_base,
+    "elementos": comando_elementos,
     "erros": comando_erros,
     "ensaio": comando_ensaio,
     "fichas": comando_fichas,
     "preparar": comando_preparar,
     "publicar": comando_publicar,
     "relatorio": comando_relatorio,
+    "revisao": comando_revisao,
     "revisar": comando_revisar,
     "testar": comando_testar,
 }
