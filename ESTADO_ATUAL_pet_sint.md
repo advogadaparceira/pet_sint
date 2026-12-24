@@ -2,7 +2,7 @@
 
 **Nome do arquivo:** `ESTADO_ATUAL_pet_sint.md`.
 
-**Versão:** 6 · **Data:** 2026-12-03 · **Medido em:** 2026-12-03
+**Versão:** 7 · **Data:** 2026-12-23 · **Medido em:** a data de cada linha; o gate, em 2026-12-23
 
 Situação de hoje. Cada versão nova substitui esta; as anteriores ficam no histórico do git. Todo número vem com a data da medição. Substitui, desde o brief 030, as seções vivas de `docs/PLAN.md`, que fica no lugar só porque testes e briefs antigos o citam. O histórico dos briefs está em `CONTEXT_pet_sint.md`.
 
@@ -21,7 +21,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; aberta no Mac com a rodada `b01`, sem aplicar nada | 3 petições, 56 trechos na página (2026-12-03) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033 | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 68 eventos (2026-12-02) |
-| Gate | `scripts/verificar.sh` | Em uso | 1451 testes passando no Mac (2026-12-09, brief 038) |
+| Gate | `scripts/verificar.sh` | Em uso | 1483 testes passando no Mac (2026-12-23, brief 041) |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
 | Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
@@ -32,6 +32,9 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | O quê | Brief | Situação |
 |---|---|---|
+| Correções para integrar o `base-032` | 041 | Entregue em 2026-12-23, no ramo `base-032`; espera a integração pelo responsável |
+| Auditoria do ramo `base-032` | 040 | Feita em 2026-12-23: integra depois das nove correções do 041; os outros defeitos ficaram no 042 |
+| Regras de comparação e os outros defeitos da auditoria | 042 | Escrito, com as decisões do responsável de 2026-12-23; não executado; roda depois da integração |
 | Base de 20 petições-modelo pelo Opus | 032 | Entregue em 2026-12-01, no ramo `base-032`; espera a integração |
 | Catálogo de elementos e banco de exemplos na base | 033 (versão 2) | Entregue em 2026-12-02, no mesmo ramo `base-032`; espera a integração e o responsável rodar as 10 primeiras petições |
 | Variantes de elemento, com exemplos de cada uma na base | 038 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --classificar-variantes --rodada b01` e, depois de ver a tabela de cobertura, `base --rodada b01 --cobrir-variantes` |
@@ -57,6 +60,20 @@ Resumo, como estava em `docs/PLAN.md`:
 - Máquina de produção: MacBook Pro M5, 48 GB de memória, com Python 3.12, Bash 5 do Homebrew, Ollama com `gemma3:27b` e `porteiro`, conferida em 2026-11-23.
 - Bloqueios: nenhum. O responsável autorizou, em 2026-11-21, seguir até o fim da fila sem novas aprovações; onde um brief pede resposta dele e ela não veio, vale o provisório escrito, registrado no relatório como decisão por falta de resposta.
 - Documentos de origem: arquitetura do MVP, versão 10 (2026-11-21); plano v15 (fechado); lista consolidada de peças. Arquitetura dada como pronta para virar instruções na revisão de 2026-11-21. Fila de briefs revista em 2026-11-21 (de 19 para 25 briefs).
+
+As nove correções do brief 041 (A1 a A9 do relatório do 040):
+
+1. Trecho com erro de preenchimento continua no formulário, com o texto escrito, e aparece na página com o erro.
+2. Motivo e versão correta ainda não aplicados passam para o trecho novo quando o agente troca o antigo, com a decisão vazia e um aviso.
+3. Mudar ou desfazer decisão já aplicada vale ao aplicar de novo; em cada petição vale a última decisão (evento novo `decisao_desfeita`).
+4. Trocar a variante, voltar e trocar de novo fica gravado.
+5. Trecho que saiu do banco não vai em nenhum pedido novo de redação, nem na versão 2 nem na retomada.
+6. A retomada não usa, sobre a versão correta do responsável, a resposta dada pelo agente ao texto antigo.
+7. Uma gravação por vez no servidor, e nenhuma durante a aplicação; decisão feita sobre texto que mudou é recusada.
+8. "Aplicar revisão" não começa com texto não salvo, e o fim da aplicação não o apaga.
+9. Segundo pedido de tipos do mesmo elemento, com outro texto, é recusado com aviso.
+
+Próximo passo: o responsável integra o `base-032` em `main`; depois, o brief 042.
 
 ## 4. Parado
 
@@ -207,7 +224,7 @@ As regras do executor estão em `AGENTS_pet_sint.md`. Exceções ao padrão comu
 
 Pendências de Sidarta Borges abertas pelos briefs 032 e 033 (2026-12-02):
 
-- **Aceitar o pedido de integração do ramo `base-032` em `main`** (briefs 032 e 033) e depois rodar `python -m fabrica base --rodada b01 --casos B01,B03,B11` (cerca de US$ 1,50); se os três saírem bem, as 10 petições da decisão 12 (US$ 6 a 9); ler as versões limpas, reprovar com `--reprovar` as que não servirem e só então rodar os outros 10 casos. Roteiro no relatório do 033, que substitui o do 032.
+- **Aceitar o pedido de integração do ramo `base-032` em `main`** (briefs 032 a 041; as correções que a auditoria do 040 exigia estão feitas) e depois rodar `python -m fabrica base --rodada b01 --casos B01,B03,B11` (cerca de US$ 1,50); se os três saírem bem, as 10 petições da decisão 12 (US$ 6 a 9); ler as versões limpas, reprovar com `--reprovar` as que não servirem e só então rodar os outros 10 casos. Roteiro no relatório do 033, que substitui o do 032.
 
 Pendências de Sidarta Borges, como estavam em `docs/PLAN.md`:
 
