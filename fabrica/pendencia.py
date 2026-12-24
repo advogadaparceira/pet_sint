@@ -12,8 +12,9 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
-from fabrica import atualizacao, elementos, revisao_trechos
+from fabrica import atualizacao, elementos, revisao_fabrica, revisao_trechos
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import AtualizacaoTrecho, GruposDeLeitura
 
@@ -49,6 +50,7 @@ class _Trecho:
     decisao: str | None
     com_problema: bool  # erro de preenchimento, ou o agente não conseguiu atualizar
     reprovada_inteira: bool
+    dispensa: str = ""  # brief 046: por que o trecho da fábrica não é mais perguntado
 
     @property
     def chave(self) -> Chave:
@@ -99,7 +101,10 @@ def _ler_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[_Trecho]:
         if a.situacao == "a_revisar"
     }
     trechos: list[_Trecho] = []
-    for pasta in sorted(p for p in raiz.iterdir() if revisao_trechos.RODADA.match(p.name)):
+    pastas = sorted(p for p in raiz.iterdir() if p.is_dir())
+    for pasta in (p for p in pastas if revisao_fabrica.da_fabrica(p.name)):  # brief 046
+        trechos += _da_fabrica(arquivos, pasta)
+    for pasta in (p for p in pastas if revisao_trechos.RODADA.match(p.name)):
         rodada = pasta.name
         tipos = {f.id: f.tipo for f in revisao_trechos._aprovadas(arquivos, rodada)}
         for caminho in sorted(pasta.glob("*_revisao.md")):
@@ -123,6 +128,34 @@ def _ler_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[_Trecho]:
                         reprovada_inteira=inteira,
                     )
                 )
+    return trechos
+
+
+def _da_fabrica(arquivos: Arquivos, pasta: Path) -> list[_Trecho]:
+    """Brief 046: os trechos das petições do ensaio ou da rodada. O elemento é o do bloco;
+    os cartões gerais e os das amostras não têm elemento, e ficam a revisar."""
+    trechos: list[_Trecho] = []
+    for caminho in revisao_fabrica.formularios(arquivos, pasta.name):
+        caso = revisao_fabrica.peticao_do_formulario(caminho.name)
+        lidos = revisao_trechos.ler_blocos(caminho.read_text(encoding="utf-8"), caminho.name)
+        dispensados = revisao_fabrica.dispensados(caso, lidos, arquivos)
+        for b in lidos:
+            trechos.append(
+                _Trecho(
+                    rodada=pasta.name,
+                    caso=caso,
+                    numero=b.numero,
+                    tipo=revisao_fabrica.tipo_da_peticao(caso),
+                    trecho=b.trecho,
+                    codigo=revisao_fabrica.codigo_do_trecho(b.trecho, arquivos)
+                    or elementos.SEM_CODIGO,
+                    texto=igualar(_texto(b)),
+                    decisao=b.decisao,
+                    com_problema=bool(b.erro),
+                    reprovada_inteira=False,
+                    dispensa=dispensados.get(b.trecho, ""),
+                )
+            )
     return trechos
 
 
@@ -223,6 +256,7 @@ def situacoes(arquivos: Arquivos) -> dict[Chave, Situacao]:
             t.codigo in repetidos
             and t.decisao is None
             and not t.reprovada_inteira
+            and not t.dispensa
             and (t.com_problema or igual_a_um_aprovado(t) is None)
         ):
             a_ler.setdefault(t.elemento_no_tipo, t)
@@ -232,6 +266,8 @@ def situacoes(arquivos: Arquivos) -> dict[Chave, Situacao]:
             return Situacao(False, _ROTULO_DA_DECISAO[t.decisao])
         if t.reprovada_inteira:
             return Situacao(False, PETICAO_REPROVADA)
+        if t.dispensa:
+            return Situacao(False, t.dispensa)
         if t.com_problema:
             return Situacao(True, A_REVISAR)
         if (igual := igual_a_um_aprovado(t)) is not None:

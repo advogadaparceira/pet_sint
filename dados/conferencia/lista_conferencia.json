@@ -130,7 +130,7 @@
     },
     {
       "item": "competencia_enderecamento",
-      "pergunta": "O juízo está certo, inclusive pela alçada?",
+      "pergunta": "O juízo está certo, inclusive pela alçada? As lacunas ___ e [CIDADE/UF] do endereçamento são campos a preencher e não são erro.",
       "quem": [
         "haiku",
         "opus"
@@ -200,7 +200,7 @@
     },
     {
       "item": "coerencia",
-      "pergunta": "Fatos, fundamentos e pedidos não se contradizem?",
+      "pergunta": "Fatos, fundamentos e pedidos não se contradizem? As contas e as datas fecham: um total de cobranças repetidas cabe no período narrado?",
       "quem": [
         "haiku",
         "local",

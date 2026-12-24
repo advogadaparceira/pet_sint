@@ -631,7 +631,13 @@ class Banco:
     def codigo_de(self, exemplo: str | ExemploElemento) -> str:
         """O código que vale para o exemplo: o atribuído, se houver; senão o dele."""
         id_ = exemplo if isinstance(exemplo, str) else exemplo.id
-        codigo = exemplo.codigo if isinstance(exemplo, ExemploElemento) else codigo_do_exemplo(id_)
+        if isinstance(exemplo, ExemploElemento):
+            codigo = exemplo.codigo
+        else:
+            from fabrica import revisao_fabrica  # aqui: aquele módulo importa este
+
+            # Brief 046: o trecho da petição da fábrica não está no banco.
+            codigo = revisao_fabrica.codigo_do_trecho(id_, self.arquivos) or codigo_do_exemplo(id_)
         return self.atribuicoes().get(id_, codigo)
 
     def variantes(self) -> dict[str, str]:

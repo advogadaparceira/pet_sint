@@ -7,6 +7,7 @@ da original com a mesma troca aplicada, que é o que um extrator correto devolve
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import itertools
 import json
@@ -28,6 +29,7 @@ from fabrica.comum.formatos import (
 from fabrica.conferencia import citacoes, regras
 from fabrica.conferencia.regras import MARCA
 from fabrica.estado import RefPeca
+from fabrica.redacao import com_enderecamento
 from testes.test_conferencia_etapas import EMB, INICIAL, MAN, TIPOS, amb
 from testes.test_fichas import Ambiente
 
@@ -220,6 +222,25 @@ def test_cada_erro_de_regra_e_pego_no_item_principal(pecas: Ambiente, tipo: str)
         principal = catalogo[tipo_erro].item_principal
         assert itens[principal] == "nao_passa", (tipo, tipo_erro, itens)
     assert gerados >= 6
+
+
+@pytest.mark.parametrize("tipo", TIPOS)
+def test_juizo_trocado_no_enderecamento_escrito_pelo_programa(pecas: Ambiente, tipo: str) -> None:
+    """Brief 046: a original com a fórmula do rito passa; a cópia com o juízo trocado, não."""
+    m = material(pecas, tipo)
+    formula = regras.FORMULAS_DO_RITO[m.ficha.processo.rito]
+    juizo = formula.removeprefix("AO ")
+    m = dataclasses.replace(
+        m,
+        rascunho=com_enderecamento(m.rascunho, formula, m.montada),
+        extracao=m.extracao.model_copy(update={"juizo": juizo, "comarca": "[CIDADE/UF]"}),
+    )
+    assert formula in m.rascunho
+    assert itens_dos_programas(m, m.rascunho, m.extracao)["coerencia_ficha"] == "passa"
+    copia = ep.gerar("juizo_trocado", m, random.Random(1))
+    assert copia is not None and juizo not in copia.texto
+    itens = itens_dos_programas(m, copia.texto, extracao_da_copia(m, copia))
+    assert itens["coerencia_ficha"] == "nao_passa"
 
 
 # ---------------------------------------------------------------------------

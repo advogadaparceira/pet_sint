@@ -288,11 +288,22 @@ class Fato(Modelo):
     valores: list[str]
 
 
+class Repeticao(Modelo):
+    """Brief 046: a cobrança mensal que se repete e forma o valor."""
+
+    valor_unitario: str  # id do valor de uma cobrança
+    quantidade: int
+    primeira: datetime.date
+    ultima: datetime.date
+
+
 class Valor(Modelo):
     id: str
     descricao: str
     centavos: Centavos
     data_referencia: datetime.date | None
+    # Brief 046: com valor padrão, as fichas gravadas antes continuam válidas.
+    repeticao: Repeticao | None = None
 
 
 class Prova(Modelo):
@@ -1318,6 +1329,11 @@ class Metadados(Modelo):
 # Brief 038: o caso de cobertura de variante tem o id `<id original>-<id da variante>`
 # (B01-C04-gerais); a variante é o código do elemento, hífen e uma palavra.
 IdCaso = Annotated[str, Field(pattern=r"^B\d{2}(-[CDEGHIJK]\d{2}-[a-z0-9]+)?$")]
+# Brief 046: a petição da fábrica (ensaio, rodada ou cópia de amostra) também é origem de
+# correção, de decisão e de exemplo do banco.
+IdOrigem = Annotated[
+    str, Field(pattern=r"^(B\d{2}(-[CDEGHIJK]\d{2}-[a-z0-9]+)?|[er]\d{2}_[a-z0-9_]+_\d{3}(_\w+)?)$")
+]
 IdVariante = Annotated[str, Field(pattern=r"^[CDEGHIJK]\d{2}-[a-z0-9]+$")]
 
 ItemConferenciaBase = Literal[
@@ -1422,7 +1438,7 @@ class RespostaConferenciaBase(Modelo):
 
 
 class FichaEscolha(Modelo):
-    id: IdCaso
+    id: IdOrigem
     tipo: NomeCurto
     rotulo: RotuloTipo
     area: str
@@ -1559,7 +1575,7 @@ class ExemploElemento(Modelo):
     bloco_titulo: str
     texto: str
     rodada: str
-    caso: IdCaso
+    caso: IdOrigem
     versao_aprovada: int
     pai: str | None
     versao_catalogo: VersaoCatalogo
@@ -1578,7 +1594,7 @@ class EventoExemplo(Modelo):
     exemplo: str
     evento: EventoBanco
     rodada: str
-    caso: IdCaso
+    caso: IdOrigem
     versao: int | None
     motivo: str
     novo_exemplo: str | None
@@ -1625,7 +1641,7 @@ class Correcao(Modelo):
     rodada: str
     # O trecho de origem: o exemplo do banco, a petição e o elemento dele.
     trecho: str
-    caso: IdCaso
+    caso: IdOrigem
     tipo_peca: NomeCurto
     codigo: str  # código do catálogo ou "sem_codigo"
     motivo: str  # o do responsável, como escrito
@@ -1634,6 +1650,24 @@ class Correcao(Modelo):
     # Brief 038: a variante do trecho de origem, se o elemento tem variantes. Com valor
     # padrão: as correções gravadas antes do brief continuam válidas.
     variante: str | None = None
+
+
+class ValidacoesTipo(Modelo):
+    """Brief 046: o que o responsável já validou e vale para um tipo de peça na rodada."""
+
+    tipo: NomeCurto
+    correcoes: list[str]  # ids, na ordem de criação
+    # Elemento → ids dos exemplos aprovados pelo responsável, na ordem de escolha do banco.
+    modelos: dict[str, list[str]]
+
+
+class ValidacoesRodada(Modelo):
+    """`saida/preparacao/<rodada>_validacoes.json` (brief 046), gravado ao abrir o ensaio
+    ou a rodada: nada muda no meio dela."""
+
+    rodada: str
+    tipos: list[ValidacoesTipo]
+    quando: datetime.datetime
 
 
 class PeticaoARefazer(Modelo):
@@ -1674,7 +1708,7 @@ class RespostaAtualizacao(Modelo):
 class OrigemVersao(Modelo):
     """`saida/base/<rodada>/versoes/<id>_r<n>.json`: de onde veio a versão `r<n>`."""
 
-    caso: IdCaso
+    caso: IdOrigem
     rodada: str
     numero: Annotated[int, Field(ge=2)]
     # Brief 043: `enderecamento` é a troca pela fórmula do tipo, sem IA.

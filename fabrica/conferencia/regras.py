@@ -59,6 +59,18 @@ DEFEITO_DOS_EMBARGOS = {
     "esclarecer_obscuridade": re.compile(r"\bobscuridades?\b"),
     "corrigir_erro_material": re.compile(r"\berros? materia(?:l|is)\b"),
 }
+# Brief 046: o endereçamento que o programa escreve, por rito. São as fórmulas de
+# `dados/base/enderecamentos.json`, repetidas aqui porque a conferência não lê arquivo e
+# é usada também sobre as cópias com erro; um teste confere que são iguais.
+FORMULAS_DO_RITO = {
+    "juizado_especial_civel": "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
+    "procedimento_comum": "AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
+}
+BLOCO_ENDERECAMENTO = "enderecamento"
+BLOCO_FECHO = "fecho"
+_LOCAL = r"[A-ZÀ-Ý][\w'’.\- ]*(?:\s*[/–—(-]\s*[A-Z]{2}\)?)?"
+_DATA = r"\d{1,2}º?\s+de\s+[a-zç]+\s+de\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}"
+LOCAL_E_DATA = re.compile(rf"^{_LOCAL}\s*,\s*(?:em\s+)?(?:{_DATA})\s*\.?$", re.IGNORECASE)
 _TITULO = re.compile(r"^##(?!#)\s*(.*?)\s*#*\s*$")
 
 
@@ -98,8 +110,48 @@ def titulos(rascunho: str) -> list[str]:
     return achados
 
 
-def estrutura(rascunho: str, montada: EstruturaMontada) -> ResultadoItem:
-    """Blocos obrigatórios presentes e todos os blocos achados na ordem da estrutura."""
+def _linhas_por_bloco(rascunho: str) -> list[tuple[str, str]]:
+    """(título do bloco, linha) de cada linha fora dos títulos; antes do primeiro, vazio."""
+    atual = ""
+    achadas: list[tuple[str, str]] = []
+    for linha in rascunho.splitlines():
+        m = _TITULO.match(linha.strip())
+        if m is not None:
+            atual = m.group(1)
+        else:
+            achadas.append((atual, linha))
+    return achadas
+
+
+def _titulo_do_bloco(nome: str, montada: EstruturaMontada) -> str | None:
+    return next((b.titulo for b in montada.blocos if b.nome == nome), None)
+
+
+def _local_e_data(rascunho: str, montada: EstruturaMontada) -> list[Divergencia]:
+    """Brief 046: a linha de local e data aparece uma vez só, no Encerramento."""
+    fecho = _titulo_do_bloco(BLOCO_FECHO, montada)
+    if fecho is None:
+        return []
+    achadas = [
+        (titulo, linha.strip())
+        for titulo, linha in _linhas_por_bloco(rascunho)
+        if LOCAL_E_DATA.match(linha.strip(" \t*_"))
+    ]
+    fora = [a for a in achadas if norm.comparavel(a[0]) != norm.comparavel(fecho)]
+    if not fora and len(achadas) <= 1:
+        return []
+    onde = "; ".join(
+        f"{linha} (em {titulo or 'antes do primeiro bloco'})" for titulo, linha in achadas
+    )
+    return [_div("local e data", onde, f"uma vez só, em ## {fecho}")]
+
+
+def estrutura(
+    rascunho: str, montada: EstruturaMontada, do_revisor: Sequence[Divergencia] = ()
+) -> ResultadoItem:
+    """Blocos obrigatórios presentes e todos os blocos achados na ordem da estrutura.
+    Brief 046: e a linha de local e data só no Encerramento, e nenhuma regra do programa
+    que o responsável criou violada (`do_revisor`)."""
     posicoes: dict[str, int] = {}
     for i, titulo in enumerate(titulos(rascunho)):
         posicoes.setdefault(norm.comparavel(titulo), i)
@@ -117,6 +169,8 @@ def estrutura(rascunho: str, montada: EstruturaMontada) -> ResultadoItem:
                 " > ".join(b.titulo for b in achados),
             )
         )
+    divergencias += _local_e_data(rascunho, montada)
+    divergencias += do_revisor
     return _resultado("estrutura", divergencias, "blocos presentes e na ordem")
 
 
@@ -352,6 +406,32 @@ def _pedidos(extracao: Extracao, ficha: FichaQualquer, perfil: Perfil) -> list[D
     return divergencias
 
 
+def _da_formula(rascunho: str, ficha: FichaQualquer, montada: EstruturaMontada) -> str | None:
+    """Brief 046: a fórmula do rito, se o bloco Endereçamento é igual a ela."""
+    titulo = _titulo_do_bloco(BLOCO_ENDERECAMENTO, montada)
+    if titulo is None:
+        return None
+    do_bloco = "\n".join(
+        linha
+        for t, linha in _linhas_por_bloco(rascunho)
+        if norm.comparavel(t) == norm.comparavel(titulo)
+    )
+    formula = FORMULAS_DO_RITO[ficha.processo.rito]
+    return formula if norm.compactar_espacos(do_bloco).strip() == formula else None
+
+
+def _sem_o_da_formula(extracao: Extracao, formula: str) -> Extracao:
+    """Sem o juízo e a comarca tirados do endereçamento que o programa escreveu: são
+    campos a preencher, e não o juízo e a comarca da ficha."""
+
+    def do_bloco(texto: str | None) -> bool:
+        return texto is not None and norm.comparavel(texto) in norm.comparavel(formula)
+
+    return extracao.model_copy(
+        update={campo: None for campo in ("comarca", "juizo") if do_bloco(getattr(extracao, campo))}
+    )
+
+
 def coerencia_ficha(
     extracao: Extracao, ficha: FichaQualquer, perfil: Perfil, config: Configuracao
 ) -> ResultadoItem:
@@ -433,11 +513,14 @@ def conferir(
     feriados: Collection[datetime.date],
     config: Configuracao,
     itens: Sequence[str],
+    do_revisor: Sequence[Divergencia] = (),
 ) -> list[ResultadoItem]:
     """Os itens de programa pedidos, na ordem pedida."""
+    formula = _da_formula(rascunho, ficha, montada)  # brief 046
+    comparada = extracao if formula is None else _sem_o_da_formula(extracao, formula)
     funcoes: dict[str, Callable[[], ResultadoItem]] = {
-        "estrutura": lambda: estrutura(rascunho, montada),
-        "coerencia_ficha": lambda: coerencia_ficha(extracao, ficha, perfil, config),
+        "estrutura": lambda: estrutura(rascunho, montada, do_revisor),
+        "coerencia_ficha": lambda: coerencia_ficha(comparada, ficha, perfil, config),
         "alcada": lambda: alcada(extracao, ficha, config),
         "prazo": lambda: prazo(extracao, ficha, feriados),
         "termos_inequivocos": lambda: termos_inequivocos(rascunho, termos),
@@ -510,6 +593,8 @@ class EtapaProgramas:
         return caminho_etapa(peca, self.nome)
 
     def pedir(self, peca: Any, servicos: Any) -> str | None:
+        from fabrica import revisao_fabrica  # aqui: aquele módulo importa este
+
         arquivos = servicos.arquivos
         config: Configuracao = servicos.config.geral
         catalogo = tipo_do_catalogo(peca.tipo, servicos)
@@ -534,6 +619,7 @@ class EtapaProgramas:
             [f.data for f in feriados.feriados],
             config,
             pedidos,
+            revisao_fabrica.violacoes_da_peticao(peca, rascunho, montada, arquivos),
         )
         por_item = {r.item: r for r in de_regras}
         cit = citacoes.conferir(rascunho, tabela)

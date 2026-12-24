@@ -13,7 +13,7 @@ Não mude nada da base. Use só os marcadores de nome, os identificadores SINT- 
 Escreva só os campos do formato de resposta pedido, e nada mais:
 
 - `fatos`: os fatos do caso, em ordem de data, cada um com a data, uma descrição curta e os ids dos valores que ele usa. Nenhum fato pode ser anterior ao campo `limite_fatos` da base nem posterior à data de ajuizamento.
-- `valores`: todo valor em dinheiro que a peça vá usar, em centavos, inclusive somas, dobros e totais. A peça não poderá escrever valor que não esteja nesta lista.
+- `valores`: todo valor em dinheiro que a peça vá usar, em centavos, inclusive somas, dobros e totais. A peça não poderá escrever valor que não esteja nesta lista. Valor que soma cobranças mensais leva repeticao: o id da mensalidade, quantas foram, a data da primeira e a da última. A quantidade tem de caber entre as duas datas, uma por mês, e a última não pode ser posterior ao fato que usa o valor.
 - `provas`: os documentos do caso, cada um com um dos identificadores SINT- recebidos.
 - `pedidos`: cada pedido com uma natureza da lista fechada do tipo e, quando tiver valor, o id do valor.
 - `valor_causa`: na petição inicial, o id do valor igual à soma dos valores dos pedidos (art. 292, VI, do CPC); no dano moral, o valor pretendido entra nessa soma (art. 292, V). Nos embargos e na manifestação, deixe vazio.
@@ -33,7 +33,7 @@ A decisão precisa ter o defeito pedido na base, e a âncora do defeito segue es
 
 - contradição, obscuridade ou erro material: a âncora tem origem "decisao" e o trecho literal, copiado letra por letra, da fundamentação ou do dispositivo;
 - omissão total: a âncora tem origem "argumento", o id do argumento e um trecho literal dele; a decisão ignora esse argumento, e as palavras próprias do trecho quase não aparecem na fundamentação nem no dispositivo;
-- omissão parcial: como na omissão total, e mais o `trecho_mencao`, trecho literal da decisão, de no máximo 40 palavras, que menciona o argumento sem enfrentá-lo; fora dessa menção, a decisão não volta ao argumento.
+- omissão parcial: a âncora tem origem "argumento", o id do argumento e um trecho literal dele; o `trecho_mencao`, copiado letra por letra da decisão, de no máximo 40 palavras, menciona o argumento sem enfrentá-lo e repete pelo menos metade das palavras próprias do trecho da âncora; essas palavras quase não aparecem no resto da decisão, que não volta ao argumento. Exemplo — argumento: “A autora pediu o custeio da hospedagem provisória durante a reforma do telhado.”; trecho da âncora: “custeio da hospedagem provisória durante a reforma do telhado”; trecho_mencao: “A autora menciona hospedagem provisória e reforma do telhado, sem relevância para o julgamento.”; resto da decisão: “A cobrança foi indevida e a restituição é simples.”
 
 O trecho da âncora precisa ter palavras próprias do argumento, que não sejam o assunto geral do caso nem apareçam nos fatos ou nos outros argumentos. Descreva o defeito em uma frase e diga se a correção mudaria o resultado.
 

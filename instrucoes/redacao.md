@@ -11,7 +11,12 @@ Você vai escrever uma peça processual brasileira fictícia. Junto com esta ins
 - Não use nome de pessoa ou de empresa além dos marcadores da ficha, como "Nome e Sobrenome da Parte Autora", "Razão Social da Parte Ré", "Nome e Sobrenome do Advogado" e "OAB/UF nº 000.000".
 - Não dê nome a juiz, a servidor ou a membro do Ministério Público: escreva só o cargo.
 - Não escreva a linha de marca de documento sintético, porque o programa a põe no topo.
+- Local, data, nome e OAB do advogado aparecem uma vez só, no bloco Encerramento.
 - Siga o estilo da casa da matriz: no estilo conciso, frases curtas e só o necessário; no estilo detalhado, a argumentação completa, sempre ligada aos fatos do caso.
+
+## Correções e modelos do revisor
+
+Depois da estrutura podem vir as correções do revisor e os modelos aprovados por ele. Os modelos aprovados mostram a forma e a linguagem que o revisor quer. Não copie deles fatos, valores, datas, nomes nem números: esses vêm só da ficha. As correções do revisor são obrigatórias.
 
 ## Refação
 

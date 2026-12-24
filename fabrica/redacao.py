@@ -5,14 +5,26 @@ grava o pedido ao redator da classe do tipo, com as partes na ordem fixa
 (instruções, estrutura montada, trecho da tabela, ficha e, na refação, o motivo);
 `receber` grava o rascunho com a marca no topo e os metadados de origem. Nunca
 espera resposta. O texto enviado ao redator é lido de `instrucoes/redacao.md`.
+
+Brief 046: depois da estrutura vão as correções e os modelos aprovados pelo responsável
+que valem na rodada, e o conteúdo do bloco Endereçamento é escrito pelo programa.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from fabrica import estado, estruturas
-from fabrica.comum.formatos import CatalogoTipos, Rascunho, Resposta, TabelaNormas
+from fabrica import enderecamento, estado, estruturas, revisao_fabrica
+from fabrica.comum import normalizacao as norm
+from fabrica.comum.formatos import (
+    CatalogoTipos,
+    EstruturaMontada,
+    Ficha,
+    Rascunho,
+    Resposta,
+    TabelaNormas,
+)
+from fabrica.conferencia import regras
 from fabrica.conferencia.regras import MARCA
 from fabrica.estado import RefPeca, Servicos
 
@@ -58,6 +70,50 @@ def _conferir_versao(peca: RefPeca, servicos: Servicos) -> None:
         raise ErroRedacao(f"{peca.nome_versao}: a versão vai de 1 a {maxima}")
 
 
+def estrutura_da_peca(peca: RefPeca, servicos: Servicos) -> EstruturaMontada:
+    return servicos.arquivos.ler_json(caminho_estrutura(peca), EstruturaMontada)
+
+
+def com_enderecamento(peticao: str, formula: str, montada: EstruturaMontada) -> str:
+    """Brief 046: a petição com a fórmula no lugar do conteúdo do bloco Endereçamento; sem
+    o bloco, como chegou (a conferência acusa o que falta)."""
+    bloco = next((b for b in montada.blocos if b.nome == regras.BLOCO_ENDERECAMENTO), None)
+    if bloco is None:
+        return peticao
+    linhas = peticao.split("\n")
+    com_titulo = [i for i, linha in enumerate(linhas) if regras.titulos(linha)]
+    for n, i in enumerate(com_titulo):
+        if norm.comparavel(regras.titulos(linhas[i])[0]) == norm.comparavel(bloco.titulo):
+            fim = com_titulo[n + 1] if n + 1 < len(com_titulo) else len(linhas)
+            return "\n".join([*linhas[: i + 1], "", formula, "", *linhas[fim:]])
+    return peticao
+
+
+def partes_do_pedido(peca: RefPeca, servicos: Servicos) -> dict[str, str]:
+    """As partes do pedido, na ordem fixa."""
+    arquivos = servicos.arquivos
+    tabela = arquivos.ler_json(TABELA, TabelaNormas)
+    geral = servicos.config.geral
+    trecho = estruturas.trecho_da_tabela(
+        tabela,
+        peca.tipo,  # type: ignore[arg-type]
+        geral.trecho.teto_tokens,
+        divisor=geral.api.divisor_caracteres_por_token,
+    )
+    ficha = arquivos.ler_json(caminho_ficha(peca), Ficha).root
+    validacoes = revisao_fabrica.validacoes_em_markdown(peca, ficha, servicos)  # brief 046
+    partes = {
+        "instrucoes": arquivos.ler_texto(INSTRUCAO),
+        "estrutura": arquivos.ler_texto(caminho_estrutura(peca)) + validacoes,
+        "trecho": trecho.texto,
+        "ficha": arquivos.ler_texto(caminho_ficha(peca)),
+    }
+    motivo = estado.motivo_da_refacao(peca, arquivos)
+    if motivo is not None:
+        partes["motivo"] = motivo
+    return partes
+
+
 class EtapaRedacao:
     nome = "redacao"
 
@@ -69,24 +125,7 @@ class EtapaRedacao:
 
     def pedir(self, peca: RefPeca, servicos: Servicos) -> str | None:
         _conferir_versao(peca, servicos)
-        arquivos = servicos.arquivos
-        tabela = arquivos.ler_json(TABELA, TabelaNormas)
-        geral = servicos.config.geral
-        trecho = estruturas.trecho_da_tabela(
-            tabela,
-            peca.tipo,  # type: ignore[arg-type]
-            geral.trecho.teto_tokens,
-            divisor=geral.api.divisor_caracteres_por_token,
-        )
-        partes = {
-            "instrucoes": arquivos.ler_texto(INSTRUCAO),
-            "estrutura": arquivos.ler_texto(caminho_estrutura(peca)),
-            "trecho": trecho.texto,
-            "ficha": arquivos.ler_texto(caminho_ficha(peca)),
-        }
-        motivo = estado.motivo_da_refacao(peca, arquivos)
-        if motivo is not None:
-            partes["motivo"] = motivo
+        partes = partes_do_pedido(peca, servicos)
         if servicos.api_claude is None:
             raise estado.ErroServicos(
                 "a variável de ambiente ANTHROPIC_API_KEY não está definida: "
@@ -106,7 +145,10 @@ class EtapaRedacao:
         if not isinstance(resposta, Resposta):
             raise ErroRedacao(f"{peca.nome_versao}: resposta da redação fora do esperado")
         arquivos = servicos.arquivos
-        arquivos.gravar_texto(caminho_rascunho(peca), f"{MARCA}\n\n{resposta.conteudo}")
+        rito = arquivos.ler_json(caminho_ficha(peca), Ficha).root.processo.rito
+        formula = enderecamento.formula_do_rito(rito, enderecamento.ler(arquivos))
+        peticao = com_enderecamento(resposta.conteudo, formula, estrutura_da_peca(peca, servicos))
+        arquivos.gravar_texto(caminho_rascunho(peca), f"{MARCA}\n\n{peticao}")
         arquivos.gravar_json(
             caminho_metadados(peca),
             Rascunho(

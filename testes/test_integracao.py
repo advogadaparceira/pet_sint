@@ -25,7 +25,7 @@ import anthropic
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import erros_plantados, estado
+from fabrica import erros_plantados, estado, redacao
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude
 from fabrica.comum.arquivos import Arquivos
@@ -34,6 +34,7 @@ from fabrica.comum.formatos import (
     BaseFicha,
     CatalogoErros,
     Conferencia,
+    EstruturaMontada,
     Ficha,
     Pedido,
     Rodada,
@@ -43,6 +44,7 @@ from fabrica.comum.formatos import (
 from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import PORTEIRO_CABE, ModeloLocal
 from fabrica.comum.registro import Registro
+from fabrica.conferencia import regras
 from fabrica.conferencia.local import EtapaLocal
 from fabrica.estado import RefPeca, Servicos
 from testes import apoio_config
@@ -208,8 +210,8 @@ class ApiFalsa(ComFluxo):
     @staticmethod
     def _json(textos: list[str], chave: str) -> dict[str, Any]:
         for texto in textos:
-            try:
-                dados = json.loads(texto)
+            try:  # brief 046: depois da estrutura podem vir as validações, em Markdown
+                dados, _ = json.JSONDecoder().raw_decode(texto)
             except ValueError:
                 continue
             if isinstance(dados, dict) and chave in dados:
@@ -239,6 +241,10 @@ class ApiFalsa(ComFluxo):
                 f"## {b['titulo']}\n\n" + " ".join(sorteio.choices(PALAVRAS, k=30)) + "."
                 for b in estrutura["blocos"]
             )
+        # Brief 046: a redação falsa já escreve o endereçamento do programa.
+        formula = regras.FORMULAS_DO_RITO[ficha.processo.rito]
+        montada = EstruturaMontada.model_validate_json(json.dumps(estrutura))
+        texto = redacao.com_enderecamento(texto, formula, montada)
         self.rascunhos[texto] = ficha.id
         return texto
 
@@ -673,10 +679,14 @@ def test_semelhanca_reprova_a_segunda_peca_igual(integ: Integracao) -> None:
         f"## {b['titulo']}\n\n" + " ".join(random.Random(n).choices(PALAVRAS, k=30)) + "."
         for n, b in enumerate(montada["blocos"])
     )
+    estrutura = EstruturaMontada.model_validate_json(json.dumps(montada))
 
     def redacao_registrada(textos: list[str]) -> str:
-        integ.api.rascunhos[igual] = integ.api.ficha_da_peca(textos).root.id
-        return igual
+        ficha = integ.api.ficha_da_peca(textos).root
+        formula = regras.FORMULAS_DO_RITO[ficha.processo.rito]  # brief 046
+        texto = redacao.com_enderecamento(igual, formula, estrutura)
+        integ.api.rascunhos[texto] = ficha.id
+        return texto
 
     integ.api.especiais[("redacao", MAN)] = [redacao_registrada, redacao_registrada]
     integ.avancar_ate_parar()
@@ -688,7 +698,8 @@ def test_semelhanca_reprova_a_segunda_peca_igual(integ: Integracao) -> None:
     )
     reprovada = integ.arquivos.ler_json(f"saida/conferencias/{segunda}_v1.json", Conferencia)
     assert (reprovada.veredito, reprovada.categoria_motivo) == ("refazer", "semelhanca")
-    assert reprovada.semelhanca == 1.0
+    # Brief 046: iguais, menos o endereçamento, que muda com o rito de cada ficha.
+    assert reprovada.semelhanca is not None and reprovada.semelhanca > 0.9
     assert not integ.existe(f"saida/aprovadas/{segunda}_v1.md")
     # A semelhança rodou em todas as peças e gravou o valor no veredito.
     for n in range(1, 11):
@@ -720,7 +731,7 @@ def revisar_tudo(integ: Integracao) -> None:
     for _ in range(20):
         if revisao_pendente(integ) is None:
             return
-        assert principal.executar(["revisar"], integ.servicos, responder_cartao) == 0
+        assert principal.executar(["revisar", "--terminal"], integ.servicos, responder_cartao) == 0
     raise AssertionError("o revisar não terminou os cartões")
 
 

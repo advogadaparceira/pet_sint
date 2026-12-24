@@ -164,6 +164,17 @@ def _sigla(palavra: str) -> bool:
     return len(letras) >= 2 and letras.isupper()
 
 
+def _nomes_da_acao(texto: str) -> list[tuple[int, int]]:
+    """Brief 046: a linha em maiúsculas que começa por "AÇÃO" é o nome da ação, e não de
+    pessoa. Fica fora só da busca de nomes."""
+    achadas = []
+    for m in re.finditer(r"[^\n]+", texto):
+        linha = m.group().strip(" \t\r*_#")
+        if linha.startswith("AÇÃO") and linha == linha.upper():
+            achadas.append((m.start(), m.end()))
+    return achadas
+
+
 class Detector:
     def __init__(
         self,
@@ -233,6 +244,7 @@ class Detector:
     def _mascarado(self, texto: str, normal: str) -> str:
         letras = list(texto)
         trechos = [(m.start(), m.end()) for m in EMAIL.finditer(texto)]
+        trechos += _nomes_da_acao(texto)
         for frase in self._mascarar:
             trechos.extend(_ocorrencias(normal, frase))
         for inicio, fim in trechos:

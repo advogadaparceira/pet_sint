@@ -17,7 +17,16 @@ from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import Enderecamentos, EventoExemplo
 from fabrica.estado import Servicos
 
-__all__ = ["ARQUIVO", "Troca", "em_markdown", "formula_do_tipo", "fora_da_formula", "ler", "trocar"]
+__all__ = [
+    "ARQUIVO",
+    "Troca",
+    "em_markdown",
+    "formula_do_rito",
+    "formula_do_tipo",
+    "fora_da_formula",
+    "ler",
+    "trocar",
+]
 
 ARQUIVO = "dados/base/enderecamentos.json"
 JUSTIFICATIVA = "endereçamento fixo do tipo de peça"
@@ -29,6 +38,18 @@ def ler(arquivos: Arquivos) -> Enderecamentos:
 
 def formula_do_tipo(tipo: str, enderecamentos: Enderecamentos) -> str:
     return next(formula for t, formula in enderecamentos.formulas.items() if t == tipo)
+
+
+# Brief 046: o rito da ficha → o tipo de petição-modelo que tem a fórmula dele.
+TIPO_DO_RITO = {
+    "juizado_especial_civel": "peticao_inicial_jec",
+    "procedimento_comum": "embargos_declaracao",
+}
+
+
+def formula_do_rito(rito: str, enderecamentos: Enderecamentos) -> str:
+    """A fórmula das petições da fábrica: a dos embargos muda com o rito do processo."""
+    return formula_do_tipo(TIPO_DO_RITO[rito], enderecamentos)
 
 
 def em_markdown(tipo: str, enderecamentos: Enderecamentos) -> str:

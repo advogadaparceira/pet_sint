@@ -1,4 +1,4 @@
-"""Servidor local da página de revisão (brief 036): `python -m fabrica revisar --rodada bNN`.
+"""Servidor local da página de revisão (brief 036): `python -m fabrica revisar`.
 
 Só a biblioteca padrão (`http.server`). Escuta só em 127.0.0.1, na primeira porta
 livre a partir da do `config.toml` (`[revisao] porta_inicial`), e abre o navegador
@@ -12,6 +12,9 @@ curso. Escrita só dentro de `peticoes_para_aprovar/` ou `saida/`.
 Brief 043: o pedido de gravação só é atendido se vier da própria página (`Host` e
 `Origin` deste servidor, corpo `application/json`), e a revisão só é aplicada com o
 código da última estimativa, enquanto as decisões forem as que ela leu.
+
+Brief 046: a página abre também as petições da fábrica (`eNN` e `rNN`). O que muda nelas
+está em `fabrica/revisao_fabrica.py`; as rotas são as mesmas.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from fabrica import (
     atualizacao,
     elementos,
     pendencia,
+    revisao_fabrica,
     revisao_trechos,
     sugestao_elemento,
     variantes,
@@ -157,6 +161,11 @@ def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
 
 
 def _formularios(estado: _Estado, rodada: str) -> list[tuple[str, Path]]:
+    if revisao_fabrica.da_fabrica(rodada):  # brief 046
+        return [
+            (revisao_fabrica.peticao_do_formulario(c.name), c)
+            for c in revisao_fabrica.formularios(estado.servicos.arquivos, rodada)
+        ]
     pasta = revisao_trechos.pasta_de_aprovacao(estado.servicos.arquivos, rodada)
     if not pasta.is_dir():
         return []
@@ -171,14 +180,38 @@ def _rodadas(estado: _Estado) -> list[str]:
     return sorted(
         p.name
         for p in raiz.iterdir()
-        if revisao_trechos.RODADA.match(p.name) and _formularios(estado, p.name)
+        if (revisao_trechos.RODADA.match(p.name) or revisao_fabrica.da_fabrica(p.name))
+        and _formularios(estado, p.name)
     )
 
 
 def _ficha(estado: _Estado, rodada: str, caso: str) -> FichaEscolha | None:
     caminho = f"{revisao_trechos.PASTA_BASE}/{rodada}/aprovadas/{caso}_ficha_escolha.json"
     arquivos = estado.servicos.arquivos
+    if revisao_fabrica.da_fabrica(rodada):  # brief 046
+        return revisao_fabrica.ficha_escolha(caso, arquivos)
     return arquivos.ler_json(caminho, FichaEscolha) if arquivos.existe(caminho) else None
+
+
+def _rotulo(estado: _Estado, rodada: str, caso: str, ficha: FichaEscolha | None) -> str:
+    if ficha is None:
+        return caso
+    if revisao_fabrica.da_fabrica(rodada):  # brief 046: a leitura de publicação e as amostras
+        return revisao_fabrica.rotulo_do_cartao(caso, estado.servicos.arquivos) + ficha.rotulo
+    return ficha.rotulo
+
+
+def _codigo(banco: elementos.Banco, trecho: str) -> str:
+    """O elemento do trecho; nos cartões gerais e nos das amostras, o nome do cartão."""
+    return revisao_fabrica.cartao_do_trecho(trecho) or banco.codigo_de(trecho)
+
+
+def _da_fabrica(rodada: str, trecho: str) -> dict[str, Any]:
+    """Brief 046: o que a página precisa saber para mostrar o cartão."""
+    return {
+        "fabrica": revisao_fabrica.da_fabrica(rodada),
+        "especie": revisao_fabrica.especie_do_trecho(trecho),
+    }
 
 
 def _contagem(trechos: list[_Trecho]) -> dict[str, int]:
@@ -191,6 +224,13 @@ def _contagem(trechos: list[_Trecho]) -> dict[str, int]:
 
 
 def _validar_rodada(rodada: str) -> str:
+    if not revisao_trechos.RODADA.match(rodada) and not revisao_fabrica.da_fabrica(rodada):
+        raise ErroPedido(f"rodada {rodada!r}: b, e ou r e dois dígitos (b01, e01, r01...)")
+    return rodada
+
+
+def _validar_rodada_de_modelos(rodada: str) -> str:
+    """As variantes são só das petições-modelo (brief 046)."""
     if not revisao_trechos.RODADA.match(rodada):
         raise ErroPedido(f"rodada {rodada!r}: b e dois dígitos (b01, b02...)")
     return rodada
@@ -249,7 +289,7 @@ def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
         lista.append(
             {
                 "id": caso,
-                "rotulo": ficha.rotulo if ficha else caso,
+                "rotulo": _rotulo(estado, rodada, caso, ficha),
                 "tipo": ficha.tipo if ficha else "",
                 "materia": ficha.materia.replace("_", " ") if ficha else "",
                 **_contagem(trechos),
@@ -304,7 +344,8 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
             }
         p = pendentes.get(t.trecho)
         situacao = situacoes[(rodada, caso, t.numero)]
-        codigo = banco.codigo_de(t.trecho)
+        codigo = _codigo(banco, t.trecho)
+        do_elemento = [] if revisao_fabrica.da_fabrica(rodada) else todas.get(codigo, [])
         variante = variantes.que_existe(todas, codigo, banco.variante_de(t.trecho))
         trechos.append(
             {
@@ -319,7 +360,7 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "sem_variante_porque": (
                     nenhuma[t.trecho].motivo if variante is None and t.trecho in nenhuma else ""
                 ),
-                "variantes": [{"id": v.id, "nome": v.nome} for v in todas.get(codigo, [])],
+                "variantes": [{"id": v.id, "nome": v.nome} for v in do_elemento],
                 "nome": t.titulo.replace(f" — {revisao_trechos.ATUALIZADO}", ""),
                 "texto": t.texto,
                 "decisao": t.decisao,
@@ -331,12 +372,13 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "a_revisar": {"origem": p.origem, "motivo": p.motivo} if p else None,
                 "pendente": situacao.pendente,
                 "rotulo": situacao.rotulo,
+                **_da_fabrica(rodada, t.trecho),
             }
         )
     return {
         "rodada": rodada,
         "id": caso,
-        "rotulo": ficha.rotulo if ficha else caso,
+        "rotulo": _rotulo(estado, rodada, caso, ficha),
         "materia": ficha.materia.replace("_", " ") if ficha else "",
         "tese": ficha.tese if ficha else "",
         "trechos": trechos,
@@ -349,14 +391,14 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
         raise ErroPedido("falta o trecho")
     arquivos = estado.servicos.arquivos
     banco = elementos.Banco(arquivos)
-    codigo = banco.codigo_de(trecho)
+    codigo = _codigo(banco, trecho)
     do_elemento = variantes.todas(arquivos).get(codigo, [])  # brief 038
     situacoes = pendencia.situacoes(arquivos)  # brief 044
     lista = []
     for rodada in _rodadas(estado):
         for caso, caminho in _formularios(estado, rodada):
             for t in _trechos_do_formulario(caminho):
-                if banco.codigo_de(t.trecho) == codigo:
+                if _codigo(banco, t.trecho) == codigo:
                     lista.append(
                         {
                             "rodada": rodada,
@@ -376,6 +418,7 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                             "variante": variantes.que_existe(
                                 {codigo: do_elemento}, codigo, banco.variante_de(t.trecho)
                             ),
+                            **_da_fabrica(rodada, t.trecho),
                         }
                     )
     return {
@@ -485,7 +528,7 @@ def _post_variante(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     """ "Trocar variante": vale como correção do banco, sem API."""
     try:
         variantes.trocar(
-            _validar_rodada(_texto(corpo, "rodada")),
+            _validar_rodada_de_modelos(_texto(corpo, "rodada")),
             _texto(corpo, "id"),
             _texto(corpo, "trecho"),
             _texto(corpo, "variante"),
@@ -504,7 +547,7 @@ def _post_pedir_variantes(estado: _Estado, corpo: dict[str, Any]) -> dict[str, A
         p = variantes.pedir(
             codigo,
             _texto(corpo, "tipos"),
-            _validar_rodada(_texto(corpo, "rodada")),
+            _validar_rodada_de_modelos(_texto(corpo, "rodada")),
             _texto(corpo, "id"),
             trecho,
             estado.servicos,
@@ -583,9 +626,15 @@ def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     rodada = _validar_rodada(_texto(corpo, "rodada"))
     arquivos = estado.servicos.arquivos
     try:
-        novidades = revisao_trechos.novidades_da_rodada(rodada, arquivos)
-        e = revisao_trechos.estimar(rodada, estado.servicos, novidades)
-        assinatura = revisao_trechos.assinatura(rodada, arquivos, novidades)
+        # Brief 046: os mesmos passos, com as regras das petições da fábrica.
+        if revisao_fabrica.da_fabrica(rodada):
+            novidades = revisao_fabrica.novidades_da_rodada(rodada, arquivos)
+            e = revisao_fabrica.estimar(rodada, estado.servicos, novidades)
+            assinatura = revisao_fabrica.assinatura(rodada, arquivos, novidades)
+        else:
+            novidades = revisao_trechos.novidades_da_rodada(rodada, arquivos)
+            e = revisao_trechos.estimar(rodada, estado.servicos, novidades)
+            assinatura = revisao_trechos.assinatura(rodada, arquivos, novidades)
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
     codigo = secrets.token_hex(8)
@@ -631,7 +680,10 @@ def _conferir_estimativa(estado: _Estado, rodada: str, codigo: str) -> None:
     if estimada is None or not codigo or (estimada.codigo, estimada.rodada) != (codigo, rodada):
         raise ErroPedido("falta a estimativa: clique de novo em Aplicar revisão")
     try:
-        agora = revisao_trechos.assinatura(rodada, estado.servicos.arquivos)
+        if revisao_fabrica.da_fabrica(rodada):
+            agora = revisao_fabrica.assinatura(rodada, estado.servicos.arquivos)
+        else:
+            agora = revisao_trechos.assinatura(rodada, estado.servicos.arquivos)
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
     estado.estimada = None
@@ -655,7 +707,10 @@ def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         resultado: dict[str, Any] | None = None
         erro: str | None = None
         try:
-            feito = revisao_trechos.aplicar(rodada, estado.servicos, avisar=anotar)
+            if revisao_fabrica.da_fabrica(rodada):
+                feito = revisao_fabrica.aplicar(rodada, estado.servicos, avisar=anotar)
+            else:
+                feito = revisao_trechos.aplicar(rodada, estado.servicos, avisar=anotar)
             resultado = _resumo(feito)
         except revisao_trechos.Parada as parada:
             erro = (
@@ -786,9 +841,12 @@ def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
 
 
 def criar(servicos: Servicos, rodada: str | None, porta_inicial: int) -> ThreadingHTTPServer:
-    """O servidor em 127.0.0.1, na primeira porta livre a partir de `porta_inicial`."""
-    if rodada is not None:
+    """O servidor em 127.0.0.1, na primeira porta livre a partir de `porta_inicial`.
+
+    Brief 046: antes, grava o formulário de cada petição da fábrica que ainda não tem."""
+    if rodada is not None and not revisao_fabrica.da_fabrica(rodada):
         revisao_trechos._rodada(rodada)
+    revisao_fabrica.preparar(servicos)
     manipulador = _manipulador(_Estado(servicos=servicos, rodada=rodada))
     tentadas = servicos.config.geral.revisao.portas_tentadas
     for porta in range(porta_inicial, porta_inicial + tentadas):
@@ -810,9 +868,16 @@ def rodar(
     abrir: Callable[[str], object] = webbrowser.open,
 ) -> None:
     """Sobe o servidor, abre o navegador e atende até o `Ctrl+C`."""
-    if rodada is not None:
+    arquivos = servicos.arquivos
+    if rodada is not None and revisao_fabrica.da_fabrica(rodada):  # brief 046
+        revisao_fabrica.preparar(servicos)
+        if not revisao_fabrica.formularios(arquivos, rodada):
+            raise revisao_trechos.ErroRevisao(
+                f"a rodada {rodada} ainda não tem petição para revisar"
+            )
+    elif rodada is not None:
         revisao_trechos._rodada(rodada)
-        pasta = revisao_trechos.pasta_de_aprovacao(servicos.arquivos, rodada)
+        pasta = revisao_trechos.pasta_de_aprovacao(arquivos, rodada)
         if not any(pasta.glob("B[0-9][0-9]*_revisao.md")):
             raise revisao_trechos.ErroRevisao(
                 f"{revisao_trechos.PASTA_APROVACAO}/{rodada}/ não tem formulário de revisão: "
@@ -821,10 +886,12 @@ def rodar(
     http = criar(servicos, rodada, servicos.config.geral.revisao.porta_inicial)
     url = f"http://{HOST}:{http.server_address[1]}/"
     avisar(f"revisar: página em {url} (Ctrl+C aqui no Terminal encerra)")
-    abrir(url)
-    try:
-        http.serve_forever()
-    except KeyboardInterrupt:
-        avisar("revisar: encerrado.")
-    finally:
-        http.server_close()
+    # Brief 046: a trava da página diz ao outro comando que é ela que está aberta.
+    with revisao_trechos.travar_pagina(arquivos):
+        abrir(url)
+        try:
+            http.serve_forever()
+        except KeyboardInterrupt:
+            avisar("revisar: encerrado.")
+        finally:
+            http.server_close()

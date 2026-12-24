@@ -287,3 +287,29 @@ def test_incisos_e_fim_de_paragrafo_nao_sao_nome(texto: str) -> None:
 )
 def test_nomes_de_verdade_continuam_achados(texto: str, nome: str) -> None:
     assert nome in [a.trecho for a in detector(proibidos=[]).detectar(texto)]
+
+
+# --- brief 046, d.5: o nome da ação não é nome de pessoa ----------------------------
+
+NOME_DA_ACAO = "AÇÃO DE REPETIÇÃO DE INDÉBITO C/C INDENIZAÇÃO POR DANO MORAL"
+
+
+@pytest.mark.parametrize("linha", [NOME_DA_ACAO, f"**{NOME_DA_ACAO}**", f"  {NOME_DA_ACAO}  "])
+def test_nome_da_acao_nao_e_nome_de_pessoa(linha: str) -> None:
+    antes = "vem propor a presente\n\n"
+    assert detector(proibidos=[]).detectar(f"{antes}{linha}\n\npelos fatos a seguir.") == []
+
+
+def test_nome_de_pessoa_na_linha_seguinte_continua_achado() -> None:
+    texto = f"{NOME_DA_ACAO}\n\nO contrato foi assinado por João Carlos da Silva em março."
+    assert [a.trecho for a in detector(proibidos=[]).detectar(texto)] == ["João Carlos da Silva"]
+    # Fora das maiúsculas, a linha não é o nome da ação.
+    comum = "Ação movida por João Carlos da Silva"
+    assert "João Carlos da Silva" in [a.trecho for a in detector(proibidos=[]).detectar(comum)]
+
+
+def test_as_outras_buscas_continuam_na_linha_da_acao() -> None:
+    linha = f"{NOME_DA_ACAO} (11) 98765-4321"
+    assert [a.tipo for a in detector(proibidos=[]).detectar(linha)] == ["telefone"]
+    linha = "AÇÃO DE COBRANÇA CONTRA LATAM"
+    assert [a.tipo for a in detector(proibidos=["Latam"]).detectar(linha)] == ["nome_proibido"]

@@ -66,8 +66,8 @@ def test_segundo_comando_recusa_enquanto_o_primeiro_roda(
 
 
 def test_trava_solta_depois_do_comando(integ: Integracao) -> None:
-    assert integ.executar("revisar") == 0
-    assert integ.executar("revisar") == 0
+    assert integ.executar("revisar", "--terminal") == 0
+    assert integ.executar("revisar", "--terminal") == 0
     with integ.arquivos.travar_comandos():
         pass
 

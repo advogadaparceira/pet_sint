@@ -9,7 +9,9 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import shutil
 import socket
+import subprocess
 import threading
 import time
 from collections.abc import Iterator
@@ -31,6 +33,21 @@ C11_B01 = f"C11_{RODADA}_B01_4"
 @pytest.fixture
 def amb(tmp_path: Path) -> Ambiente:
     return Ambiente(tmp_path)
+
+
+def rodar_js(html: str, inicios: list[str], expressao: str) -> Any:
+    """Brief 046: roda funções puras da página no Node; sem ele, o teste é pulado."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("sem o Node para rodar a função da página")
+    partes = []
+    for inicio in inicios:
+        resto = html.split(inicio, 1)[1]
+        fim = "\n}\n" if inicio.startswith("function") else ";\n"
+        partes.append(inicio + resto.split(fim, 1)[0] + fim)
+    programa = "\n".join([*partes, f"console.log(JSON.stringify({expressao}));"])
+    feito = subprocess.run([node, "-e", programa], capture_output=True, text=True, check=True)
+    return json.loads(feito.stdout)
 
 
 def _porta_livre() -> int:
@@ -898,3 +915,49 @@ def test_a_estrutura_da_pagina_e_a_mesma(pagina: Pagina) -> None:
     # O agente continua com o rótulo dele; os outros sem decisão dizem a pendência.
     situacao = html.split("function situacaoDoTrecho(", 1)[1].split("\n}", 1)[0]
     assert situacao.index("t.atualizado") < situacao.index("return [t.rotulo")
+
+
+# Brief 046, parte e --------------------------------------------------------
+
+
+def test_a_pagina_abre_no_filtro_a_revisar(pagina: Pagina) -> None:
+    html = pagina.get("/")
+    inicial = html.split("const estado = {", 1)[1].split("};", 1)[0]
+    assert 'filtro: "revisar"' in inicial and 'filtro: "todos"' not in inicial
+    # Trocar de rodada também abre no filtro "A revisar".
+    cabecalho = html.split("function desenharCabecalho(", 1)[1].split("\n}", 1)[0]
+    assert 'estado.filtro = "revisar"' in cabecalho
+
+
+@pytest.mark.parametrize(
+    ("decisao", "pendente", "esperadas"),
+    [
+        (None, True, ["aprovar", "reprovar"]),
+        (None, False, ["reprovar"]),
+        ("aprovo", False, ["reprovar", "desfazer"]),
+        ("reprovo", False, ["aprovar", "desfazer"]),
+    ],
+)
+def test_sem_aprovar_no_que_nao_esta_a_revisar(
+    pagina: Pagina, decisao: str | None, pendente: bool, esperadas: list[str]
+) -> None:
+    html = pagina.get("/")
+    cartao = html.split("function cartao(", 1)[1].split("\n}", 1)[0]
+    assert "const acoes = acoesDoTrecho(t);" in cartao
+    assert (
+        rodar_js(
+            html,
+            ["const ACOES_DO_TRECHO = ", "function acoesDoTrecho("],
+            f"acoesDoTrecho({json.dumps({'decisao': decisao, 'pendente': pendente})})",
+        )
+        == esperadas
+    )
+
+
+def test_mensagem_do_filtro_vazio(pagina: Pagina) -> None:
+    html = pagina.get("/")
+    trechos = ["function mensagemVazia("]
+    assert rodar_js(html, trechos, 'mensagemVazia("revisar")') == "Nada a revisar nesta petição."
+    assert rodar_js(html, trechos, 'mensagemVazia("aprovados")') == "Nenhum trecho neste filtro."
+    peticao = html.split("function desenharPeticao(", 1)[1].split("\n}", 1)[0]
+    assert "mensagemVazia(estado.filtro)" in peticao

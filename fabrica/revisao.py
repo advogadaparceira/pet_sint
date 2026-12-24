@@ -1,6 +1,8 @@
 """Revisão humana (ARQUITETURA §1.3, §4, §5.7, §5.9, §5.12.7 e §8; brief 020).
 
-`revisar` é a única entrada das respostas do responsável. Mostra o próximo cartão
+`revisar` é a única entrada das respostas do responsável. Desde o brief 046 elas são dadas
+na página (`revisao_fabrica.py`), e as perguntas daqui ficam em `revisar --terminal`, com
+os mesmos arquivos de resposta. O Terminal mostra o próximo cartão
 pendente, na ordem: ensaio, revisão, amostra de 10 cópias, amostra das descartadas e
 leitura de publicação; faz as perguntas; mostra as respostas juntas e pede
 confirmação. Antes de confirmar, qualquer resposta pode ser corrigida; depois, as
@@ -134,7 +136,20 @@ def _destacar(texto: str, trecho: str | None) -> str:
 
 
 def _secao_ficha(ficha: Any) -> list[str]:
-    linhas = ["## A ficha", "", "```json", ficha.model_dump_json(indent=2), "```", ""]
+    return [
+        "## A ficha",
+        "",
+        "```json",
+        ficha.model_dump_json(indent=2),
+        "```",
+        "",
+        *_secao_decisao(ficha),
+    ]
+
+
+def _secao_decisao(ficha: Any) -> list[str]:
+    """Nos embargos, a decisão fictícia e os argumentos, com o defeito destacado."""
+    linhas: list[str] = []
     if isinstance(ficha, FichaEmbargos):
         decisao = ficha.decisao_embargada
         ancora = ficha.defeito.ancora
@@ -284,50 +299,52 @@ def _original(copia: str, servicos: Servicos, original: str) -> str:
     return servicos.arquivos.ler_texto(f"{RASCUNHOS}/{original}.md")
 
 
+def secao_da_copia(copia: str, servicos: Servicos) -> list[str]:
+    g = servicos.arquivos.ler_json(f"{ERROS}/{copia}_gabarito.json", Gabarito)
+    return [
+        f"Erro do gabarito: {g.tipo_erro} — {_catalogo_erros(servicos).get(g.tipo_erro, '')}",
+        f"Item principal: {g.item_principal}; itens aceitos: {', '.join(g.itens_aceitos)}",
+        "",
+        "### A cópia",
+        "",
+        servicos.arquivos.ler_texto(f"{ERROS}/{copia}.md"),
+        "",
+        "### A original",
+        "",
+        _original(copia, servicos, g.original),
+        "",
+    ]
+
+
+def secao_da_descartada(copia: str, servicos: Servicos) -> list[str]:
+    """Sem mostrar o que o verificador respondeu."""
+    d = servicos.arquivos.ler_json(f"{ERROS}/{copia}_descartada.json", Descartada)
+    return [
+        f"Erro pedido: {d.tipo_erro} — {_catalogo_erros(servicos).get(d.tipo_erro, '')}",
+        "",
+        "### A cópia",
+        "",
+        servicos.arquivos.ler_texto(f"{ERROS}/{copia}.md"),
+        "",
+        "### A original",
+        "",
+        _original(copia, servicos, d.original),
+        "",
+    ]
+
+
 def cartao_amostra_copias(amostras: Amostras, servicos: Servicos) -> str:
-    descricoes = _catalogo_erros(servicos)
     linhas = [f"# Amostra de {len(amostras.copias)} cópias — {amostras.rodada}", ""]
     for n, copia in enumerate(amostras.copias, start=1):
-        g = servicos.arquivos.ler_json(f"{ERROS}/{copia}_gabarito.json", Gabarito)
-        linhas += [
-            f"## {n}. {copia}",
-            "",
-            f"Erro do gabarito: {g.tipo_erro} — {descricoes.get(g.tipo_erro, '')}",
-            f"Item principal: {g.item_principal}; itens aceitos: {', '.join(g.itens_aceitos)}",
-            "",
-            "### A cópia",
-            "",
-            servicos.arquivos.ler_texto(f"{ERROS}/{copia}.md"),
-            "",
-            "### A original",
-            "",
-            _original(copia, servicos, g.original),
-            "",
-        ]
+        linhas += [f"## {n}. {copia}", "", *secao_da_copia(copia, servicos)]
     linhas += ["## Perguntas, para cada cópia", "", "1. O erro existe? 2. É o erro do gabarito?"]
     return "\n".join(linhas) + "\n"
 
 
 def cartao_amostra_descartadas(amostras: Amostras, servicos: Servicos) -> str:
-    """Sem mostrar o que o verificador respondeu."""
-    descricoes = _catalogo_erros(servicos)
     linhas = [f"# Amostra de {len(amostras.descartadas)} descartadas — {amostras.rodada}", ""]
     for n, copia in enumerate(amostras.descartadas, start=1):
-        d = servicos.arquivos.ler_json(f"{ERROS}/{copia}_descartada.json", Descartada)
-        linhas += [
-            f"## {n}. {copia}",
-            "",
-            f"Erro pedido: {d.tipo_erro} — {descricoes.get(d.tipo_erro, '')}",
-            "",
-            "### A cópia",
-            "",
-            servicos.arquivos.ler_texto(f"{ERROS}/{copia}.md"),
-            "",
-            "### A original",
-            "",
-            _original(copia, servicos, d.original),
-            "",
-        ]
+        linhas += [f"## {n}. {copia}", "", *secao_da_descartada(copia, servicos)]
     linhas += ["## Pergunta, para cada cópia", "", "O erro pedido existe na cópia?"]
     return "\n".join(linhas) + "\n"
 
@@ -431,12 +448,11 @@ def pendente(servicos: Servicos) -> tuple[TipoCartao, str] | None:
         if amostras.descartadas and _respostas(identificador, servicos) is None:
             return "amostra_descartadas", identificador
     for ref in rodada:
-        respostas = _respostas(ref.id, servicos)
-        versao = versao_aprovada(ref, servicos)
-        if respostas is None or respostas.veredito_ficha != "aprovada" or not versao:
+        versao = leitura_de_publicacao(ref, servicos)
+        if versao is None:
             continue
         identificador = f"{ref.com_versao(versao).nome_versao}_leitura_publicacao"
-        if versao >= 2 and _respostas(identificador, servicos) is None:
+        if _respostas(identificador, servicos) is None:
             return "leitura_publicacao", identificador
     return None
 
@@ -526,6 +542,32 @@ def _mostrar(caminho: str, texto: str, servicos: Servicos, escrever: Escrever) -
     escrever(servicos.arquivos.ler_texto(caminho))
 
 
+def depois_da_revisao(
+    identificador: str, servicos: Servicos, escrever: Escrever = lambda linha: None
+) -> None:
+    """A segunda etapa do cartão e a concordância, geradas só depois da resposta. O que já
+    existe fica como está (brief 046: a página retoma depois de uma interrupção)."""
+    ref = _ref_de(identificador)
+    segunda = f"{CARTOES}/{identificador}_etapa2.md"
+    _mostrar(segunda, cartao_segunda_etapa(ref, servicos), servicos, escrever)
+    caminho = f"{CARTOES}/{identificador}_concordancia.json"
+    if not servicos.arquivos.existe(caminho):
+        servicos.arquivos.gravar_texto(
+            caminho,
+            json.dumps(concordancia(identificador, servicos), ensure_ascii=False, indent=2) + "\n",
+        )
+
+
+def leitura_de_publicacao(ref: RefPeca, servicos: Servicos) -> int | None:
+    """A versão refeita e aprovada que o responsável ainda lê, só depois de a primeira ser
+    respondida com a ficha aprovada; None se não há."""
+    respostas = _respostas(ref.id, servicos)
+    versao = versao_aprovada(ref, servicos)
+    if respostas is None or respostas.veredito_ficha != "aprovada" or not versao or versao < 2:
+        return None
+    return versao
+
+
 def revisar(servicos: Servicos, ler: LerLinha, escrever: Escrever = print) -> str | None:
     """Mostra e responde o próximo cartão pendente; devolve o id respondido."""
     proximo = pendente(servicos)
@@ -563,12 +605,7 @@ def revisar(servicos: Servicos, ler: LerLinha, escrever: Escrever = print) -> st
             citacoes_nao_resolvidas=citadas,
         )
         gravar_respostas(respostas, servicos)
-        segunda = f"{CARTOES}/{identificador}_etapa2.md"
-        _mostrar(segunda, cartao_segunda_etapa(ref, servicos), servicos, escrever)
-        servicos.arquivos.gravar_texto(
-            f"{CARTOES}/{identificador}_concordancia.json",
-            json.dumps(concordancia(identificador, servicos), ensure_ascii=False, indent=2) + "\n",
-        )
+        depois_da_revisao(identificador, servicos, escrever)
         return identificador
     if tipo == "ensaio":
         ref = _ref_de(identificador)

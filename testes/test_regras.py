@@ -584,3 +584,105 @@ def test_perfis_com_os_acessorios_decididos() -> None:
         "acolhimento_embargos",
         "intimacao_parte_contraria",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Brief 046, d.4: local e data uma vez só, no Encerramento
+# ---------------------------------------------------------------------------
+
+
+def com_encerramento(dos_pedidos: str = "", encerramento: str = "") -> tuple[str, EstruturaMontada]:
+    montada = estrutura()
+    fecho = Bloco(
+        nome="fecho", titulo="Encerramento", ordem=50, obrigatorio=True, descricao="fecho"
+    )
+    montada = montada.model_copy(update={"blocos": [*montada.blocos, fecho]})
+    texto = rascunho(*COMPLETO, "Encerramento")
+    texto = texto.replace("Texto do bloco Dos Pedidos.", f"Pede.\n\n{dos_pedidos}")
+    return texto.replace("Texto do bloco Encerramento.", f"Termos.\n\n{encerramento}"), montada
+
+
+LOCAL_E_DATA = "Rio de Janeiro, 29 de junho de 2026."
+
+
+def test_local_e_data_uma_vez_no_encerramento_passa() -> None:
+    for linha in (LOCAL_E_DATA, f"**{LOCAL_E_DATA}**", "Recife/PE, 1º de março de 2026"):
+        r = regras.estrutura(*com_encerramento(encerramento=linha))
+        assert r.resposta == "passa", linha
+    # Data no meio da frase não é a linha de local e data.
+    frase = "Em Recife, a cobrança de 10 de março de 2026 foi contestada."
+    r = regras.estrutura(*com_encerramento(frase, LOCAL_E_DATA))
+    assert r.resposta == "passa"
+
+
+def test_local_e_data_repetidos_ou_fora_do_encerramento_reprova() -> None:
+    duas = regras.estrutura(*com_encerramento(LOCAL_E_DATA, LOCAL_E_DATA))
+    assert duas.resposta == "nao_passa"
+    assert [d.regra for d in duas.divergencias] == ["local e data"]
+    fora = regras.estrutura(*com_encerramento(LOCAL_E_DATA, "Advogado."))
+    assert [(d.regra, d.extraido) for d in fora.divergencias] == [
+        ("local e data", f"{LOCAL_E_DATA} (em Dos Pedidos)")
+    ]
+    no_mesmo = regras.estrutura(*com_encerramento("", f"{LOCAL_E_DATA}\n\nAdv.\n\n{LOCAL_E_DATA}"))
+    assert no_mesmo.resposta == "nao_passa"
+
+
+# ---------------------------------------------------------------------------
+# Brief 046, d.1: o endereçamento escrito pelo programa
+# ---------------------------------------------------------------------------
+
+
+def _enderecada(bloco: str, juizo: str | None, comarca: str | None, rito: str) -> str:
+    montada = estrutura()
+    perfil = Perfil(
+        id="p",
+        familia="peticao_inicial",
+        blocos=[],
+        retirar=[],
+        ajustar=[],
+        pedidos_acessorios_padrao=[],
+    )
+    texto = rascunho(*COMPLETO).replace("Texto do bloco Endereçamento.", bloco)
+    f = ficha()
+    f = f.model_copy(update={"processo": f.processo.model_copy(update={"rito": rito})})
+    e = extracao(valores=[valor_causa("R$ 64.840,00", 6_484_000)], juizo=juizo, comarca=comarca)
+    [item] = regras.conferir(
+        texto, e, f, montada, perfil, TERMOS, FERIADOS, configuracao(), ["coerencia_ficha"]
+    )
+    return item.resposta
+
+
+def test_formulas_do_rito_sao_as_do_arquivo() -> None:
+    from fabrica import enderecamento
+
+    lidas = enderecamento.ler(Arquivos(RAIZ))
+    assert set(regras.FORMULAS_DO_RITO) == {"juizado_especial_civel", "procedimento_comum"}
+    for rito, formula in regras.FORMULAS_DO_RITO.items():
+        assert formula == enderecamento.formula_do_rito(rito, lidas)
+    assert "JUIZADO ESPECIAL CÍVEL" in regras.FORMULAS_DO_RITO["juizado_especial_civel"]
+    assert "VARA CÍVEL" in regras.FORMULAS_DO_RITO["procedimento_comum"]
+
+
+@pytest.mark.parametrize("rito", ["juizado_especial_civel", "procedimento_comum"])
+def test_enderecamento_com_a_formula_nao_e_comparado(rito: str) -> None:
+    formula = regras.FORMULAS_DO_RITO[rito]
+    juizo = formula.removeprefix("AO ")
+    assert _enderecada(formula, juizo, "[CIDADE/UF]", rito) == "passa"
+    assert _enderecada(formula, juizo.partition(" DA COMARCA")[0], None, rito) == "passa"
+    # A comarca lida de outro lugar da peça continua comparada com a ficha.
+    assert _enderecada(formula, juizo, "Campinas", rito) == "passa"
+    assert _enderecada(formula, juizo, "Recife", rito) == "nao_passa"
+
+
+def test_enderecamento_diferente_da_formula_continua_comparado() -> None:
+    rito = "juizado_especial_civel"
+    formula = regras.FORMULAS_DO_RITO[rito]
+    trocado = formula.replace(
+        "JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
+        "Vara da Fazenda Pública da Comarca de Campinas",
+    )
+    juizo = "Vara da Fazenda Pública da Comarca de Campinas"
+    assert _enderecada(trocado, juizo, "Campinas", rito) == "nao_passa"
+    # A fórmula do outro rito não é a deste.
+    outra = regras.FORMULAS_DO_RITO["procedimento_comum"]
+    assert _enderecada(outra, outra.removeprefix("AO "), None, rito) == "nao_passa"

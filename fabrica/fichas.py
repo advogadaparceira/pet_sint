@@ -26,7 +26,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from fabrica import estado, estruturas, matriz
+from fabrica import estado, estruturas, matriz, revisao_fabrica
 from fabrica.comum import normalizacao
 from fabrica.comum.api_claude import ApiClaude
 from fabrica.comum.arquivos import RODADAS, Arquivos
@@ -52,6 +52,7 @@ from fabrica.comum.formatos import (
     Pedido,
     PrazoProcessual,
     Processo,
+    Repeticao,
     Resposta,
     RespostaFichaEmbargos,
     RespostaFichaInicial,
@@ -61,6 +62,7 @@ from fabrica.comum.formatos import (
     TabelaNormas,
     TipoCatalogo,
     Travas,
+    Valor,
 )
 from fabrica.estado import FORA_DO_FORMATO, RefPeca, Servicos
 from fabrica.ficticios import Ficticios
@@ -105,6 +107,8 @@ VALOR_INEXISTENTE = "valor_inexistente"
 VALOR_CAUSA_DIFERENTE = "valor_causa_diferente"
 ALCADA = "alcada"
 VALOR_LEGAL = "valor_igual_a_referencia_legal"
+REPETICAO_ERRADA = "repeticao_errada"  # brief 046
+REPETICAO_FALTANDO = "repeticao_faltando"  # brief 046
 FUNDAMENTO_FORA_DO_TRECHO = "fundamento_fora_do_trecho"
 TRAVA = "trava"
 ARGUMENTOS_INSUFICIENTES = "argumentos_insuficientes"
@@ -530,9 +534,62 @@ def _valores(ficha: FichaQualquer, ctx: Contexto) -> list[Falha]:
     return falhas
 
 
+def _meses(primeira: datetime.date, ultima: datetime.date) -> int:
+    """Quantas cobranças mensais cabem de uma data à outra, contando as duas."""
+    return (ultima.year - primeira.year) * 12 + ultima.month - primeira.month + 1
+
+
+def _repeticao(valor: Valor, r: Repeticao, ficha: FichaQualquer) -> list[str]:
+    """O que não fecha na conta de um valor que soma cobranças mensais."""
+    erros: list[str] = []
+    unitario = next(
+        (v for v in ficha.valores if v.id == r.valor_unitario and v.id != valor.id), None
+    )
+    if unitario is None:
+        erros.append(f"valor_unitario {r.valor_unitario} não é o id de outro valor")
+    elif valor.centavos != unitario.centavos * r.quantidade:
+        erros.append(f"{valor.centavos} não é {r.quantidade} vezes {unitario.centavos}")
+    meses = _meses(r.primeira, r.ultima)
+    if r.quantidade != meses:
+        erros.append(
+            f"{r.quantidade} cobranças não cabem, uma por mês, de {r.primeira} a {r.ultima}: "
+            f"cabem {max(meses, 0)}"
+        )
+    limites = [f.data for f in ficha.fatos if valor.id in f.valores]
+    limite = min([*limites, ficha.processo.data_ajuizamento])
+    if r.ultima > limite:
+        erros.append(f"a última cobrança, de {r.ultima}, é posterior a {limite}")
+    return [f"{valor.id}: {e}" for e in erros]
+
+
+def _repeticoes(ficha: FichaQualquer) -> list[Falha]:
+    """Brief 046: o total de cobranças mensais cabe no período narrado."""
+    falhas: list[Falha] = []
+    erros = [
+        e
+        for v in ficha.valores
+        if v.repeticao is not None
+        for e in _repeticao(v, v.repeticao, ficha)
+    ]
+    if erros:
+        falhas.append(Falha(REPETICAO_ERRADA, "; ".join(erros)))
+    mensais = [v for v in ficha.valores if "mensal" in normalizacao.comparavel(v.descricao)]
+    dobros = {2 * v.centavos for v in ficha.valores if v.repeticao is not None}
+    faltam = [
+        f"{v.id} é {v.centavos // m.centavos} vezes {m.id}"
+        for v in ficha.valores
+        if v.repeticao is None and v.centavos not in dobros
+        for m in mensais
+        if m.id != v.id and v.centavos >= 2 * m.centavos > 0 and v.centavos % m.centavos == 0
+    ]
+    if faltam:
+        falhas.append(Falha(REPETICAO_FALTANDO, "falta repeticao: " + "; ".join(faltam)))
+    return falhas
+
+
 def conferir_pronta(ficha: FichaQualquer, ctx: Contexto) -> list[Falha]:
     """As conferências de ARQUITETURA §5.4 sobre a ficha montada."""
-    falhas = _datas(ficha, ctx) + _valores(ficha, ctx)
+    falhas = _datas(ficha, ctx) + _valores(ficha, ctx) + _repeticoes(ficha)
     trecho = {d.id for d in ctx.trechos[NOME_POR_ROTULO[ficha.tipo]].dispositivos}
     fora = [f for f in ficha.fundamentos if f not in trecho]
     if fora:
@@ -919,6 +976,7 @@ def abrir_ensaio(
     Congelamento(arquivos, servicos.registro, servicos.relogio).abrir_rodada(
         identificador, semente, None
     )
+    revisao_fabrica.congelar_validacoes(identificador, list(ctx.matrizes), servicos)
     pecas = []
     for comb in combinacoes:
         base = gerar_base(ctx, identificador, semente, comb, 1, 1, 1)
@@ -956,6 +1014,7 @@ def abrir_fichas(servicos: Servicos, tipo: str, semente: int | None) -> tuple[st
     else:
         semente = semente if semente is not None else _sorteada()
         rodada = congelamento.abrir_rodada(_seguinte(rodadas, "r"), semente, ensaio.id)
+        revisao_fabrica.congelar_validacoes(rodada.id, list(ctx.matrizes), servicos)
     if arquivos.listar(PASTA, f"{rodada.id}_{tipo}_*_base.json"):
         raise ErroFichas(f"as fichas de {tipo} já foram gravadas na rodada {rodada.id}")
     sorteio = matriz.sortear(ctx.matrizes[tipo], ctx.travas, rodada.semente, ctx.config.matriz)

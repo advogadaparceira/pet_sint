@@ -21,7 +21,7 @@ from fabrica import estado, fichas, matriz
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude
 from fabrica.comum.arquivos import RODADAS, Arquivos
-from fabrica.comum.formatos import BaseFicha, Ficha, Pedido, Rodadas
+from fabrica.comum.formatos import BaseFicha, Ficha, Pedido, Rodadas, ValidacoesRodada
 from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
@@ -460,6 +460,126 @@ def test_valor_legal_na_ficha_recusa(amb: Ambiente) -> None:
         ]
         falhas = codigos(base, resposta_inicial(base, valores=valores), amb.ctx)
         assert falhas == [fichas.VALOR_LEGAL]
+
+
+# ---------------------------------------------------------------------------
+# Brief 046, d.2: a conta das cobranças repetidas cabe no tempo
+# ---------------------------------------------------------------------------
+
+MENSALIDADE = 18990
+
+
+def com_cobrancas(
+    base: BaseFicha, repeticao: dict[str, Any] | None, vezes: int = 15, **troca: Any
+) -> dict[str, Any]:
+    """A inicial do e02: a mensalidade, o total cobrado e o dobro dele."""
+    ajuizamento = base.processo.data_ajuizamento
+    total = MENSALIDADE * vezes
+
+    def valor(id_: str, descricao: str, centavos: int, **mais: Any) -> dict[str, Any]:
+        return {
+            "id": id_,
+            "descricao": descricao,
+            "centavos": centavos,
+            "data_referencia": None,
+            **mais,
+        }
+
+    dados = resposta_inicial(
+        base,
+        valores=[
+            valor("v0", "Valor mensal cobrado do plano", MENSALIDADE),
+            valor("v2", "cobranças indevidas", total, repeticao=repeticao),
+            valor("v4", "dobro das cobranças indevidas", 2 * total),
+            valor("v1", "dano moral", 500100),
+            valor("v3", "valor da causa", 2 * total + 500100),
+        ],
+    )
+    dados["fatos"] = [
+        {
+            "data": str(ajuizamento - datetime.timedelta(days=60)),
+            "descricao": "A parte autora percebeu as cobranças.",
+            "valores": ["v0", "v2"],
+        }
+    ]
+    dados["pedidos"][2]["valor"] = "v4"
+    dados.update(troca)
+    return dados
+
+
+def _meses_antes(data: datetime.date, meses: int) -> datetime.date:
+    ano, mes = divmod(data.year * 12 + data.month - 1 - meses, 12)
+    return datetime.date(ano, mes + 1, 10)
+
+
+def repeticao(ultima: datetime.date, meses: int, quantidade: int = 15) -> dict[str, Any]:
+    return {
+        "valor_unitario": "v0",
+        "quantidade": quantidade,
+        "primeira": str(_meses_antes(ultima, meses)),
+        "ultima": str(ultima),
+    }
+
+
+def test_cobrancas_que_nao_cabem_no_tempo(amb: Ambiente) -> None:
+    amb.executar("ensaio", "--semente", "5")
+    base, ctx = amb.base(PECA), amb.ctx
+    do_fato = base.processo.data_ajuizamento - datetime.timedelta(days=60)
+    ultima = _meses_antes(do_fato, 1)
+    # Quinze mensalidades em menos de um mês: recusada com e sem a repetição.
+    assert codigos(base, com_cobrancas(base, None), ctx) == [fichas.REPETICAO_FALTANDO]
+    assert codigos(base, com_cobrancas(base, repeticao(ultima, 1)), ctx) == [
+        fichas.REPETICAO_ERRADA
+    ]
+    # Quinze meses de intervalo, contando os dois: aceita, com o dobro dela sem repetição.
+    assert codigos(base, com_cobrancas(base, repeticao(ultima, 14)), ctx) == []
+
+
+def test_repeticao_conferida_em_cada_parte(amb: Ambiente) -> None:
+    amb.executar("ensaio", "--semente", "5")
+    base, ctx = amb.base(PECA), amb.ctx
+    do_fato = base.processo.data_ajuizamento - datetime.timedelta(days=60)
+    ultima = _meses_antes(do_fato, 1)
+    certa = repeticao(ultima, 14)
+    erradas = [
+        {**certa, "quantidade": 14, "primeira": str(_meses_antes(ultima, 13))},  # a conta
+        {**certa, "valor_unitario": "v9"},  # id que não existe
+        {**certa, "valor_unitario": "v2"},  # o próprio valor
+        repeticao(do_fato + datetime.timedelta(days=1), 14),  # depois do fato
+        repeticao(base.processo.data_ajuizamento + datetime.timedelta(days=1), 14),
+    ]
+    for errada in erradas:
+        assert fichas.REPETICAO_ERRADA in codigos(base, com_cobrancas(base, errada), ctx), errada
+    # Sem fato que use o valor, vale o ajuizamento.
+    solto = com_cobrancas(base, repeticao(base.processo.data_ajuizamento, 14))
+    solto["fatos"][0]["valores"] = ["v0"]
+    assert codigos(base, solto, ctx) == []
+
+
+def test_ficha_antiga_sem_repeticao_continua_valida(amb: Ambiente) -> None:
+    amb.executar("ensaio", "--semente", "5")
+    base = amb.base(PECA)
+    ficha, falhas = fichas.conferir(base, texto(resposta_inicial(base)), amb.ctx)
+    assert ficha is not None and falhas == []
+    assert all(v.repeticao is None for v in ficha.valores)
+
+
+# ---------------------------------------------------------------------------
+# Brief 046, c.1: a lista do que vale na rodada
+# ---------------------------------------------------------------------------
+
+
+def test_abrir_ensaio_e_rodada_grava_a_lista_de_validacoes(amb: Ambiente) -> None:
+    assert amb.executar("ensaio", "--semente", "5") == 0
+    lida = amb.arquivos.ler_json("saida/preparacao/e01_validacoes.json", ValidacoesRodada)
+    assert lida.rodada == "e01" and [t.tipo for t in lida.tipos] == [INICIAL, EMB, MAN]
+    assert all(not t.correcoes and not t.modelos for t in lida.tipos)
+    amb.aprovar("e01")
+    assert amb.executar("fichas", "--tipo", INICIAL, "--semente", "3") == 0
+    gravada = amb.arquivos.ler_texto("saida/preparacao/r01_validacoes.json")
+    # O tipo seguinte entra na mesma rodada, com a mesma lista.
+    assert amb.executar("fichas", "--tipo", MAN) == 0
+    assert amb.arquivos.ler_texto("saida/preparacao/r01_validacoes.json") == gravada
 
 
 # ---------------------------------------------------------------------------

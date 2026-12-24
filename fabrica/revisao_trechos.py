@@ -30,19 +30,21 @@ escreveu nunca é apagado.
 from __future__ import annotations
 
 import datetime
+import fcntl
 import itertools
 import os
 import re
 import secrets
 import unicodedata
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from pydantic import ValidationError
 
-from fabrica import atualizacao, elementos, pendencia, variantes
+from fabrica import atualizacao, elementos, pendencia, revisao_fabrica, variantes
 from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -84,13 +86,16 @@ __all__ = [
     "motivo_de_refazer",
     "novidades_da_rodada",
     "orientacoes_em_markdown",
+    "pagina_aberta",
     "perguntas_do_alcance",
     "preparar",
     "registrar_refeita",
+    "travar_pagina",
     "violacoes",
 ]
 
 PASTA_APROVACAO = "peticoes_para_aprovar"
+PAGINA_ABERTA = f"{PASTA_APROVACAO}/.pagina_aberta"  # brief 046
 A_REFAZER = "a_refazer"
 LEIA_ME = "LEIA-ME.md"
 RESULTADO = "resultado_da_revisao.md"
@@ -510,8 +515,7 @@ def nome_do_elemento(codigo: str, catalogo: CatalogoElementos) -> str:
     return f"{nomes.get(codigo, codigo)} ({codigo})"
 
 
-def _titulo_do_bloco(bloco: Bloco, catalogo: CatalogoElementos, atualizado: bool = False) -> str:
-    nome = nome_do_elemento(bloco.codigo, catalogo)
+def _titulo_do_bloco(bloco: Bloco, nome: str, atualizado: bool = False) -> str:
     if atualizado:
         nome += f" — {ATUALIZADO}"
     return f"### Trecho {bloco.numero} de {bloco.total} — {nome} <!-- trecho: {bloco.trecho} -->"
@@ -537,12 +541,15 @@ def formulario(
     atualizados: Iterable[str] = (),
     com_erro: Mapping[str, BlocoLido] | None = None,
     falhas: Mapping[str, str] | None = None,
+    titulos: Mapping[str, str] | None = None,
 ) -> str:
     """O formulário; brief 036: com as decisões já escritas e os trechos trocados pelo
     agente marcados no título. Brief 041: o bloco com erro de preenchimento (`com_erro`)
     volta como o responsável o escreveu. Brief 043: `falhas`, trecho → a nota do que o
-    agente não conseguiu atualizar, antes do texto do trecho."""
+    agente não conseguiu atualizar, antes do texto do trecho. Brief 046: `titulos`, trecho
+    → o nome dele na petição da fábrica, no lugar do nome do elemento."""
     decisoes = decisoes or {}
+    titulos = titulos or {}
     falhas = falhas or {}
     com_erro = com_erro or {}
     marcados = set(atualizados)
@@ -567,7 +574,11 @@ def formulario(
             )
         )
         linhas += [
-            _titulo_do_bloco(bloco, catalogo, bloco.trecho in marcados),
+            _titulo_do_bloco(
+                bloco,
+                titulos.get(bloco.trecho) or nome_do_elemento(bloco.codigo, catalogo),
+                bloco.trecho in marcados,
+            ),
             "",
             *([falhas[bloco.trecho], ""] if bloco.trecho in falhas else []),
             bloco.texto,
@@ -646,6 +657,17 @@ def ler_formulario(texto: str, nome: str) -> tuple[list[DecisaoLida], list[str]]
     return lidas, [b.erro for b in lidos if b.erro]
 
 
+def _falta_ao_reprovar(trecho: str, motivo: str, versao: str) -> str:
+    """Vazio se a reprovação tem o que o trecho exige; senão, o que falta. Brief 046: o
+    cartão geral exige o motivo, e o das amostras não exige nada."""
+    especie = revisao_fabrica.especie_do_trecho(trecho)
+    if especie == "amostra" or motivo:
+        return ""
+    if especie == "geral":
+        return "reprovo sem motivo: neste cartão o motivo é obrigatório"
+    return "" if versao else "reprovo sem motivo e sem versão correta"
+
+
 def ler_blocos(texto: str, nome: str) -> list[BlocoLido]:
     """Todos os blocos do formulário, também os com erro (brief 041): o motivo e a versão
     correta são lidos mesmo quando a decisão não é reconhecida."""
@@ -686,8 +708,8 @@ def ler_blocos(texto: str, nome: str) -> list[BlocoLido]:
             decisao = "reprovo"
         elif chave:
             erro = f"decisão {palavra!r} não é aprovo nem reprovo"
-        if decisao == "reprovo" and not motivo and not versao:
-            erro = "reprovo sem motivo e sem versão correta"
+        if decisao == "reprovo" and (falta := _falta_ao_reprovar(trecho, motivo, versao)):
+            erro = falta
         elif decisao == "reprovo" and (porque := texto_invalido(versao)):
             erro = f"versão correta com erro ({porque})"
         lidos.append(
@@ -730,6 +752,33 @@ def _gravar(caminho: Path, texto: str, sobrescrever: bool = False) -> bool:
         os.fsync(saida.fileno())
     os.replace(temporario, caminho)
     return True
+
+
+@contextmanager
+def travar_pagina(arquivos: Arquivos) -> Iterator[None]:
+    """Brief 046: presa enquanto a página está aberta, para o outro comando saber que é
+    ela que ocupa a fábrica. O sistema a solta quando o processo termina."""
+    caminho = arquivos.raiz / PAGINA_ABERTA
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    with caminho.open("a") as trava:
+        fcntl.flock(trava.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            yield
+        finally:
+            fcntl.flock(trava.fileno(), fcntl.LOCK_UN)
+
+
+def pagina_aberta(arquivos: Arquivos) -> bool:
+    caminho = arquivos.raiz / PAGINA_ABERTA
+    if not caminho.is_file():
+        return False
+    with caminho.open("a") as trava:
+        try:
+            fcntl.flock(trava.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(trava.fileno(), fcntl.LOCK_UN)
+        return False
 
 
 def _slug(texto: str) -> str:
@@ -1089,9 +1138,12 @@ def salvar_decisao(
     Brief 041: `lido` é a decisão, o motivo e a versão que a página leu; se o formulário
     já tem outra coisa, nada é gravado (`TrechoMudou`). Devolve os três como ficaram.
     """
-    _rodada(rodada)
-    if not CASO.match(caso):
-        raise ErroRevisao(f"petição {caso!r}: B e dois dígitos (B01, B02...)")
+    if revisao_fabrica.da_fabrica(rodada):  # brief 046
+        revisao_fabrica.conferir_peticao(rodada, caso, arquivos)
+    else:
+        _rodada(rodada)
+        if not CASO.match(caso):
+            raise ErroRevisao(f"petição {caso!r}: B e dois dígitos (B01, B02...)")
     if decisao not in ("aprovo", "reprovo", ""):
         raise ErroRevisao(f"decisão {decisao!r}: aprovo, reprovo ou vazia")
     motivo, versao = motivo.strip(), versao.strip()
@@ -1110,7 +1162,9 @@ def salvar_decisao(
             )
     if not motivo and not versao and escrita is not None:
         motivo, versao = escrita.motivo, escrita.versao
-    if decisao == "reprovo" and not motivo and not versao:
+    if decisao == "reprovo" and _falta_ao_reprovar(trecho, motivo, versao):
+        if revisao_fabrica.especie_do_trecho(trecho) == "geral":
+            raise ErroRevisao("ao reprovar este cartão, escreva o motivo")
         raise ErroRevisao("ao reprovar, preencha o motivo do erro, a versão correta ou os dois")
     for nome_campo, texto in (("motivo", motivo), ("versão correta", versao)):
         porque = texto_invalido(texto)
@@ -1167,7 +1221,8 @@ def renomear_trechos(
             codigo=codigos[achado.group(3)],
             texto="",
         )
-        novo = _titulo_do_bloco(bloco, catalogo, f" — {ATUALIZADO} <!--" in linha)
+        nome = nome_do_elemento(bloco.codigo, catalogo)
+        novo = _titulo_do_bloco(bloco, nome, f" — {ATUALIZADO} <!--" in linha)
         if novo != linha:
             linhas[i], mudou = novo, True
     if mudou:
@@ -1236,6 +1291,16 @@ def _leia_me(
         "",
     ]
     _gravar(pasta / LEIA_ME, "\n".join(linhas), sobrescrever=True)
+
+
+def _refazer_leia_mes(
+    arquivos: Arquivos, rodadas: Iterable[str], abertas: dict[tuple[str, str], list[str]]
+) -> None:
+    for rodada in sorted(rodadas):
+        fichas = _aprovadas(arquivos, rodada)
+        pasta = pasta_de_aprovacao(arquivos, rodada)
+        if fichas and pasta.is_dir():
+            _leia_me(arquivos, rodada, fichas, pasta, abertas)
 
 
 # ---------------------------------------------------------------------------
@@ -1489,6 +1554,7 @@ def _classificar(
     Brief 043: também quando o motivo ou a versão mudou com o pedido ainda sem correção.
     """
     arquivos = servicos.arquivos
+    rodada = revisao_fabrica.rodada_do_pedido(rodada)  # brief 046
     partes = _partes_da_classificacao(reprovado, motivo, ficha, aprovados, versao, servicos)
     for n in itertools.count(vez):
         peca = f"{rodada}_{caso}_{reprovado.id}" + (f"_n{n}" if n > 1 else "")
@@ -1514,6 +1580,8 @@ def _classificar(
 
 
 def _ficha(arquivos: Arquivos, rodada: str, caso: str) -> FichaEscolha:
+    if revisao_fabrica.da_fabrica(rodada):  # brief 046
+        return revisao_fabrica.ficha_escolha(caso, arquivos)
     return arquivos.ler_json(
         f"{PASTA_BASE}/{rodada}/aprovadas/{caso}_ficha_escolha.json", FichaEscolha
     )
@@ -1838,11 +1906,7 @@ def aplicar(
     reconferido = _reconferir(rodada, servicos)
     mudadas = reconferido.pastas | {rodada}
     abertas = a_refazer_abertas(arquivos)
-    for outra in sorted(mudadas):
-        fichas = _aprovadas(arquivos, outra)
-        pasta_outra = pasta_de_aprovacao(arquivos, outra)
-        if fichas and pasta_outra.is_dir():
-            _leia_me(arquivos, outra, fichas, pasta_outra, abertas)
+    _refazer_leia_mes(arquivos, mudadas, abertas)
     resultado = _resultado_desde(inicio, servicos)
     resultado.avisos = avisos
     resultado.a_refazer = abertas
@@ -1986,12 +2050,14 @@ def _resultado_desde(inicio: AplicacaoRevisao, servicos: Servicos) -> ResultadoR
     return r
 
 
-def _resultado_markdown(rodada: str, r: ResultadoRevisao) -> str:
+def _resultado_markdown(rodada: str, r: ResultadoRevisao, da_fabrica: bool = False) -> str:
+    """Brief 046: na rodada da fábrica (`da_fabrica`) o texto da petição não muda, e a
+    aprovação conta só para a pendência e a resposta."""
+    do_aprovado = "aprovado" if da_fabrica else "vira modelo para os trechos parecidos"
     linhas = [f"# Resultado da revisão — rodada {rodada}", "", "## Trechos aprovados", ""]
-    linhas += [
-        f"- {caso}, trecho {n} (`{t}`): vira modelo para os trechos parecidos"
-        for caso, n, t in r.aprovados
-    ] or ["- nenhum novo"]
+    linhas += [f"- {caso}, trecho {n} (`{t}`): {do_aprovado}" for caso, n, t in r.aprovados] or [
+        "- nenhum novo"
+    ]
     linhas += ["", "## Trechos reprovados", ""]
     linhas += [
         f"- {caso}, trecho {n} (`{t}`): {motivo}" for caso, n, t, motivo in r.reprovados
@@ -2031,7 +2097,7 @@ def _resultado_markdown(rodada: str, r: ResultadoRevisao) -> str:
     ] or ["- nenhuma"]
     linhas += ["", "## Exemplos do banco retirados pelas regras do programa", ""]
     linhas += [f"- `{e}`: {c}" for e, c in r.exemplos_retirados] or ["- nenhum"]
-    linhas += _secoes_036(r)
+    linhas += _secoes_036(r, da_fabrica)
     linhas += [
         "",
         "Para refazer as petições da lista, numa rodada nova (por exemplo b02):",
@@ -2042,10 +2108,16 @@ def _resultado_markdown(rodada: str, r: ResultadoRevisao) -> str:
     return "\n".join(linhas)
 
 
-def _secoes_036(r: ResultadoRevisao) -> list[str]:
+def _secoes_036(r: ResultadoRevisao, da_fabrica: bool) -> list[str]:
     """Versões corretas, atualização das parecidas e custo (brief 036)."""
     linhas = ["", "## Versões corretas aplicadas", ""]
     for v in r.versoes:
+        if da_fabrica:
+            linhas.append(
+                f"- {v.caso}: `{v.trecho_novo}` entrou no banco como o senhor escreveu e vira "
+                "modelo; o texto da petição não muda"
+            )
+            continue
         linhas.append(
             f"- {v.caso}, `{v.trecho_antigo}` → `{v.trecho_novo}` (versão r{v.numero}): "
             "o trecho entrou como o senhor escreveu e vira modelo"

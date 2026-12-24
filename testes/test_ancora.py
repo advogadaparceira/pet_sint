@@ -7,6 +7,7 @@ de `dados/conferencia/palavras_ignoradas.json` (aprovadas no brief 014).
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -347,3 +348,35 @@ def test_omissao_parcial_ancora_fraca() -> None:
         fundamentacao=f"{FUNDAMENTACAO} {MENCAO}",
     )
     assert falhas(f) == [fichas.ANCORA_FRACA]
+
+
+# ---------------------------------------------------------------------------
+# Brief 046, d.3: o exemplo da instrução
+# ---------------------------------------------------------------------------
+
+
+def test_exemplo_da_omissao_parcial_na_instrucao_passa() -> None:
+    instrucao = (RAIZ / "instrucoes/ficha.md").read_text("utf-8")
+    item = instrucao.split("- omissão parcial:", 1)[1].split("\n\n", 1)[0]
+    assert "pelo menos metade" in item and "copiado letra por letra da decisão" in item
+    assert "como na omissão total" not in item
+
+    def do_exemplo(nome: str) -> str:
+        achado = re.search(rf"{nome}: “([^”]+)”", item)
+        assert achado is not None, nome
+        return achado.group(1)
+
+    argumento, trecho = do_exemplo("argumento"), do_exemplo("trecho da âncora")
+    mencao, decisao = do_exemplo("trecho_mencao"), do_exemplo("resto da decisão")
+    dados = parcial().model_dump(mode="json")
+    dados["argumentos_das_partes"][2]["texto"] = argumento
+    dados["defeito"]["ancora"]["trecho_literal"] = trecho
+    dados["defeito"]["trecho_mencao"] = mencao
+    dados["decisao_embargada"]["fundamentacao"] = f"{decisao} {mencao}"
+    do_texto = FichaEmbargos.model_validate_json(json.dumps(dados))
+    assert falhas(do_texto) == []
+    # As regras do programa continuam as mesmas: menção sem metade das palavras é recusada.
+    dados["defeito"]["trecho_mencao"] = decisao
+    assert fichas.POUCOS_TERMOS_NA_MENCAO in falhas(
+        FichaEmbargos.model_validate_json(json.dumps(dados))
+    )

@@ -32,7 +32,7 @@ from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
-from fabrica import base, elementos, revisao_trechos
+from fabrica import base, elementos, revisao_fabrica, revisao_trechos
 from fabrica.comum.api_claude import RESPOSTAS, ApiClaude
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -216,6 +216,8 @@ def _gravar_versao(arquivos: Arquivos, origem: OrigemVersao, marcada: str) -> No
 
 
 def _ficha(arquivos: Arquivos, rodada: str, caso: str) -> FichaEscolha:
+    if revisao_fabrica.da_fabrica(rodada):  # brief 046
+        return revisao_fabrica.ficha_escolha(caso, arquivos)
     return arquivos.ler_json(
         f"{PASTA_BASE}/{rodada}/aprovadas/{caso}_ficha_escolha.json", FichaEscolha
     )
@@ -590,8 +592,10 @@ def _versoes_corretas(arquivos: Arquivos) -> list[OrigemVersao]:
     todas = todas_as_origens(arquivos)
     lidas = [o for o in todas if o.origem == "versao_correta"]
     trocadas = {(o.rodada, o.caso, o.trecho_antigo) for o in todas if o.origem != "correcao"}
+    da_base = [o for o in lidas if (o.rodada, o.caso, o.trecho_novo) not in trocadas]
     return sorted(
-        (o for o in lidas if (o.rodada, o.caso, o.trecho_novo) not in trocadas),
+        # Brief 046: e as escritas nas petições da fábrica, que não têm versão nova.
+        [*da_base, *revisao_fabrica.versoes_corretas(arquivos)],
         key=lambda o: (o.data, o.causa),
     )
 
@@ -861,7 +865,11 @@ def _cabeca(origem: Origem, arquivos: Arquivos) -> list[str]:
     v = origem.versao
     if v is not None:
         de_onde = _ficha(arquivos, v.rodada, v.caso)
-        peticao = versao_atual(arquivos, v.rodada, v.caso).marcada
+        peticao = (
+            revisao_fabrica.texto_da_peticao(v.caso, arquivos)
+            if revisao_fabrica.da_fabrica(v.rodada)
+            else versao_atual(arquivos, v.rodada, v.caso).marcada
+        )
         linhas += [
             "### Versão correta (exemplo)",
             "",

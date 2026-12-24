@@ -151,7 +151,7 @@
 "use strict";
 const estado = {
   rodadas: [], rodada: null, peticoes: [], correcoes: [], atual: null, peticao: null,
-  filtro: "todos", escolhido: null, porParte: false, parecidos: null,
+  filtro: "revisar", escolhido: null, porParte: false, parecidos: null,
   abertos: {}, rascunhos: {}, mensagens: {},
   sujos: {}, salvosEm: {}, confirmando: {},
   lidos: {}, nomes: {},  // brief 041: o que o servidor tinha em cada trecho quando a página o leu
@@ -165,7 +165,15 @@ const EFEITO = {
   versao: "• Esta petição recebe a versão correta, literalmente.\n• A versão vira exemplo; o agente confere por raciocínio se ela serve a cada petição parecida e atualiza as que devem mudar.",
   nada: "Nada ainda: preencha o motivo, a versão correta ou os dois.",
 };
-function efeito(m, v) {
+// Brief 046: o texto da petição da fábrica não muda; a correção vale para as seguintes.
+const EFEITO_DA_FABRICA = {
+  motivo: "• O motivo vira regra fixa (guardrail).\n• As próximas petições da fábrica já são escritas com ela.\n• O agente revisa as petições-modelo parecidas.",
+  versao: "• A versão vira modelo para as próximas petições.\n• O agente confere se ela serve às petições-modelo parecidas.\n• O texto desta petição não muda.",
+  cartao: "• O que o senhor escrever entra na resposta desta petição.",
+};
+function efeito(m, v, t) {
+  if (t.fabrica && t.especie !== "bloco") return EFEITO_DA_FABRICA.cartao;
+  if (t.fabrica && (m || v)) return [m && EFEITO_DA_FABRICA.motivo, v && EFEITO_DA_FABRICA.versao].filter(Boolean).join("\n");
   if (m && v) return EFEITO.dois;
   if (m) return EFEITO.motivo;
   if (v) return EFEITO.versao;
@@ -285,6 +293,14 @@ function situacaoDoTrecho(t) {
   return [t.rotulo, ""];  // brief 044: a pendência, ou por que não precisa ler
 }
 const ACOES_DO_TRECHO = { "": ["aprovar", "reprovar"], aprovo: ["reprovar", "desfazer"], reprovo: ["aprovar", "desfazer"] };
+// Brief 046: sem decisão e fora do "A revisar", só dá para discordar.
+function acoesDoTrecho(t) {
+  const acoes = ACOES_DO_TRECHO[t.decisao || ""];
+  return t.decisao || t.pendente ? acoes : acoes.filter((a) => a !== "aprovar");
+}
+function mensagemVazia(filtro) {
+  return filtro === "revisar" ? "Nada a revisar nesta petição." : "Nenhum trecho neste filtro.";
+}
 const ACOES_DA_SUGESTAO = { pendente: ["aprovar", "recusar"], aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] };
 // Brief 038: as variantes propostas pela IA seguem o mesmo padrão; "pedida" ainda não tem proposta.
 const ACOES_DAS_VARIANTES = { pedida: [], pendente: ["aprovar", "recusar"], aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] };
@@ -306,7 +322,7 @@ async function salvarAgora(t, rodada, id, decisao) {
   const rascunho = enviado || lido;
   // O texto escrito vai sempre junto: trocar ou desfazer a decisão nunca o apaga.
   const corpo = { rodada, id, trecho: t.trecho, decisao, motivo: rascunho.motivo, versao: rascunho.versao, lido: lido };
-  if (decisao === "reprovo" && !comTexto(corpo)) {
+  if (decisao === "reprovo" && t.especie !== "amostra" && !comTexto(corpo)) {
     estado.abertos[k] = true;
     estado.mensagens[k] = { erro: true, texto: "Preencha o motivo, a versão correta ou os dois; sem eles, a reprovação não é salva." };
     desenhar();
@@ -349,6 +365,7 @@ function aoClicar(t, rodada, id, botao) {
   // Clicar de novo em Reprovar não desfaz nada: o quadro continua aberto.
   // De aprovado, Reprovar abre os dois campos, com o texto já escrito; nada se apaga.
   if (t.decisao === "reprovo") return;
+  if (t.especie === "amostra") return salvar(t, rodada, id, "reprovo");  // brief 046: é "não", sem motivo
   if (estado.abertos[k]) { desenhar(); return; }
   estado.abertos[k] = true;
   const r = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
@@ -366,9 +383,10 @@ function pedirDesfazer(t, rodada, id) {
 function cartao(t, rodada, id, compacto) {
   const k = chave(rodada, id, t.trecho);
   // Brief 041: o bloco com erro de preenchimento, e o texto não salvo, ficam à vista.
-  const aberto = t.decisao === "reprovo" || estado.abertos[k] || !!t.erro || (estado.sujos[k] && comTexto(estado.rascunhos[k]));
+  // Brief 046: no cartão das amostras Reprovar é "não", e não há o que escrever.
+  const aberto = t.especie !== "amostra" && (t.decisao === "reprovo" || estado.abertos[k] || !!t.erro || (estado.sujos[k] && comTexto(estado.rascunhos[k])));
   const rascunho = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
-  const classe = "cartao" + (t.decisao === "aprovo" ? " aprovado" : aberto ? " reprovado" : "") + (!compacto && estado.escolhido === t.trecho ? " escolhido" : "");
+  const classe = "cartao" + (t.decisao === "aprovo" ? " aprovado" : aberto || t.decisao === "reprovo" ? " reprovado" : "") + (!compacto && estado.escolhido === t.trecho ? " escolhido" : "");
   const temTexto = (r) => !!(r.motivo.trim() || r.versao.trim());
   const salva = t.decisao === "reprovo";
   const podeSalvar = temTexto(rascunho) && (estado.sujos[k] || !salva);
@@ -379,7 +397,7 @@ function cartao(t, rodada, id, compacto) {
     estado.sujos[k] = true;
     const quadro = ev.target.closest(".reprovar");
     const r = estado.rascunhos[k];
-    quadro.querySelector(".efeito-texto").textContent = efeito(r.motivo.trim(), r.versao.trim());
+    quadro.querySelector(".efeito-texto").textContent = efeito(r.motivo.trim(), r.versao.trim(), t);
     quadro.querySelector(".salvar button").disabled = !temTexto(r);
     const aviso = quadro.querySelector(".estado-salvo");
     aviso.textContent = avisoSalvo();
@@ -398,7 +416,8 @@ function cartao(t, rodada, id, compacto) {
   const idV = "versao-" + k.replace(/[^a-zA-Z0-9]/g, "-");
   const msg = estado.mensagens[k];
   const [rotulo, classeRotulo] = situacaoDoTrecho(t);
-  const acoes = ACOES_DO_TRECHO[t.decisao || ""];
+  const acoes = acoesDoTrecho(t);
+  const soMotivo = t.fabrica && t.especie !== "bloco";  // brief 046
   // Clique no cartão abre o painel só sem texto selecionado.
   const abrirParecidos = (ev) => {
     if (ev.target.closest("button,textarea,input,select,a") || ev.detail > 1) return;
@@ -419,7 +438,7 @@ function cartao(t, rodada, id, compacto) {
         botao("desfazer", acoes.includes("desfazer"), () => pedirDesfazer(t, rodada, id), t.decisao === "reprovo" ? "Desfazer reprovação" : "Desfazer aprovação"),
         botao("bt a", acoes.includes("aprovar"), () => aoClicar(t, rodada, id, "a"), "Aprovar"),
         botao("bt r", acoes.includes("reprovar"), () => aoClicar(t, rodada, id, "r"), "Reprovar"))),
-    compacto ? null : variantesDoCartao(t, rodada, id),
+    compacto || t.fabrica ? null : variantesDoCartao(t, rodada, id),
     estado.confirmando[k] && t.decisao ? el("div", { class: "confirmar", role: "alertdialog" },
       el("div", null, el("strong", null, t.decisao === "aprovo" ? "Desfazer a aprovação deste trecho?" : "Desfazer a reprovação deste trecho?"),
         " O trecho volta a “a revisar”. O motivo e a versão correta continuam no formulário."),
@@ -438,16 +457,16 @@ function cartao(t, rodada, id, compacto) {
     t.troca && t.troca.origem === "versao_correta" && t.troca.avisos.length ? el("div", { class: "alerta" }, "Versão correta aplicada como o senhor escreveu. Avisos do programa:\n" + t.troca.avisos.map((a) => "• " + a).join("\n")) : null,
     t.a_revisar ? el("div", { class: "alerta" }, "O agente não conseguiu atualizar este trecho (" + t.a_revisar.origem + "); fica para o senhor revisar:\n" + t.a_revisar.motivo) : null,
     t.erro ? el("div", { class: "alerta" }, "Erro de preenchimento no formulário (" + t.erro + "). O texto escrito está abaixo; escolha Aprovar ou Reprovar.") : null,
-    t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
+    t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, t.fabrica ? "Aprovado: conta para a resposta desta petição." : "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
     aberto ? el("div", { class: "reprovar" },
-      el("div", { style: "font-size: 13px; color: #4A4943" }, "Preencha um dos campos ou os dois."),
+      el("div", { style: "font-size: 13px; color: #4A4943" }, soMotivo ? "Escreva o motivo." : "Preencha um dos campos ou os dois."),
       el("div", { class: "campo" },
         el("label", { for: idM }, "1. Motivo do erro"),
         (() => { const a = el("textarea", { id: idM, rows: "3", placeholder: "O que está errado e por quê, em linguagem comum", oninput: mudar("motivo"), onchange: sair }); a.value = rascunho.motivo; return a; })()),
-      el("div", { class: "campo" },
+      soMotivo ? null : el("div", { class: "campo" },
         el("label", { for: idV }, "2. Versão correta"),
         (() => { const a = el("textarea", { id: idV, rows: "3", class: "serif", placeholder: "O trecho como deve ficar, escrito por inteiro", oninput: mudar("versao"), onchange: sair }); a.value = rascunho.versao; return a; })()),
-      el("div", { class: "efeito" }, el("strong", null, "O que o agente vai fazer:"), "\n", el("span", { class: "efeito-texto" }, efeito(rascunho.motivo.trim(), rascunho.versao.trim()))),
+      el("div", { class: "efeito" }, el("strong", null, "O que o agente vai fazer:"), "\n", el("span", { class: "efeito-texto" }, efeito(rascunho.motivo.trim(), rascunho.versao.trim(), t))),
       el("div", { class: "salvar" },
         el("button", { type: "button", disabled: !podeSalvar, onmousedown: (ev) => ev.preventDefault(), onclick: gravar }, "Salvar correção"),
         el("span", { class: "estado-salvo" + (estado.sujos[k] ? " sujo" : "") }, avisoSalvo())),
@@ -525,7 +544,7 @@ function desenharCabecalho() {
   const titulo = document.getElementById("titulo");
   titulo.replaceChildren("Petições para aprovar — rodada ");
   if (estado.rodadas.length > 1) {
-    const s = el("select", { "aria-label": "Rodada", onchange: async (ev) => { estado.rodada = ev.target.value; estado.atual = null; estado.escolhido = null; estado.parecidos = null; await carregarRodada(); } },
+    const s = el("select", { "aria-label": "Rodada", onchange: async (ev) => { estado.rodada = ev.target.value; estado.atual = null; estado.escolhido = null; estado.parecidos = null; estado.filtro = "revisar"; await carregarRodada(); } },
       estado.rodadas.map((r) => el("option", { value: r.rodada, selected: r.rodada === estado.rodada }, r.rodada)));
     titulo.append(s);
   } else {
@@ -537,7 +556,10 @@ function desenharCabecalho() {
   document.getElementById("n-aprov").textContent = aprov + " aprovados";
   document.getElementById("n-reprov").textContent = reprov + " reprovados";
   document.getElementById("n-pend").textContent = pend + " a revisar";
-  document.getElementById("resumo").textContent = aprov + " trechos viram modelo · " + reprov + " reprovados viram correção · o agente atualiza as petições parecidas";
+  // Brief 046: nas petições da fábrica a aprovação conta para a resposta, e não vira modelo.
+  const daFabrica = /^[er]/.test(estado.rodada || "");
+  document.getElementById("resumo").textContent = daFabrica ? aprov + " aprovados e " + reprov + " reprovados contam para as respostas · o texto destas petições não muda"
+    : aprov + " trechos viram modelo · " + reprov + " reprovados viram correção · o agente atualiza as petições parecidas";
 }
 
 function desenharPeticoes() {
@@ -568,7 +590,7 @@ function desenharPeticao() {
     document.getElementById("trechos").replaceChildren(...(estado.sugestoes.length ? estado.sugestoes.map(cartaoSugestao) : [el("div", { class: "vazio" }, "Nenhuma sugestão de elemento ainda.")]));
     return;
   }
-  document.getElementById("trechos").replaceChildren(...(visiveis.length ? visiveis.map((t) => cartao(t, p.rodada, p.id, false)) : [el("div", { class: "vazio" }, "Nenhum trecho neste filtro.")]));
+  document.getElementById("trechos").replaceChildren(...(visiveis.length ? visiveis.map((t) => cartao(t, p.rodada, p.id, false)) : [el("div", { class: "vazio" }, mensagemVazia(estado.filtro))]));
 }
 
 async function escolher(trecho) {
@@ -830,7 +852,7 @@ async function acompanhar() {
     a.erro ? el("div", { class: "alerta" }, a.erro) : null,
     a.alerta ? el("div", { class: "destaque" }, a.alerta) : null,
     r ? el("ul", null,
-      el("li", null, r.aprovados + " trecho(s) aprovado(s) viram modelo"),
+      el("li", null, r.aprovados + " trecho(s) aprovado(s)" + (/^[er]/.test(estado.rodada || "") ? "" : " viram modelo")),
       r.desfeitos ? el("li", null, r.desfeitos + " decisão(ões) desfeita(s)") : null,
       el("li", null, r.correcoes + " correção(ões) criada(s); " + r.versoes + " versão(ões) correta(s) aplicada(s)"),
       el("li", null, "Trechos olhados pelo agente: " + r.olhados + "; atualizados: " + r.atualizados + "; mantidos: " + r.mantidos + "; a revisar pelo senhor: " + r.a_revisar),

@@ -83,7 +83,9 @@ def revisar(integ: Integracao, *respostas: str) -> Teclado:
 def principal_revisar(integ: Integracao, teclado: Teclado, *argumentos: str) -> int:
     from fabrica import __main__ as principal
 
-    return principal.executar(["revisar", *argumentos], integ.servicos, teclado)
+    return principal.executar(
+        ["revisar", *(argumentos or ("--terminal",))], integ.servicos, teclado
+    )
 
 
 def peca(n: int, rodada: str = "r01", tipo: str = MAN) -> str:

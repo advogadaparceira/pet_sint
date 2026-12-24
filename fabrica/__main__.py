@@ -30,6 +30,7 @@ from fabrica import (
     redacao,
     relatorios,
     revisao,
+    revisao_fabrica,
     revisao_trechos,
     sugestao_elemento,
     teste_conferentes,
@@ -298,24 +299,32 @@ def comando_erros(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerL
 
 
 def comando_revisar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
-    """Única entrada das respostas do responsável (brief 020). Brief 036: com
-    `--rodada bNN`, abre a página de revisão das petições-modelo no navegador."""
-    uso = "uso: python -m fabrica revisar [--resumo]\n     python -m fabrica revisar --rodada bNN"
+    """Única entrada das respostas do responsável (brief 020). Brief 046: abre a página de
+    revisão no navegador, na rodada pedida (`bNN`, `eNN` ou `rNN`) ou, sem ela, na mais
+    recente com algo a revisar; `--terminal` faz as perguntas dos cartões no Terminal."""
+    uso = (
+        "uso: python -m fabrica revisar [--rodada bNN|eNN|rNN]\n"
+        "     python -m fabrica revisar --terminal\n"
+        "     python -m fabrica revisar --resumo"
+    )
     if list(argumentos) == ["--resumo"]:
         revisao.resumo(servicos)
         return 0
-    if argumentos:
-        opcoes = _opcoes(argumentos, ["--rodada"])
-        if opcoes is None or "--rodada" not in opcoes:
-            print(uso, file=sys.stderr)
-            return 2
-        try:
-            servidor.rodar(servicos, opcoes["--rodada"], avisar=avisar)
-        except revisao_trechos.ErroRevisao as erro:
-            print(f"revisar recusado: {erro}", file=sys.stderr)
-            return 2
+    if list(argumentos) == ["--terminal"]:
+        revisao.revisar(servicos, ler_linha)
         return 0
-    revisao.revisar(servicos, ler_linha)
+    opcoes = _opcoes(argumentos, ["--rodada"]) if argumentos else {}
+    if opcoes is None or (argumentos and "--rodada" not in opcoes):
+        print(uso, file=sys.stderr)
+        return 2
+    try:
+        rodada = opcoes.get("--rodada") or revisao_fabrica.rodada_inicial(servicos)
+        if rodada is None:
+            raise revisao_trechos.ErroRevisao("não há petição para revisar em nenhuma rodada")
+        servidor.rodar(servicos, rodada, avisar=avisar)
+    except revisao_trechos.ErroRevisao as erro:
+        print(f"revisar recusado: {erro}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -759,10 +768,15 @@ def executar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha 
                 print("aviso: o gasto passou do alerta do gasto.toml.")
             return codigo
     except ComandoRodando:
-        print(
-            "outro comando da fábrica está rodando: espere ele terminar e rode de novo.",
-            file=sys.stderr,
-        )
+        # Brief 046: a página aberta ocupa a fábrica até ser fechada, e não termina sozinha.
+        if revisao_trechos.pagina_aberta(servicos.arquivos):
+            frase = (
+                "a página de revisão está aberta: feche-a com Control+C na janela do Terminal "
+                "em que ela roda, e rode de novo."
+            )
+        else:
+            frase = "outro comando da fábrica está rodando: espere ele terminar e rode de novo."
+        print(frase, file=sys.stderr)
         return 3
 
 
