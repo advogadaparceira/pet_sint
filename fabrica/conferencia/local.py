@@ -33,8 +33,9 @@ from fabrica.conferencia.extracao import (
     caminho_ficha,
     caminho_rascunho,
     tipo_do_catalogo,
+    trechos_fora_da_peca,
 )
-from fabrica.estado import PEDIDOS, RefPeca, Servicos
+from fabrica.estado import FORA_DO_FORMATO, PEDIDOS, RefPeca, Servicos
 
 INSTRUCAO = "instrucoes/conferente_local.md"
 ITENS_LOCAIS = frozenset(get_args(ItemLocal))
@@ -120,6 +121,11 @@ class EtapaLocal:
     def receber(self, peca: RefPeca, resposta: Any, servicos: Servicos) -> str | None:
         if not isinstance(resposta, Resultado):
             raise ErroConferencia(f"{peca.nome_versao}: resultado do local fora do esperado")
+        # Brief 042: reprovação sem um trecho da peça não vale; na aprovação, não se confere.
+        itens = resposta.respostas.itens if resposta.respostas is not None else []
+        reprovacoes = [(i.item, i.trecho) for i in itens if i.resposta == "nao_passa"]
+        if trechos_fora_da_peca(peca, self.nome, reprovacoes, servicos):
+            return FORA_DO_FORMATO
         servicos.arquivos.gravar_json(
             caminho_etapa(peca, self.nome),
             ResultadoConferenteLocal(

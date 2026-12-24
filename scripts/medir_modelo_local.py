@@ -196,7 +196,8 @@ def corrigir(pedido: Pedido) -> Pedido:
 
 
 def _tamanho(pedido: Pedido) -> int:
-    return len("\n\n".join(p.texto for p in pedido.partes))
+    """Os caracteres que o modelo recebe, com as marcas do material (brief 042)."""
+    return len(modelo_local.ModeloLocal.texto_enviado(pedido))
 
 
 def montar_longo(embargos: Sequence[Pedido], num_ctx: int) -> Pedido:

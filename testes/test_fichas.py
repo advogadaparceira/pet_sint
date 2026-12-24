@@ -26,7 +26,7 @@ from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.estado import RefPeca, Servicos
-from testes.apoio_api import ComFluxo
+from testes.apoio_api import ComFluxo, textos_do_envio
 
 RAIZ = Path(__file__).resolve().parent.parent
 INICIO = datetime.datetime(2026, 11, 21, 23, 0).astimezone()
@@ -60,8 +60,7 @@ class Mensagens(ComFluxo):
         self.cliente = cliente
 
     def create(self, **argumentos: Any) -> anthropic.types.Message:
-        blocos = argumentos["messages"][0]["content"]
-        self.cliente.enviados.append([b["text"] for b in blocos])
+        self.cliente.enviados.append(textos_do_envio(argumentos))
         if not self.cliente.fila:
             raise AssertionError("o teste não previu esta chamada")
         return mensagem(self.cliente.fila.pop(0))

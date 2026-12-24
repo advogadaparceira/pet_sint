@@ -257,3 +257,33 @@ def test_termos_juridicos_e_permitidos_nao_sao_acusados(texto: str) -> None:
 
 def test_marca_e_titulos_ignorados() -> None:
     assert detector().detectar(f"{MARCA}\n\nDos Fatos\n\nDos Pedidos\n") == []
+
+
+# --- brief 042: os dois nomes falsos do e01 ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Dá-se à causa o valor da soma, nos termos dos arts. 291 e 292, V e VI, do Código.",
+        "JUIZADO DA COMARCA DE GOIÂNIA – GO\n\nProcesso de identificador fictício SINT-2026-000001",
+        "COMARCA DE GOIÂNIA – GO\n \t\nProcesso de identificador fictício SINT-2026-000001",
+    ],
+)
+def test_incisos_e_fim_de_paragrafo_nao_sao_nome(texto: str) -> None:
+    assert detector(proibidos=[]).detectar(texto) == []
+
+
+@pytest.mark.parametrize(
+    ("texto", "nome"),
+    [
+        ("O contrato foi assinado por João Carlos da Silva em março.", "João Carlos da Silva"),
+        ("O contrato foi assinado por João Carlos\nda Silva em março.", "João Carlos\nda Silva"),
+        ("A consulta foi feita pelo Dr. Vitor Vidal em março.", "Dr. Vitor Vidal"),
+        ("O contrato foi assinado com o Banco Inventado em março.", "Banco Inventado"),
+        ("A obra foi feita pela Construtora V e VI Ltda. em março.", "Construtora V e VI Ltda"),
+        ("O contrato foi assinado por Carlos VI de Almeida em março.", "Carlos VI de Almeida"),
+    ],
+)
+def test_nomes_de_verdade_continuam_achados(texto: str, nome: str) -> None:
+    assert nome in [a.trecho for a in detector(proibidos=[]).detectar(texto)]

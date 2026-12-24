@@ -35,7 +35,7 @@ from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.estado import Servicos
-from testes.apoio_api import ComFluxo
+from testes.apoio_api import ComFluxo, textos_do_envio
 from testes.test_api_claude import erro_rede, mensagem
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -124,9 +124,9 @@ def resposta_redacao(
 
 
 def _ficha_do_pedido(argumentos: dict[str, Any]) -> dict[str, Any]:
-    for bloco in argumentos["messages"][0]["content"]:
+    for texto_da_parte in textos_do_envio(argumentos):
         try:
-            lido = json.loads(bloco["text"])
+            lido = json.loads(texto_da_parte)
         except ValueError:
             continue
         if isinstance(lido, dict) and "situacao_de_fato" in lido:
@@ -202,7 +202,7 @@ FICHA_SUGERIDA: dict[str, Any] = {
 
 def trechos_do_pedido(argumentos: dict[str, Any]) -> list[str]:
     """Os ids dos trechos sem elemento que o pedido de sugestão traz (brief 037)."""
-    textos = " ".join(b["text"] for b in argumentos["messages"][0]["content"])
+    textos = " ".join(textos_do_envio(argumentos))
     return list(dict.fromkeys(re.findall(r"<!-- trecho: (\S+) -->", textos)))
 
 
@@ -210,7 +210,7 @@ def sugestao_padrao(**campos: Any) -> Resposta:
     """Criar elemento novo para cada trecho do pedido, no bloco que aceita sem_codigo."""
 
     def responder(argumentos: dict[str, Any]) -> Any:
-        textos = " ".join(b["text"] for b in argumentos["messages"][0]["content"])
+        textos = " ".join(textos_do_envio(argumentos))
         bloco = "novo_endereco" if "manifestacao_ar_negativo" in textos else "audiencia_conciliacao"
         itens = [
             {
@@ -250,7 +250,7 @@ def classificacao_de_variante_padrao() -> Resposta:
     """Brief 038: a primeira variante listada no pedido de classificação."""
 
     def responder(argumentos: dict[str, Any]) -> Any:
-        textos = " ".join(b["text"] for b in argumentos["messages"][0]["content"])
+        textos = " ".join(textos_do_envio(argumentos))
         primeira = re.search(r"`([CDEGHIJK]\d{2}-[a-z0-9]+)`", textos)
         variante = primeira.group(1) if primeira else ""
         return mensagem(json.dumps({"variante": variante, "justificativa": "Pelo texto."}))
@@ -262,7 +262,7 @@ def proposta_de_variantes_padrao() -> Resposta:
     """Brief 038: duas variantes do elemento do pedido."""
 
     def responder(argumentos: dict[str, Any]) -> Any:
-        textos = " ".join(b["text"] for b in argumentos["messages"][0]["content"])
+        textos = " ".join(textos_do_envio(argumentos))
         achado = re.search(r"### ([CDEGHIJK]\d{2}) — ", textos)
         codigo = achado.group(1) if achado else "C11"
         variantes = [

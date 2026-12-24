@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime
 import json
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -45,7 +46,7 @@ from fabrica.comum.registro import Registro
 from fabrica.conferencia.local import EtapaLocal
 from fabrica.estado import RefPeca, Servicos
 from testes import apoio_config
-from testes.apoio_api import ComFluxo
+from testes.apoio_api import ComFluxo, textos_do_envio
 from testes.test_conferencia_etapas import resposta_embargos
 from testes.test_fichas import INICIO, RAIZ, resposta_inicial, resposta_manifestacao
 from testes.test_modelo_local import tags_do_config
@@ -74,7 +75,7 @@ def git(raiz: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=raiz, check=True, capture_output=True)
 
 
-def montar_pasta(tmp_path: Path) -> Path:
+def montar_pasta(tmp_path: Path, num_ctx: int | None = None) -> Path:
     raiz = tmp_path / "repo"
     sem_cache = shutil.ignore_patterns("__pycache__", "*.pyc")
     shutil.copytree(RAIZ / "fabrica", raiz / "fabrica", ignore=sem_cache)
@@ -88,6 +89,9 @@ def montar_pasta(tmp_path: Path) -> Path:
     caminho = raiz / "config/config.toml"
     texto = caminho.read_text("utf-8")
     texto = apoio_config.provisorio(texto, etiqueta_completa="gemma3:27b", digest="sha256:falso")
+    if num_ctx is not None:
+        texto, trocas = re.subn(r"(?m)^num_ctx = \d+", f"num_ctx = {num_ctx}", texto)
+        assert trocas == 1
     caminho.write_text(texto, "utf-8")
     (raiz / ".gitignore").write_text("saida/\n")
     git(raiz, "init", "-q")
@@ -166,7 +170,7 @@ class ApiFalsa(ComFluxo):
         self.messages = self
 
     def create(self, **argumentos: Any) -> anthropic.types.Message:
-        textos = [b["text"] for b in argumentos["messages"][0]["content"]]
+        textos = textos_do_envio(argumentos)
         instrucao = self.instrucoes[textos[0]]
         if instrucao == "plantar_erro_sonnet":
             tipo = self._tipo_do_rascunho([json.loads(textos[-1])["copia"]])
@@ -241,12 +245,14 @@ class ApiFalsa(ComFluxo):
     def _extracao(self, textos: list[str]) -> str:
         peca = self._peca_do_rascunho(textos)
         ficha = self.arquivos.ler_json(f"saida/fichas/{peca}.json", Ficha).root
+        # Brief 042: o programa procura cada texto na peça; a extração falsa copia um título.
+        copiado = textos[-1].partition("## ")[2].partition("\n")[0]
         valores = []
         if ficha.valor_causa is not None:
             causa = next(v for v in ficha.valores if v.id == ficha.valor_causa)
             valores.append(
                 {
-                    "texto": "R$ 1,00",
+                    "texto": copiado,
                     "centavos": causa.centavos,
                     "lugar": "valor_causa",
                     "pedido": None,
@@ -260,7 +266,7 @@ class ApiFalsa(ComFluxo):
                 "datas": [],
                 "comarca": None,
                 "juizo": None,
-                "pedidos": [{"natureza": p.natureza, "texto": p.descricao} for p in ficha.pedidos],
+                "pedidos": [{"natureza": p.natureza, "texto": copiado} for p in ficha.pedidos],
                 "pecas_anteriores": [],
                 "data_peca": str(ficha.data_peca),
             }
@@ -346,17 +352,22 @@ class LocalFalso:
         texto = corpo["messages"][0]["content"]
         tipo = tipo_no_texto([texto]) or ""
         trocas = self.respostas.get(tipo, {})
+        copiado = texto.rpartition("\n## ")[2].partition("\n")[0]  # brief 042: trecho da peça
         itens = [
-            {"item": i, "resposta": trocas.get(i, "passa"), "trecho": f"local {i}"}
+            {"item": i, "resposta": trocas.get(i, "passa"), "trecho": copiado}
             for i in ITENS_LOCAIS
             if f'"item": "{i}"' in texto
         ]
-        return {"message": {"content": json.dumps({"itens": itens})}, "done_reason": "stop"}
+        return {
+            "message": {"content": json.dumps({"itens": itens})},
+            "done_reason": "stop",
+            "prompt_eval_count": 900,
+        }
 
 
 class Integracao:
-    def __init__(self, tmp_path: Path) -> None:
-        self.raiz = montar_pasta(tmp_path)
+    def __init__(self, tmp_path: Path, num_ctx: int | None = None) -> None:
+        self.raiz = montar_pasta(tmp_path) if num_ctx is None else montar_pasta(tmp_path, num_ctx)
         self.relogio = Relogio()
         arquivos = Arquivos(self.raiz, relogio=self.relogio)
         lida = config.carregar(arquivos)
@@ -770,8 +781,11 @@ def test_ensaio_com_resposta_do_opus_fora_do_formato_e_reprovado(
 
 
 def test_ensaio_com_pedido_local_acima_de_75_por_cento_e_reprovado(
-    integ: Integracao, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # A regra só reprova abaixo de 32.768, o valor do config.toml desde o brief 042 (5.12.4).
+    integ = Integracao(tmp_path, num_ctx=16_384)
+
     def redacao_longa(textos: list[str]) -> str:
         curto = integ.api._redacao(textos)
         peca_da_redacao = integ.api.rascunhos.pop(curto)

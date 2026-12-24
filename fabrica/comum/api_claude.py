@@ -18,8 +18,10 @@ from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 import anthropic
+import httpx2  # vem com o SDK da Anthropic
 from pydantic import BaseModel, ValidationError
 
+from fabrica.comum import cerca
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.config import Config
 from fabrica.comum.formatos import (
@@ -45,7 +47,11 @@ ERROS_PASSAGEIROS = (
     anthropic.RateLimitError,
     anthropic.OverloadedError,
     anthropic.InternalServerError,  # brief 027: erro interno passageiro (500, 503, 504)
+    # Brief 042: depois que a resposta começa a chegar, o SDK deixa passar o erro de rede cru.
+    httpx2.TransportError,
 )
+# Brief 042: erro no meio da resposta chega com situação 200, e só o tipo diz o que foi.
+TIPOS_PASSAGEIROS = frozenset({"overloaded_error", "rate_limit_error", "api_error"})
 TEMPO_LIMITE_NO_ENVIO = (
     "tempo limite de leitura no envio: o pedido pode ter sido cobrado; não foi reenviado sozinho"
 )
@@ -178,7 +184,7 @@ class ApiClaude:
 
     @staticmethod
     def _mensagens(pedido: Pedido) -> list[dict[str, Any]]:
-        blocos = [{"type": "text", "text": parte.texto} for parte in pedido.partes]
+        blocos = [{"type": "text", "text": cerca.texto_da_parte(parte)} for parte in pedido.partes]
         return [{"role": "user", "content": blocos}]
 
     @staticmethod
@@ -199,7 +205,7 @@ class ApiClaude:
         for numero in range(len(esperas) + 1):
             try:
                 return acao()
-            except anthropic.APITimeoutError as erro:
+            except (anthropic.APITimeoutError, httpx2.TimeoutException) as erro:
                 if cobra:
                     raise _Esgotado(TEMPO_LIMITE_NO_ENVIO) from None
                 if numero == len(esperas):
@@ -210,7 +216,11 @@ class ApiClaude:
                     raise _Esgotado(_descrever(erro)) from None
                 self._dormir(esperas[numero])
             except anthropic.APIError as erro:
-                raise ErroApi(f"a API recusou o pedido: {_descrever(erro)}") from None
+                if getattr(erro, "type", None) not in TIPOS_PASSAGEIROS:
+                    raise ErroApi(f"a API recusou o pedido: {_descrever(erro)}") from None
+                if numero == len(esperas):
+                    raise _Esgotado(_descrever(erro)) from None
+                self._dormir(esperas[numero])
         raise AssertionError("inalcançável")
 
     def contar_tokens(self, pedido: Pedido) -> int:
@@ -281,7 +291,8 @@ class ApiClaude:
 
         O SDK recusa a chamada sem streaming quando estima mais de 10 minutos (teto de
         saída acima de cerca de 21 mil tokens, como os 32 mil da `base_redacao`).
-        `get_final_message` devolve a mesma `Message` da chamada sem streaming.
+        `get_final_message` devolve a mesma `Message` da chamada sem streaming; se ela falha
+        no meio, a resposta pela metade se perde, e nada é gravado (brief 042).
         """
         with self._cliente.messages.stream(
             model=pedido.modelo,
@@ -341,6 +352,8 @@ class ApiClaude:
             return "recusa"
         if parada in PARADAS_CORTADA:
             return "cortada"
+        if cerca.tem_marca(conteudo):
+            return "fora_do_formato"
         if pedido.formato is not None:
             try:
                 MODELOS_RESPOSTA[pedido.formato].model_validate_json(conteudo)

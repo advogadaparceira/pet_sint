@@ -27,7 +27,7 @@ from fabrica.comum.formatos import (
 )
 from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.registro import Registro
-from testes.apoio_api import ComFluxo, FluxoFalso
+from testes.apoio_api import ComFluxo, FluxoFalso, NoMeio, evento_de_erro, textos_do_envio
 
 RAIZ = Path(__file__).resolve().parent.parent
 CHAVE_FALSA = "sk-ant-chave-falsa-do-teste-0000"
@@ -419,8 +419,7 @@ def test_partes_na_ordem_fixa(raiz: Path) -> None:
     pedido = amb.arquivos.ler_json(caminho, Pedido)
     assert [parte.nome for parte in pedido.partes] == ["instrucoes", "trecho", "ficha", "conteudo"]
     amb.api.coletar(caminho)
-    blocos = amb.cliente.enviados[0]["messages"][0]["content"]
-    assert [bloco["text"] for bloco in blocos] == ["I", "T", "F", "C"]
+    assert textos_do_envio(amb.cliente.enviados[0]) == ["I", "T", "F", "C"]
 
 
 def test_parte_desconhecida_recusada(raiz: Path) -> None:
@@ -579,3 +578,65 @@ def test_teto_de_32000_coleta_por_stream_e_nunca_por_create(raiz: Path) -> None:
     antes = amb.api._resposta(pedido, resposta, gravada.recebida_em)
     assert gravada == antes
     assert amb.registro.chamadas()[-1].tokens_saida == 31_000
+
+
+# Brief 042, parte b: erro no meio do envio ------------------------------------
+
+
+def tempo_no_meio() -> Exception:
+    return httpx2.ReadTimeout("tempo esgotado", request=REQUISICAO)
+
+
+def queda_no_meio() -> Exception:
+    return httpx2.RemoteProtocolError("conexão fechada no meio", request=REQUISICAO)
+
+
+def leitura_no_meio() -> Exception:
+    return httpx2.ReadError("conexão caiu", request=REQUISICAO)
+
+
+PASSAGEIROS_NO_MEIO = [
+    queda_no_meio,
+    leitura_no_meio,
+    lambda: evento_de_erro("overloaded_error"),
+    lambda: evento_de_erro("rate_limit_error"),
+    lambda: evento_de_erro("api_error"),
+]
+
+
+def test_tempo_esgotado_no_meio_pausa_sem_reenviar(raiz: Path) -> None:
+    amb = ambiente(raiz, [NoMeio(tempo_no_meio())])
+    assert amb.api.coletar(amb.pedido_extracao()) == "pausa"
+    assert len(amb.cliente.enviados) == 1 and amb.esperas == []
+    [ocorrencia] = amb.registro.ocorrencias()
+    assert (ocorrencia.tipo, ocorrencia.causa) == ("pausa", "api")
+    assert "pode ter sido cobrado" in ocorrencia.detalhe
+    assert not amb.arquivos.listar("saida/respostas", "*")
+
+
+@pytest.mark.parametrize("erro", PASSAGEIROS_NO_MEIO)
+def test_queda_no_meio_tenta_de_novo_e_pausa(raiz: Path, erro: Callable[[], Exception]) -> None:
+    amb = ambiente(raiz, [NoMeio(erro()) for _ in range(4)])
+    assert amb.api.coletar(amb.pedido_extracao()) == "pausa"
+    assert len(amb.cliente.enviados) == 4 and amb.esperas == [30, 120, 480]
+    assert [(o.tipo, o.causa) for o in amb.registro.ocorrencias()] == [("pausa", "api")]
+    assert not amb.arquivos.listar("saida/respostas", "*")
+    assert amb.registro.chamadas() == []
+
+
+@pytest.mark.parametrize("erro", PASSAGEIROS_NO_MEIO)
+def test_queda_no_meio_e_segunda_que_da_certo(raiz: Path, erro: Callable[[], Exception]) -> None:
+    amb = ambiente(raiz, [NoMeio(erro()), mensagem(json.dumps(EXTRACAO_OK))])
+    assert amb.api.coletar(amb.pedido_extracao()) == "ok"
+    assert amb.esperas == [30]
+    gravada = amb.arquivos.ler_json(f"saida/respostas/{PECA}_v1_extracao_t1.json", Resposta)
+    assert json.loads(gravada.conteudo) == EXTRACAO_OK
+    assert len(amb.registro.chamadas()) == 1
+
+
+def test_outro_erro_no_meio_e_recusa_do_pedido(raiz: Path) -> None:
+    amb = ambiente(raiz, [NoMeio(evento_de_erro("invalid_request_error"))])
+    with pytest.raises(ErroApi, match="a API recusou o pedido.*invalid_request_error"):
+        amb.api.coletar(amb.pedido_extracao())
+    assert len(amb.cliente.enviados) == 1 and amb.esperas == []
+    assert not amb.arquivos.listar("saida/respostas", "*")

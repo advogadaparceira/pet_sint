@@ -37,7 +37,7 @@ from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.estado import FORA_DO_FORMATO, RefPeca, Servicos
 from testes import apoio_config
-from testes.apoio_api import ComFluxo
+from testes.apoio_api import ComFluxo, NoMeio, evento_de_erro
 from testes.test_modelo_local import tags_do_config
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -149,13 +149,20 @@ class Porteiro:
 class Ollama:
     def __init__(self) -> None:
         self.pedidos: list[dict[str, Any]] = []
-        self.respostas: list[dict[str, Any]] = []
+        self.respostas: list[dict[str, Any] | Exception] = []
 
     def __call__(self, url: str, corpo: dict[str, Any]) -> dict[str, Any]:
         self.pedidos.append(corpo)
         if self.respostas:
-            return self.respostas.pop(0)
-        return {"message": {"content": RESPOSTA_LOCAL}, "done_reason": "stop"}
+            resposta = self.respostas.pop(0)
+            if isinstance(resposta, Exception):
+                raise resposta
+            return resposta
+        return {
+            "message": {"content": RESPOSTA_LOCAL},
+            "done_reason": "stop",
+            "prompt_eval_count": 900,
+        }
 
 
 class Relogio:
@@ -620,20 +627,65 @@ def test_segunda_falha_numa_copia_conta_como_nao_pega(amb: Ambiente) -> None:
     assert amb.destino(copia) == "copia_nao_pega"
 
 
-def test_segunda_falha_do_conferente_local_e_valvula(amb: Ambiente) -> None:
-    peca = amb.peca("manifestacao_ar_negativo")
-    amb.ollama.respostas = [
-        {"message": {"content": "{"}, "done_reason": "length"},
-        {"message": {"content": "{"}, "done_reason": "length"},
-    ]
-    amb.avancar(peca)
-    assert amb.arquivos.existe(
-        "saida/pedidos/e01_manifestacao_ar_negativo_001_v1_conferente_local_t2.json"
-    )
+RUIM = {"message": {"content": "{"}, "done_reason": "length", "prompt_eval_count": 900}
+
+
+@pytest.mark.parametrize(
+    "tipo", ["manifestacao_ar_negativo", "peticao_inicial_jec", "embargos_declaracao"]
+)
+def test_duas_respostas_ruins_do_local_seguem_sem_ele(amb: Ambiente, tipo: str) -> None:
+    """Brief 042: nenhuma classe espera, porque a resposta ruim fica gravada."""
+    peca = amb.peca(tipo)
+    amb.ollama.respostas = [RUIM, RUIM]
+    assert amb.avancar(peca).esperando == []
+    assert amb.arquivos.existe(f"saida/pedidos/e01_{tipo}_001_v1_conferente_local_t2.json")
+    assert len(amb.ollama.pedidos) == 2
     assert amb.destino(peca.com_versao(1)) is None
-    assert amb.ponto(peca).acao == "aprovada"  # risco baixo segue sem ele
-    recebida = amb.local.recebidas[-1][1]
-    assert recebida.resultado == "indisponivel"
+    assert amb.ponto(peca).acao == "aprovada"
+    [(_, recebida)] = amb.local.recebidas
+    assert (recebida.resultado, recebida.respostas) == ("indisponivel", None)
+    assert amb.ocorrencias() == [("pausa", "local_fora_do_formato")]
+    amb.avancar(peca)
+    assert len(amb.ocorrencias()) == 1
+
+
+def test_trecho_recusado_duas_vezes_segue_sem_o_local(amb: Ambiente) -> None:
+    peca = amb.peca()
+    receber = amb.local.receber
+
+    def recusar(ref: RefPeca, resposta: Any, servicos: Servicos) -> str | None:
+        if resposta.respostas is not None:  # a etapa recusa o trecho das duas respostas
+            return FORA_DO_FORMATO
+        return receber(ref, resposta, servicos)
+
+    amb.local.receber = recusar  # type: ignore[method-assign]
+    assert amb.avancar(peca).esperando == []
+    assert amb.ponto(peca).acao != "esperar_local"
+    assert amb.ocorrencias() == [("pausa", "local_fora_do_formato")]
+
+
+@pytest.mark.parametrize(
+    "erros",
+    [
+        [httpx2.ReadTimeout("tempo", request=REQUISICAO)],
+        [httpx2.RemoteProtocolError("queda", request=REQUISICAO)] * 4,
+        [evento_de_erro("overloaded_error")] * 4,
+    ],
+    ids=["tempo", "queda", "sobrecarga"],
+)
+def test_erro_no_meio_do_envio_pausa_e_o_proximo_avancar_retoma(
+    amb: Ambiente, erros: list[Exception]
+) -> None:
+    peca = amb.peca()
+    amb.cliente.roteiro["redacao"] = [NoMeio(e) for e in erros]
+    assert amb.avancar(peca).esperando == ["e01_peticao_inicial_jec_001_v1"]
+    pedidos = amb.arquivos.listar("saida/pedidos", "*redacao*")
+    assert len(pedidos) == 1 and not amb.arquivos.listar("saida/respostas", "*redacao*")
+    enviados = [t for t in amb.cliente.enviados if t.startswith("redacao")]
+    assert len(enviados) == len(erros)
+    amb.avancar(peca)
+    assert amb.ponto(peca).acao == "aprovada"
+    assert amb.arquivos.listar("saida/pedidos", "*redacao*") == pedidos
 
 
 # 5 · válvula do modelo local ------------------------------------------------------------
@@ -671,11 +723,8 @@ def test_contagem_nunca_zera_com_volta_e_nova_queda(amb: Ambiente) -> None:
     amb.porteiro.codigo = 2
     amb.avancar(peca)
     amb.relogio.andar(40 * HORA)
-    amb.ollama.respostas = [
-        {"message": {"content": "{"}, "done_reason": "length"},
-        {"message": {"content": "{"}, "done_reason": "length"},
-    ]
-    amb.porteiro.codigo = 0  # volta, responde duas vezes fora do formato e cai de novo
+    amb.ollama.respostas = [ConnectionError("caiu antes de responder")]
+    amb.porteiro.codigo = 0  # volta, não consegue responder e cai de novo
     amb.avancar(peca)
     amb.porteiro.codigo = 2
     amb.avancar(peca)
@@ -714,11 +763,18 @@ def test_fora_da_janela_espera_sem_chamar_o_porteiro(amb: Ambiente) -> None:
     assert amb.ponto(peca).acao == "aprovada"
 
 
+def encher_a_janela(amb: Ambiente, fracao: float) -> None:
+    """O pedido ao modelo local ocupa essa fração da janela do config, sem o teto de saída."""
+    local = amb.servicos.config.geral.modelo_local
+    caracteres = int(local.num_ctx * fracao * local.divisor_caracteres_por_token)
+    amb.local._texto = lambda ref: "a" * caracteres
+
+
 @pytest.mark.parametrize(
     "tipo", ["manifestacao_ar_negativo", "peticao_inicial_jec", "embargos_declaracao"]
 )
 def test_pedido_que_nao_cabe_nao_espera(amb: Ambiente, tipo: str) -> None:
-    amb.local._texto = lambda ref: "a" * 60_000
+    encher_a_janela(amb, 1.05)
     peca = amb.peca(tipo)
     amb.relogio.andar(13 * HORA)  # fora da janela: mesmo assim não espera
     amb.avancar(peca)
@@ -732,7 +788,7 @@ def test_pedido_que_nao_cabe_nao_espera(amb: Ambiente, tipo: str) -> None:
 
 
 def test_ensaio_registra_pedido_acima_de_75_por_cento(amb: Ambiente) -> None:
-    amb.local._texto = lambda ref: "a" * (3 * 11_000)  # 13 mil de 16.384: 79%
+    encher_a_janela(amb, 0.80)
     peca = amb.peca()
     amb.avancar(peca)
     assert ("contexto", "acima_do_limite_do_ensaio") in amb.ocorrencias()
@@ -742,7 +798,7 @@ def test_ensaio_registra_pedido_acima_de_75_por_cento(amb: Ambiente) -> None:
 
 def test_rodada_so_bloqueia_o_que_nao_cabe(tmp_path: Path) -> None:
     amb = Ambiente(preparar(tmp_path), rodada="r01")
-    amb.local._texto = lambda ref: "a" * (3 * 11_000)
+    encher_a_janela(amb, 0.80)
     peca = amb.peca()
     amb.avancar(peca)
     assert not [o for o in amb.ocorrencias() if o[0] == "contexto"]

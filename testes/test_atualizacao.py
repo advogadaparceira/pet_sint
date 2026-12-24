@@ -221,9 +221,13 @@ def test_os_dois_campos_fazem_as_duas_acoes(amb: Ambiente) -> None:
     conteudo = _parte(classificacao, "conteudo") or ""
     assert "## Versão correta do revisor" in conteudo and VERSAO in conteudo
     instrucao = _parte(classificacao, "instrucoes") or ""
-    assert instrucao.rstrip().endswith(
-        "Se o revisor também escreveu a versão correta, use-a para entender o motivo; "
-        "ela será aplicada à parte."
+    assert (
+        instrucao.partition("## Material recebido")[0]
+        .rstrip()
+        .endswith(
+            "Se o revisor também escreveu a versão correta, use-a para entender o motivo; "
+            "ela será aplicada à parte."
+        )
     )
     [correcao] = revisao_trechos.ler_correcoes(amb.arquivos)
     assert correcao.motivo == "Falta a data da inscrição."

@@ -23,6 +23,7 @@
   ],
   "pedidos_acessorios_padrao": [
     "citacao_reu",
-    "producao_provas"
+    "producao_provas",
+    "inversao_onus"
   ]
 }

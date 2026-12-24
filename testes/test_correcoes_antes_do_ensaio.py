@@ -32,6 +32,7 @@ from fabrica.comum.formatos import (
     esquema_resposta,
 )
 from fabrica.comum.registro import CHAMADAS
+from testes.apoio_api import textos_do_envio
 from testes.test_integracao import (
     EMB,
     MAN,
@@ -191,7 +192,7 @@ def test_tempo_limite_no_envio_vira_pausa_sem_reenvio(integ: Integracao) -> None
     pausas = [o for o in integ.ocorrencias("api") if "cobrado" in o.detalhe]
     assert pausas
     # Um envio por peça, sem novas tentativas automáticas.
-    assert len(envios) == len({e["messages"][0]["content"][-1]["text"] for e in envios})
+    assert len(envios) == len({textos_do_envio(e)[-1] for e in envios})
 
 
 def test_resposta_gravada_sem_registro_registra_o_custo(

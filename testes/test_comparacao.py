@@ -196,11 +196,19 @@ def extracao_do_caso(caso: dict[str, Any]) -> Extracao:
     raise AssertionError(f"regra sem conversão: {regra}")
 
 
-def test_arquivo_tem_os_88_casos() -> None:
-    assert EXEMPLOS["versao"] == "2026-11-21-v2"
-    assert len(EXEMPLOS["casos"]) == 88
-    assert len(CASOS) == 86
-    assert len({c["id"] for c in EXEMPLOS["casos"]}) == 88
+def ficha_do_caso(caso: dict[str, Any]) -> FichaInicial:
+    """A ficha de base, com a comarca, a UF e o juízo que o caso pedir (brief 042)."""
+    base = ficha_base()
+    return base.model_copy(
+        update={"processo": base.processo.model_copy(update=caso.get("ficha", {}))}
+    )
+
+
+def test_arquivo_tem_os_104_casos() -> None:
+    assert EXEMPLOS["versao"] == "2026-12-24-v3"
+    assert len(EXEMPLOS["casos"]) == 104
+    assert len(CASOS) == 102
+    assert len({c["id"] for c in EXEMPLOS["casos"]}) == 104
 
 
 def test_extracao_certa_passa() -> None:
@@ -212,7 +220,7 @@ def test_extracao_certa_passa() -> None:
 @pytest.mark.parametrize("caso", CASOS, ids=[c["id"] for c in CASOS])
 def test_caso_do_anexo_d(caso: dict[str, Any]) -> None:
     resultado = regras.coerencia_ficha(
-        extracao_do_caso(caso), ficha_base(), perfil(), configuracao()
+        extracao_do_caso(caso), ficha_do_caso(caso), perfil(), configuracao()
     )
     esperado = "passa" if caso["esperado"] == "passa" else "nao_passa"
     assert resultado.resposta == esperado, (caso, resultado)

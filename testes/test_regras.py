@@ -21,6 +21,8 @@ from fabrica.comum.formatos import (
     Extracao,
     Ficha,
     FichaInicial,
+    FichaQualquer,
+    PedidoExtraido,
     Perfil,
     TermosInequivocos,
     ValorExtraido,
@@ -394,3 +396,191 @@ def test_normalizacao_nao_muda_o_texto() -> None:
     assert normalizacao.juizo("JEC de Campinas") == normalizacao.juizo(
         "Juizado Especial Cível da Comarca de Campinas"
     )
+
+
+# ---------------------------------------------------------------------------
+# Brief 042, parte a: pedidos equivalentes e acessórios, com os perfis de dados/
+# ---------------------------------------------------------------------------
+
+PERFIL_DO_TIPO = {
+    "inicial": "inicial_juizado_especial_civel",
+    "embargos": "recurso_primeiro_grau",
+    "manifestacao": "intermediaria_processo_em_curso",
+}
+DESPESAS = (
+    "a condenação da parte ré à restituição das despesas com alimentação, "
+    "no valor de R$ 180,00 (cento e oitenta reais)"
+)
+OMISSAO = (
+    "o acolhimento dos embargos de declaração, para suprir a omissão quanto ao pedido de "
+    "assistência material"
+)
+MORAIS = "indenização por danos morais, no valor de R$ 3.000,00 (três mil reais)"
+
+
+def _perfil(tipo: str) -> Perfil:
+    caminho = f"dados/estruturas/perfis/{PERFIL_DO_TIPO[tipo]}.json"
+    return Arquivos(RAIZ).ler_json(caminho, Perfil)
+
+
+def _com_pedidos(*pedidos: tuple[str, str | None]) -> FichaQualquer:
+    """A ficha de exemplo com estes pedidos (natureza, id do valor) e os valores do e01."""
+
+    class Falso:
+        def __init__(self, natureza: str, valor: str | None) -> None:
+            self.natureza, self.valor = natureza, valor
+
+    base = ficha()
+    valores = [
+        base.valores[0].model_copy(update={"id": i, "centavos": c})
+        for i, c in (("v1", 18_000), ("v2", 300_000), ("v3", 50_000))
+    ]
+    return base.model_copy(
+        update={"valores": valores, "pedidos": [Falso(n, v) for n, v in pedidos]}
+    )
+
+
+def _divergencias(
+    tipo: str, da_ficha: list[tuple[str, str | None]], da_peca: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    extraida = extracao(
+        pedidos=[PedidoExtraido(natureza=n, texto=t) for n, t in da_peca]  # type: ignore[arg-type]
+    )
+    achadas = regras._pedidos(extraida, _com_pedidos(*da_ficha), _perfil(tipo))
+    return [(d.regra, d.ficha if d.regra == "pedido faltando" else d.extraido) for d in achadas]
+
+
+INICIAL: list[tuple[str, str | None]] = [("danos_materiais", "v1"), ("danos_morais", "v2")]
+EMBARGOS: list[tuple[str, str | None]] = [
+    ("suprir_omissao", None),
+    ("intimacao_parte_contraria", None),
+]
+INTIMACAO = ("intimacao_parte_contraria", "a intimação da parte embargada")
+
+
+def test_casos_do_e01_que_passam() -> None:
+    # 3: o acolhimento que fala da omissão é o pedido da ficha.
+    assert _divergencias("embargos", EMBARGOS, [("acolhimento_embargos", OMISSAO), INTIMACAO]) == []
+    # 6 a 9: a restituição com o valor do pedido da ficha; 10 a 12: a inversão do ônus.
+    peca = [
+        ("citacao_reu", "a citação da parte ré"),
+        ("inversao_onus", "a inversão do ônus da prova"),
+        ("restituicao_simples", DESPESAS),
+        ("danos_morais", MORAIS),
+        ("producao_provas", "a produção de provas"),
+    ]
+    assert _divergencias("inicial", INICIAL, peca) == []
+    # 4 e 5: a ciência na manifestação.
+    nova: list[tuple[str, str | None]] = [("nova_citacao_novo_endereco", None)]
+    feita = ("nova_citacao_novo_endereco", "nova citação no endereço informado")
+    assert _divergencias("manifestacao", nova, [("ciencia", "a ciência do juízo"), feita]) == []
+
+
+def test_casos_do_e01_que_continuam_reprovando() -> None:
+    certa = ("suprir_omissao", OMISSAO)
+    modificativo = ("efeito_modificativo", "o reconhecimento do efeito modificativo")
+    assert _divergencias("embargos", EMBARGOS, [certa, INTIMACAO, modificativo]) == [
+        ("pedido a mais", "efeito_modificativo")
+    ]
+    outro = ("outro", "o reconhecimento de que os embargos interrompem o prazo")
+    assert _divergencias("embargos", EMBARGOS, [certa, INTIMACAO, outro]) == [
+        ("pedido outro", outro[1])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("natureza", "texto"),
+    [
+        ("restituicao_simples", DESPESAS.replace("180,00", "190,00")),
+        ("restituicao_simples", "a restituição das despesas com alimentação"),
+        ("restituicao_simples", "a restituição, com base no art. 180 do Código"),
+        ("restituicao_simples", "a restituição em dobro das despesas, no valor de R$ 180,00"),
+        ("restituicao_em_dobro", DESPESAS),
+    ],
+)
+def test_restituicao_que_nao_e_o_pedido_da_ficha(natureza: str, texto: str) -> None:
+    achadas = _divergencias("inicial", INICIAL, [(natureza, texto), ("danos_morais", MORAIS)])
+    assert achadas == [("pedido faltando", "danos_materiais"), ("pedido a mais", natureza)]
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "o acolhimento dos embargos de declaração",
+        "o acolhimento dos embargos, para sanar a contradição entre os fundamentos",
+        "o acolhimento dos embargos, com o compromisso de respeito ao contraditório",
+    ],
+)
+def test_acolhimento_sem_o_defeito_da_ficha_reprova(texto: str) -> None:
+    peca = [("acolhimento_embargos", texto), INTIMACAO]
+    assert _divergencias("embargos", EMBARGOS, peca) == [("pedido faltando", "suprir_omissao")]
+
+
+@pytest.mark.parametrize(
+    ("natureza", "texto"),
+    [
+        ("suprir_omissao", "o acolhimento, para suprir as omissões apontadas"),
+        ("eliminar_contradicao", "o acolhimento, para eliminar a CONTRADIÇÃO apontada"),
+        ("esclarecer_obscuridade", "o acolhimento, para esclarecer a obscuridade"),
+        ("corrigir_erro_material", "o acolhimento, para corrigir o erro material"),
+    ],
+)
+def test_acolhimento_com_o_mesmo_defeito_passa(natureza: str, texto: str) -> None:
+    assert _divergencias("embargos", [(natureza, None)], [("acolhimento_embargos", texto)]) == []
+
+
+def test_equivalencia_e_de_um_para_um() -> None:
+    # Dois pedidos na ficha e um só na peça, nas duas equivalências.
+    dois: list[tuple[str, str | None]] = [("danos_materiais", "v1"), ("restituicao_simples", "v1")]
+    assert _divergencias("inicial", dois, [("restituicao_simples", DESPESAS)]) == [
+        ("pedido faltando", "danos_materiais")
+    ]
+    materiais: list[tuple[str, str | None]] = [("danos_materiais", "v1"), ("danos_materiais", "v3")]
+    um = "a restituição de R$ 180,00 e de R$ 500,00"
+    assert _divergencias("inicial", materiais, [("restituicao_simples", um)]) == [
+        ("pedido faltando", "danos_materiais")
+    ]
+    defeitos: list[tuple[str, str | None]] = [
+        ("suprir_omissao", None),
+        ("eliminar_contradicao", None),
+    ]
+    os_dois = "o acolhimento, para suprir a omissão e eliminar a contradição"
+    assert _divergencias("embargos", defeitos, [("acolhimento_embargos", os_dois)]) == [
+        ("pedido faltando", "eliminar_contradicao")
+    ]
+    # Cada restituição com o seu par: o pedido igual não toma o lugar do equivalente.
+    peca = [
+        ("danos_materiais", "o ressarcimento de R$ 500,00"),
+        ("restituicao_simples", DESPESAS),
+    ]
+    assert _divergencias("inicial", materiais, peca) == []
+
+
+@pytest.mark.parametrize(
+    ("tipo", "natureza"), [("manifestacao", "ciencia"), ("inicial", "inversao_onus")]
+)
+def test_acessorio_da_ficha_que_falta_reprova(tipo: str, natureza: str) -> None:
+    assert _divergencias(tipo, [(natureza, None)], []) == [("pedido faltando", natureza)]
+    assert _divergencias(tipo, [], []) == []
+
+
+def test_outro_pedido_a_mais_continua_reprovando() -> None:
+    dobro = ("restituicao_em_dobro", "a restituição em dobro")
+    assert _divergencias("inicial", [], [dobro]) == [("pedido a mais", "restituicao_em_dobro")]
+    prazo = ("concessao_prazo", "a concessão de prazo")
+    assert _divergencias("manifestacao", [], [prazo]) == [("pedido a mais", "concessao_prazo")]
+    for tipo in PERFIL_DO_TIPO:
+        assert _divergencias(tipo, [], [("outro", "x")]) == [("pedido outro", "x")]
+
+
+def test_perfis_com_os_acessorios_decididos() -> None:
+    assert _perfil("manifestacao").pedidos_acessorios_padrao == ["ciencia"]
+    assert _perfil("inicial").pedidos_acessorios_padrao == [
+        "citacao_reu",
+        "producao_provas",
+        "inversao_onus",
+    ]
+    assert _perfil("embargos").pedidos_acessorios_padrao == [
+        "acolhimento_embargos",
+        "intimacao_parte_contraria",
+    ]

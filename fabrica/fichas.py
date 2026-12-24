@@ -160,7 +160,13 @@ def carregar_contexto(arquivos: Arquivos, config: Config) -> Contexto:
         travas=arquivos.ler_json("dados/travas/travas.json", Travas),
         tabela=tabela,
         trechos={
-            n: estruturas.trecho_da_tabela(tabela, n, geral.trecho.teto_tokens) for n in nomes
+            n: estruturas.trecho_da_tabela(
+                tabela,
+                n,
+                geral.trecho.teto_tokens,
+                divisor=geral.api.divisor_caracteres_por_token,
+            )
+            for n in nomes
         },
         ignoradas=arquivos.ler_json("dados/conferencia/palavras_ignoradas.json", PalavrasIgnoradas),
         feriados=frozenset(f.data for f in feriados.feriados),

@@ -34,7 +34,7 @@ from fabrica.comum.formatos import (
     Rodadas,
 )
 from fabrica.conferencia.regras import MARCA
-from testes.apoio_api import ComFluxo
+from testes.apoio_api import ComFluxo, textos_do_envio
 from testes.test_conferencia_etapas import EMB, INICIAL, MAN, TIPOS, amb
 from testes.test_erros_programa import cartao, gravar_peca, pecas
 from testes.test_fichas import RAIZ, Ambiente
@@ -104,7 +104,7 @@ class FalsoBanco(ComFluxo):
         return anthropic.types.MessageTokensCount(input_tokens=1000)
 
     def create(self, **argumentos: Any) -> anthropic.types.Message:
-        textos = [b["text"] for b in argumentos["messages"][0]["content"]]
+        textos = textos_do_envio(argumentos)
         modelo = argumentos["model"]
         if textos[0] == SECAO_OPUS:
             texto = self._opus(textos)

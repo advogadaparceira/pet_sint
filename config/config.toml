@@ -94,6 +94,7 @@ teto_saida_tokens = 6000   # brief 038, seção 5
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
 esperas_novas_tentativas_segundos = [30, 120, 480]   # §7.1: 30 s, 2 min, 8 min
+divisor_caracteres_por_token = 2.0       # brief 042, G1: menor valor dos pedidos gravados (2,11), menos 5%
 
 [volume]
 pecas_por_tipo = 10   # PLANO §3; ARQUITETURA §2.1 e §5.1
@@ -114,14 +115,15 @@ limite = 0.85   # ARQUITETURA §5.6
 palavras_por_trecho = 5   # ARQUITETURA §5.6
 
 [modelo_local]
-nome = "gemma3:27b"   # ARQUITETURA §2.1, §5.12.4 e §7.2
-etiqueta_completa = "gemma3:27b"   # conferido pelo responsável em 2026-11-23 (MacBook Pro M5, /api/tags do Ollama)
-digest = "6be2e2ba6843b9255820e2de2cbbe75cfdef0294ac7a531572e654d6e0eefe7d"   # conferido pelo responsável em 2026-11-23
+nome = "gemma4:26b-mlx"   # brief 042, parte e: conclusão de viabilidade de 2026-12-24
+etiqueta_completa = "gemma4:26b-mlx"   # idem; medido no brief 039
+digest = "f0fc7e0ae4947d382989b1f57db3d098a86b87c5b6e9523b9561ba81a2a64879"   # idem
 porta = 11434   # ARQUITETURA §2.1, §5.12.4 e §7.2
-num_ctx = 16384   # ARQUITETURA §2.1, §5.12.4 e §7.2
+num_ctx = 32768   # idem; era 16384 com o gemma3:27b
 num_ctx_alternativo = 32768   # ARQUITETURA §2.1, §5.12.4 e §7.2
 fracao_limite_contexto_ensaio = 0.75   # ARQUITETURA §2.1, §5.12.4 e §7.2
-divisor_caracteres_por_token = 3   # ARQUITETURA §2.1, §5.12.4 e §7.2
+divisor_caracteres_por_token = 2.7   # medido no brief 039, com o gemma4:26b-mlx (conclusão de 2026-12-24)
+fracao_maxima_contexto_lido = 0.95   # brief 042, G1: tokens lidos a partir daqui, "fora do formato"
 porteiro_intervalo_segundos = 60   # ARQUITETURA §2.1, §5.12.4 e §7.2
 porteiro_espera_maxima_minutos = 15   # ARQUITETURA §2.1, §5.12.4 e §7.2
 porteiro_python = "/opt/homebrew/bin/python3"   # brief 030: comando completo do porteiro (INTEGRACAO.md §4.1)

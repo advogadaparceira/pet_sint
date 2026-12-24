@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from fabrica.comum.formatos import ParteDoPedido, Pedido, RespostaLocal, esquema_resposta
+from fabrica.comum.modelo_local import ModeloLocal
 from testes import apoio_config
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -205,7 +206,7 @@ def _texto(corpo: dict[str, Any]) -> str:
 
 
 def _original(tipo: str, versao: int) -> str:
-    return "\n\n".join(p.texto for p in _pedido(tipo, versao).partes)
+    return ModeloLocal.texto_enviado(_pedido(tipo, versao))
 
 
 # --- 1, 9 e 12: o que é enviado ----------------------------------------------------

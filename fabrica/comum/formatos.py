@@ -1940,6 +1940,7 @@ class ConfigTarefas(Modelo):
 class ConfigApi(Modelo):
     modo_chamada: str
     esperas_novas_tentativas_segundos: list[int]
+    divisor_caracteres_por_token: float
 
 
 class ConfigVolume(Modelo):
@@ -1971,7 +1972,8 @@ class ConfigModeloLocal(Modelo):
     num_ctx: int
     num_ctx_alternativo: int
     fracao_limite_contexto_ensaio: float
-    divisor_caracteres_por_token: int
+    divisor_caracteres_por_token: float
+    fracao_maxima_contexto_lido: float
     porteiro_intervalo_segundos: int
     porteiro_espera_maxima_minutos: int
     porteiro_python: str

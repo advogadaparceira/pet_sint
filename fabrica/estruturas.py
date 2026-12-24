@@ -61,7 +61,6 @@ PASTA = "saida/preparacao"
 RESERVADOS = "testes/dados/reais_reservados.json"
 SEMENTE_DE_PROVA = 2026
 TETO_TOKENS = 8000
-DIVISOR = 3
 
 
 class ErroEstrutura(Exception):
@@ -248,7 +247,8 @@ def trecho_da_tabela(
     tabela: TabelaNormas,
     tipo: NomeCurto,
     teto_tokens: int = TETO_TOKENS,
-    divisor: int = DIVISOR,
+    *,
+    divisor: float,
 ) -> Trecho:
     """Os dispositivos do tipo, em ordem fixa (diploma, artigo, parágrafo)."""
     nomes = {d.id: d.nome for d in tabela.diplomas}
@@ -458,7 +458,7 @@ def _preparar_tipo(
             tabela,
             nome,
             config.geral.trecho.teto_tokens,
-            config.geral.modelo_local.divisor_caracteres_por_token,
+            divisor=config.geral.api.divisor_caracteres_por_token,
         )
         prep.linhas.append(
             f"- Trecho da tabela: {len(trecho.dispositivos)} dispositivos, cerca de "

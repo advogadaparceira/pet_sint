@@ -4,20 +4,25 @@
 rascunho e a lista de naturezas de pedido do tipo, com o esquema de `Extracao`.
 A resposta válida vira `saida/conferencias/<peça>_v<k>_extracao.json`; a resposta
 fora do esquema volta "fora do formato", sem conserto. A extração não recebe a ficha.
+O modelo aponta e o programa confere (brief 042): texto extraído que não está na peça
+também é "fora do formato", e a ocorrência diz qual foi.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, get_args
 
 from pydantic import ValidationError
 
+from fabrica.comum import normalizacao as norm
 from fabrica.comum.formatos import (
     CatalogoTipos,
     Extracao,
     NaturezaEmbargos,
     NaturezaInicial,
     NaturezaManifestacao,
+    Ocorrencia,
     Resposta,
     TipoCatalogo,
 )
@@ -28,6 +33,7 @@ CONFERENCIAS = "saida/conferencias"
 RASCUNHOS = "saida/rascunhos"
 FICHAS = "saida/fichas"
 CATALOGO = "dados/catalogo/tipos.json"
+TRECHO_NAO_ACHADO = "trecho_nao_achado"  # causa da ocorrência (brief 042)
 NATUREZAS: dict[str, tuple[str, ...]] = {
     "peticao_inicial_jec": get_args(NaturezaInicial),
     "embargos_declaracao": get_args(NaturezaEmbargos),
@@ -68,6 +74,44 @@ def api(servicos: Servicos) -> Any:
     return servicos.api_claude
 
 
+def trechos_fora_da_peca(
+    peca: RefPeca, etapa: str, trechos: Iterable[tuple[str, str]], servicos: Servicos
+) -> bool:
+    """Se algum trecho (rótulo, texto) não está na peça; a ocorrência diz quais."""
+    rascunho = servicos.arquivos.ler_texto(caminho_rascunho(peca))
+    faltam = [f"{r} {t!r}" for r, t in trechos if not norm.esta_na_peca(t, rascunho)]
+    if faltam:
+        agora = servicos.relogio()
+        servicos.registro.ocorrencia(
+            Ocorrencia(
+                tipo="pausa",
+                causa=TRECHO_NAO_ACHADO,
+                inicio=agora,
+                fim=agora,
+                peca=peca.nome_versao,
+                rodada=peca.rodada,
+                detalhe=f"{etapa}: não está na peça: {'; '.join(faltam)}",
+            )
+        )
+    return bool(faltam)
+
+
+def _textos(extraida: Extracao) -> list[tuple[str, str]]:
+    """O que foi copiado da peça. Ficam fora `pecas_anteriores` (palavras do modelo) e
+    `data_peca` (data já convertida)."""
+    textos = [
+        *(("nomes", n.texto) for n in extraida.nomes),
+        *(("documentos", d.texto) for d in extraida.documentos),
+        *(("valores", v.texto) for v in extraida.valores),
+        *(("datas", d.texto) for d in extraida.datas),
+        *(("pedidos", p.texto) for p in extraida.pedidos),
+    ]
+    for campo, texto in (("comarca", extraida.comarca), ("juizo", extraida.juizo)):
+        if texto is not None:
+            textos.append((campo, texto))
+    return textos
+
+
 class EtapaExtracao:
     nome = "extracao"
 
@@ -100,6 +144,8 @@ class EtapaExtracao:
         try:
             extraida = Extracao.model_validate_json(resposta.conteudo)
         except ValidationError:
+            return FORA_DO_FORMATO
+        if trechos_fora_da_peca(peca, self.nome, _textos(extraida), servicos):
             return FORA_DO_FORMATO
         servicos.arquivos.gravar_json(caminho_etapa(peca, self.nome), extraida)
         return None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import json
 import shutil
@@ -12,6 +13,7 @@ import pytest
 
 from fabrica.comum import config
 from fabrica.comum.arquivos import Arquivos
+from fabrica.comum.config import Config
 from fabrica.comum.formatos import ParteDoPedido, Pedido, Resposta, RespostaLocal, esquema_resposta
 from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
@@ -100,6 +102,12 @@ def preparar(tmp_path: Path, etiqueta: str = ETIQUETA, digest: str = "sha256:abc
     return tmp_path
 
 
+def com_local(lida: Config, **valores: Any) -> Config:
+    """O config com valores próprios na seção [modelo_local]."""
+    local = lida.geral.modelo_local.model_copy(update=valores)
+    return dataclasses.replace(lida, geral=lida.geral.model_copy(update={"modelo_local": local}))
+
+
 class Ambiente:
     def __init__(self, raiz: Path, porteiro: Porteiro, ollama: Ollama) -> None:
         self.esperas: list[float] = []
@@ -107,7 +115,10 @@ class Ambiente:
         self.ollama = ollama
         relogio = Relogio()
         self.arquivos = Arquivos(raiz, relogio=relogio)
-        self.config = config.carregar(self.arquivos)
+        # Brief 042: a janela e o divisor destes testes são deles, e não os do config.toml.
+        self.config = com_local(
+            config.carregar(self.arquivos), num_ctx=16_384, divisor_caracteres_por_token=3.0
+        )
         self.registro = Registro(self.arquivos)
         self.local = ModeloLocal(
             self.config,
@@ -236,7 +247,8 @@ def test_num_ctx_explicito_e_esquema_no_formato(raiz: Path) -> None:
     assert corpo["options"]["num_predict"] == 2_000
     assert corpo["format"] == esquema_resposta(RespostaLocal)
     assert corpo["stream"] is False
-    assert set(corpo) == {"model", "messages", "format", "options", "stream"}
+    assert corpo["think"] is False  # brief 042: sem isso o gemma4 gasta a saída raciocinando
+    assert set(corpo) == {"model", "messages", "format", "options", "stream", "think"}
 
 
 def test_resposta_gravada_como_chegou(raiz: Path) -> None:
@@ -327,3 +339,81 @@ def test_pedido_que_nao_e_local_recusado(raiz: Path) -> None:
     amb = Ambiente(raiz, Porteiro([]), Ollama())
     with pytest.raises(ValueError):
         amb.local.conferir(pedido().model_copy(update={"servico": "claude"}))
+
+
+# Brief 042, G1: leitura integral ------------------------------------------------
+
+
+def com_tokens(tokens: object) -> dict[str, Any]:
+    resposta = resposta_ollama(json.dumps(RESPOSTA_OK))
+    if tokens is None:
+        del resposta["prompt_eval_count"]
+    else:
+        resposta["prompt_eval_count"] = tokens
+    return resposta
+
+
+def test_janela_com_94_por_cento_passa(raiz: Path) -> None:
+    amb = Ambiente(raiz, Porteiro([0]), Ollama([com_tokens(16_384 * 94 // 100)]))
+    resultado = amb.local.conferir(pedido())
+    assert resultado.situacao == "ok" and resultado.respostas is not None
+    assert amb.registro.ocorrencias() == []
+
+
+@pytest.mark.parametrize("tokens", [16_384 * 95 // 100 + 1, 16_384, 0, None])
+def test_janela_cheia_ou_sem_contagem_e_fora_do_formato(raiz: Path, tokens: object) -> None:
+    amb = Ambiente(raiz, Porteiro([0]), Ollama([com_tokens(tokens)]))
+    resultado = amb.local.conferir(pedido())
+    assert resultado.resultado == "rodou"
+    assert resultado.situacao == "fora_do_formato" and resultado.respostas is None
+    gravada = amb.arquivos.ler_json(f"saida/respostas/{PECA}_v1_conferente_local_t1.json", Resposta)
+    assert gravada.situacao == "fora_do_formato"  # a retomada relê a mesma situação
+    [ocorrencia] = amb.registro.ocorrencias()
+    assert ocorrencia.causa == "leitura_incompleta"
+    assert f"{PECA}_v1_conferente_local_t1" in ocorrencia.detalhe
+
+
+def test_tokens_reaproveitados_nao_se_somam(raiz: Path) -> None:
+    # Conclusão de viabilidade: vale o `prompt_eval_count` sozinho.
+    resposta = com_tokens(9_000) | {"prompt_eval_cached_count": 8_500}
+    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta]))
+    assert amb.local.conferir(pedido()).situacao == "ok"
+
+
+def test_estimativa_com_divisor_quebrado(raiz: Path) -> None:
+    amb = Ambiente(raiz, Porteiro([]), Ollama())
+    local = ModeloLocal(
+        com_local(amb.config, divisor_caracteres_por_token=2.7), amb.arquivos, amb.registro
+    )
+    assert local.estimar_tokens("a" * 1_000, 100) == 471  # 370,37 para cima
+
+
+# Brief 042, parte e: o modelo da conclusão de viabilidade -----------------------
+
+
+def test_config_real_traz_o_modelo_aprovado() -> None:
+    local = config.carregar(Arquivos(RAIZ)).geral.modelo_local
+    assert local.nome == local.etiqueta_completa == "gemma4:26b-mlx"
+    assert local.digest == "f0fc7e0ae4947d382989b1f57db3d098a86b87c5b6e9523b9561ba81a2a64879"
+    assert (local.num_ctx, local.divisor_caracteres_por_token) == (32_768, 2.7)
+    assert local.fracao_maxima_contexto_lido == 0.95
+
+
+def test_pedido_leva_o_modelo_e_a_janela_do_config_real(tmp_path: Path) -> None:
+    arquivos = Arquivos(tmp_path)
+    real = config.carregar(Arquivos(RAIZ))
+    ollama = Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))])
+    modelo = ModeloLocal(
+        real,
+        arquivos,
+        Registro(arquivos),
+        executar=Porteiro([0]),
+        enviar=ollama,
+        tags=tags_do_config(real),
+    )
+    assert modelo.conferir(pedido()).situacao == "ok"
+    [(_, corpo)] = ollama.pedidos
+    local = real.geral.modelo_local
+    assert corpo["model"] == local.etiqueta_completa
+    assert corpo["options"]["num_ctx"] == local.num_ctx
+    assert corpo["think"] is False and "keep_alive" not in corpo

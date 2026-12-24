@@ -33,6 +33,39 @@ DESIGNACOES = frozenset(
 )
 ARTIGOS = frozenset({"o", "a", "os", "as", "da", "do", "das", "dos", "de"})
 _ALGARISMOS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?")
+_EM_REAIS = re.compile(
+    rf"r\$\s*({_ALGARISMOS.pattern})|(?<![\d.,])({_ALGARISMOS.pattern})\s+reais(?!\w)",
+    re.IGNORECASE,
+)
+NOMES_DAS_UFS = {
+    "AC": "acre",
+    "AL": "alagoas",
+    "AP": "amapa",
+    "AM": "amazonas",
+    "BA": "bahia",
+    "CE": "ceara",
+    "DF": "distrito federal",
+    "ES": "espirito santo",
+    "GO": "goias",
+    "MA": "maranhao",
+    "MT": "mato grosso",
+    "MS": "mato grosso do sul",
+    "MG": "minas gerais",
+    "PA": "para",
+    "PB": "paraiba",
+    "PR": "parana",
+    "PE": "pernambuco",
+    "PI": "piaui",
+    "RJ": "rio de janeiro",
+    "RN": "rio grande do norte",
+    "RS": "rio grande do sul",
+    "RO": "rondonia",
+    "RR": "roraima",
+    "SC": "santa catarina",
+    "SP": "sao paulo",
+    "SE": "sergipe",
+    "TO": "tocantins",
+}
 _TRATAMENTO = re.compile(r"^(?:(?:" + "|".join(TRATAMENTOS) + r")\.?\s+)+")
 
 
@@ -64,6 +97,12 @@ def centavos_em_algarismos(texto: str) -> int | None:
         return None
     inteiro, _, fracao = achado.group().partition(",")
     return int(inteiro.replace(".", "")) * 100 + (int(fracao.ljust(2, "0")) if fracao else 0)
+
+
+def valores_em_reais(texto: str) -> set[int]:
+    """Todos os valores em algarismos escritos como dinheiro ("R$ 180,00", "180 reais")."""
+    achados = (centavos_em_algarismos(a or b) for a, b in _EM_REAIS.findall(texto))
+    return {c for c in achados if c is not None}
 
 
 def tem_extenso(texto: str) -> bool:
@@ -109,6 +148,13 @@ def eh_designacao(texto: str) -> bool:
     return len(resto) == 1 and resto[0] in DESIGNACOES
 
 
+def sem_uf(texto: str, uf: str) -> str:
+    """Sem a UF da ficha no fim ("– BA", "/BA", ", Estado da Bahia"); outra UF fica no texto."""
+    formas = "|".join(re.escape(f) for f in (uf.casefold(), NOMES_DAS_UFS.get(uf, "")) if f)
+    fim = rf"\s*[,/–—-]\s*(?:estado d[eao]\s+)?(?:{formas})\s*$"
+    return re.sub(fim, "", comparavel(texto))
+
+
 def comarca(texto: str) -> str:
     return " ".join(p for p in palavras(texto) if p not in ARTIGOS)
 
@@ -119,6 +165,28 @@ def juizo(texto: str) -> str:
     normal = re.sub(r"(?<!\w)(?:da |de |na )?comarca de(?!\w)", " ", normal)
     normal = re.sub(r"(?<!\w)jec(?!\w)", "juizado especial civel", normal)
     return " ".join(p for p in re.findall(r"[a-z0-9ªº]+", normal) if p not in ARTIGOS)
+
+
+def juizo_sem_comarca(texto: str, nome_da_comarca: str) -> str:
+    """O juízo normalizado, sem a comarca do fim ("2ª Vara Cível da Comarca de X")."""
+    return juizo(texto).removesuffix(f" {comarca(nome_da_comarca)}")
+
+
+# --- busca na peça ---------------------------------------------------------------
+
+_MARCA_DE_LINHA = re.compile(r"^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-+*][ \t]+)", re.MULTILINE)
+_MARCA_NO_TEXTO = re.compile(r"[*_`\\]")
+
+
+def sem_markdown(texto: str) -> str:
+    """Sem títulos, citações, itens de lista, negrito, itálico e código do Markdown."""
+    return _MARCA_NO_TEXTO.sub("", _MARCA_DE_LINHA.sub("", texto))
+
+
+def esta_na_peca(trecho: str, peca: str) -> bool:
+    """O trecho copiado por um modelo está na peça, sem contar a forma (brief 042, G3)."""
+    alvo = comparavel(sem_markdown(trecho))
+    return bool(alvo) and alvo in comparavel(sem_markdown(peca))
 
 
 # --- termos --------------------------------------------------------------------

@@ -577,6 +577,15 @@ def ensaio_completo(amb_: Ambiente) -> None:
     gravar(amb_, rel.caminho_relatorio("e01"), "relatório\n")
 
 
+def com_janela(amb_: Ambiente, num_ctx: int) -> None:
+    geral = amb_.servicos.config.geral
+    local = geral.modelo_local.model_copy(update={"num_ctx": num_ctx})
+    nova = dataclasses.replace(
+        amb_.servicos.config, geral=geral.model_copy(update={"modelo_local": local})
+    )
+    amb_.servicos = dataclasses.replace(amb_.servicos, config=nova)
+
+
 def aprovado(amb_: Ambiente) -> bool:
     lidas = amb_.arquivos.ler_json("saida/rodadas.json", Rodadas)
     return next(r for r in lidas.rodadas if r.id == "e01").ensaio_aprovado
@@ -645,8 +654,24 @@ def test_ensaio_reprovado_mostra_o_motivo_e_nao_grava(
     assert not aprovado(amb)
 
 
+def test_segundo_pedido_do_conferente_local_so_avisa(amb: Ambiente) -> None:
+    """Brief 042: o do modelo local vira aviso; o da API continua reprovando."""
+    ensaio_completo(amb)
+    pasta = amb.raiz / "saida/pedidos"
+    dados = json.loads(next(pasta.glob("e01_*_ficha_t1.json")).read_text("utf-8"))
+    for prefixo in ("", tc.PREFIXO):
+        nome = f"{prefixo}e01_{INICIAL}_001_v1_conferente_local_t2"
+        dados.update(nome=nome, tentativa=2, servico="local", tarefa="conferente_local")
+        (pasta / f"{nome}.json").write_text(json.dumps(dados), "utf-8")
+    fechamento = rel.fechar_ensaio("e01", [], amb.servicos)
+    assert fechamento.aprovado, fechamento.motivos
+    avisos = [a for a in fechamento.avisos if "conferente local" in a]
+    assert len(avisos) == 2 and all("_conferente_local_t1" in a for a in avisos)
+
+
 def test_contexto_do_modelo_local_no_ensaio(amb: Ambiente) -> None:
     ensaio_completo(amb)
+    com_janela(amb, 16_384)
     ocorrencia(
         amb, "contexto", "acima_do_limite_do_ensaio", "e01", f"e01_{EMB}_001_v1", "e01_x_local_t1"
     )
@@ -655,14 +680,8 @@ def test_contexto_do_modelo_local_no_ensaio(amb: Ambiente) -> None:
     texto = " ".join(fechamento.motivos)
     assert "16.384" in texto and "32.768" in texto and "ensaio novo" in texto
     # Com 32.768, o ensaio passa nesse ponto e o pedido fica listado.
-    geral = amb.servicos.config.geral
-    maior = geral.model_copy(
-        update={"modelo_local": geral.modelo_local.model_copy(update={"num_ctx": 32768})}
-    )
-    servicos = dataclasses.replace(
-        amb.servicos, config=dataclasses.replace(amb.servicos.config, geral=maior)
-    )
-    fechamento = rel.fechar_ensaio("e01", [], servicos)
+    com_janela(amb, 32_768)
+    fechamento = rel.fechar_ensaio("e01", [], amb.servicos)
     assert fechamento.aprovado, fechamento.motivos
     assert any("e01_x_local_t1" in a for a in fechamento.avisos)
 

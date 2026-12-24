@@ -27,7 +27,10 @@ MAIUSCULA = "A-ZÀ-ÖØ-Ý"
 LETRA = "A-Za-zÀ-ÖØ-öø-ÿ"
 PALAVRA = rf"[{MAIUSCULA}][{LETRA}'’\-]*"
 CONECTOR = r"(?:de|da|do|das|dos|e|d')"
-SEQUENCIA = re.compile(rf"{PALAVRA}(?:\s+(?:{CONECTOR}\s+)?{PALAVRA})*")
+# Espaço dentro de um nome: aceita a quebra de linha simples, e não a linha em branco.
+ESPACO = r"(?:[^\S\n]|\n(?![^\S\n]*\n))+"
+SEQUENCIA = re.compile(rf"{PALAVRA}(?:{ESPACO}(?:{CONECTOR}{ESPACO})?{PALAVRA})*")
+ROMANO = re.compile(r"(?=[IVXLCDM])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
 TRATAMENTOS = ("Sr", "Sra", "Srta", "Dr", "Dra")
 TRATAMENTO = re.compile(
     rf"\b(?:{'|'.join(TRATAMENTOS)})\.\s+{PALAVRA}(?:\s+(?:{CONECTOR}\s+)?{PALAVRA})*"
@@ -266,6 +269,8 @@ class Detector:
         for m in SEQUENCIA.finditer(mascarado):
             palavras = [(p.start() + m.start(), p.group()) for p in re.finditer(PALAVRA, m.group())]
             chaves = [normalizar(p).rstrip(".") for _, p in palavras]
+            if all(ROMANO.fullmatch(p) for _, p in palavras):
+                continue  # incisos ("V e VI") não são nome
             societaria = any(c in SOCIETARIAS for c in chaves)
             empresa = any(c in EMPRESA for c in chaves)
             if (

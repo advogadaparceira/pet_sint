@@ -4,5 +4,7 @@
   "blocos": [],
   "retirar": [],
   "ajustar": [],
-  "pedidos_acessorios_padrao": []
+  "pedidos_acessorios_padrao": [
+    "ciencia"
+  ]
 }

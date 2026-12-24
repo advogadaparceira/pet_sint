@@ -639,7 +639,12 @@ def material(ref: RefPeca, servicos: Servicos) -> Material:
             f"{estruturas.PASTA}/{ref.tipo}_estrutura.json", EstruturaMontada
         ),
         tabela=tabela,
-        trecho=estruturas.trecho_da_tabela(tabela, ref.tipo, config.trecho.teto_tokens),  # type: ignore[arg-type]
+        trecho=estruturas.trecho_da_tabela(
+            tabela,
+            ref.tipo,  # type: ignore[arg-type]
+            config.trecho.teto_tokens,
+            divisor=config.api.divisor_caracteres_por_token,
+        ),
         termos=arquivos.ler_json("dados/conferencia/termos_inequivocos.json", TermosInequivocos),
         listas=arquivos.ler_json("dados/ficticios/listas_ficticias.json", ListasFicticias),
         config=config,

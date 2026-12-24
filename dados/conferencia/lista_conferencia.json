@@ -242,7 +242,7 @@
     },
     {
       "item": "texto_generico",
-      "pergunta": "A peça usa os fatos concretos da ficha, ou caberia em qualquer caso?",
+      "pergunta": "A peça usa os fatos concretos da ficha, e não um texto que caberia em qualquer caso?",
       "quem": [
         "haiku",
         "local",

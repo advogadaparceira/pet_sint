@@ -25,13 +25,14 @@ from fabrica.comum.formatos import (
     Pedido,
     Resposta,
     RespostaChecklist,
+    RespostaLocal,
     ResultadoConferenteLocal,
     ResultadoProgramas,
     Rodadas,
     Tokens,
 )
 from fabrica.comum.modelo_local import ModeloLocal, Resultado
-from fabrica.conferencia import checklist, extracao, local, regras
+from fabrica.conferencia import checklist, desempate, extracao, local, regras
 from fabrica.conferencia.regras import MARCA
 from fabrica.estado import FORA_DO_FORMATO, RefPeca
 from testes import apoio_config
@@ -216,6 +217,9 @@ def gravar_extracao(amb: Ambiente, r: RefPeca, dados: dict[str, Any]) -> None:
 
 def test_extracao_pede_o_esquema_e_grava_a_resposta(amb: Ambiente) -> None:
     r = ref(INICIAL)
+    (amb.raiz / f"saida/rascunhos/{r.nome_versao}.md").write_text(
+        rascunho(amb, INICIAL, "Comarca de Campinas."), "utf-8"
+    )
     amb.cliente.fila = [json.dumps(extracao_vazia(comarca="Campinas"))]
     estado.avancar([extracao.EtapaExtracao()], amb.servicos, [r])
     pedido = amb.arquivos.ler_json(f"saida/pedidos/{r.nome_versao}_extracao_t1.json", Pedido)
@@ -453,7 +457,7 @@ def test_local_envia_com_o_num_ctx_e_grava_o_resultado(amb: Ambiente) -> None:
 
     def enviar(url: str, corpo: dict[str, Any]) -> dict[str, Any]:
         enviados.append(corpo)
-        return {"message": {"content": LOCAL_OK}, "done_reason": "stop"}
+        return {"message": {"content": LOCAL_OK}, "done_reason": "stop", "prompt_eval_count": 900}
 
     s = amb.servicos
     modelo = ModeloLocal(
@@ -507,3 +511,226 @@ def test_frase_da_instrucao_nao_esta_no_codigo(arquivo: str) -> None:
     codigo = "\n".join(p.read_text("utf-8") for p in (RAIZ / "fabrica").rglob("*.py"))
     for frase in frases:
         assert frase not in codigo, frase
+
+
+# ---------------------------------------------------------------------------
+# 6. Brief 042, a.5: a pergunta de `texto_generico` e o sentido de `passa`
+# ---------------------------------------------------------------------------
+
+PERGUNTA_NOVA = (
+    "A peça usa os fatos concretos da ficha, e não um texto que caberia em qualquer caso?"
+)
+SENTIDO_DE_PASSA = "`passa` quer dizer que a resposta à pergunta é sim; `nao_passa`, que é não."
+
+
+def test_pergunta_de_texto_generico_e_a_nova() -> None:
+    lista = (RAIZ / "dados/conferencia/lista_conferencia.json").read_text("utf-8")
+    arquitetura = (RAIZ / "docs/ARQUITETURA.md").read_text("utf-8")
+    assert PERGUNTA_NOVA in lista and PERGUNTA_NOVA in arquitetura
+    base = (RAIZ / "instrucoes/base_conferencia.md").read_text("utf-8")
+    assert "e não um texto que caberia em qualquer caso?" in base
+    lidos = [*(RAIZ / "dados").rglob("*.json"), *(RAIZ / "instrucoes").glob("*.md")]
+    for arquivo in [*lidos, RAIZ / "docs/ARQUITETURA.md"]:
+        assert "ou caberia em qualquer caso" not in arquivo.read_text("utf-8"), arquivo
+
+
+def test_instrucoes_dizem_o_que_e_passa() -> None:
+    for nome in ("conferente_local.md", "checklist.md"):
+        assert SENTIDO_DE_PASSA in (RAIZ / "instrucoes" / nome).read_text("utf-8"), nome
+
+
+def test_instrucao_do_conferente_local_e_a_medida_no_039() -> None:
+    medida = (RAIZ / "scripts/medicao_039/conferente_local_corrigida.md").read_text("utf-8")
+    em_uso = (RAIZ / "instrucoes/conferente_local.md").read_text("utf-8")
+    assert em_uso.split("## Material recebido")[0].strip() == medida.strip()
+
+
+def test_pedidos_levam_a_pergunta_nova(amb: Ambiente) -> None:
+    r = ref(INICIAL)
+    gravar_extracao(amb, r, extracao_vazia())
+    programas(amb, r)
+    for etapa in (local.EtapaLocal(), checklist.EtapaChecklist()):
+        caminho = etapa.pedir(r, amb.servicos)
+        assert caminho is not None
+        partes = amb.arquivos.ler_json(caminho, Pedido).partes
+        assert PERGUNTA_NOVA in next(p.texto for p in partes if p.nome == "estrutura")
+
+
+# ---------------------------------------------------------------------------
+# 7. Brief 042, parte c: o modelo aponta, o programa confere
+# ---------------------------------------------------------------------------
+
+PECA_DO_G3 = """Ao **Juizado Especial Cível** da Comarca de Campinas
+
+**Nome e Sobrenome da Parte Autora**, inscrita no CPF sob o nº 123.456.789-00, pede:
+
+- a condenação da parte ré ao pagamento de **R$ 1.000,00** (mil reais),
+  por danos morais;
+
+Campinas, 4 de junho de 2026.
+"""
+COPIADA: dict[str, Any] = {
+    "nomes": [{"texto": "Nome e Sobrenome da Parte Autora", "papel": "autor"}],
+    "documentos": [{"tipo": "cpf", "texto": "123.456.789-00"}],
+    "valores": [
+        {
+            "texto": "R$ 1.000,00 (mil reais)",
+            "centavos": 100_000,
+            "lugar": "pedido",
+            "pedido": "p1",
+        }
+    ],
+    "datas": [{"texto": "4 de junho de 2026", "data": "2026-06-04"}],
+    "comarca": "Campinas",
+    "juizo": "Juizado Especial Cível da Comarca de Campinas",
+    "pedidos": [
+        {
+            "natureza": "danos_morais",
+            "texto": "a condenação da parte ré ao pagamento de R$ 1.000,00 (mil reais), "
+            "por danos morais",
+        }
+    ],
+    "pecas_anteriores": ["uma decisão descrita com palavras do modelo"],
+    "data_peca": "2026-06-04",
+}
+
+
+def _receber_extracao(amb: Ambiente, r: RefPeca, dados: dict[str, Any]) -> str | None:
+    lida = resposta(json.dumps(dados))
+    return extracao.EtapaExtracao().receber(r, lida, amb.servicos)
+
+
+@pytest.fixture
+def peca_g3(amb: Ambiente) -> RefPeca:
+    r = ref(INICIAL, versao=2)
+    amb.arquivos.gravar_texto(f"saida/rascunhos/{r.nome_versao}.md", PECA_DO_G3)
+    return r
+
+
+def test_extracao_copiada_da_peca_passa(amb: Ambiente, peca_g3: RefPeca) -> None:
+    # Negrito, marca de lista e quebra de linha da peça não contam; nem `pecas_anteriores`.
+    assert _receber_extracao(amb, peca_g3, extracao_vazia(**COPIADA)) is None
+    assert amb.arquivos.existe(f"saida/conferencias/{peca_g3.nome_versao}_extracao.json")
+    assert amb.servicos.registro.ocorrencias() == []
+
+
+def test_extracao_com_maiuscula_acento_e_negrito_diferentes_passa(
+    amb: Ambiente, peca_g3: RefPeca
+) -> None:
+    dados = extracao_vazia(comarca="CAMPINAS", juizo="**JUIZADO ESPECIAL CIVEL**\nda comarca")
+    assert _receber_extracao(amb, peca_g3, dados) is None
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor", "faltou"),
+    [
+        (
+            "valores",
+            [{"texto": "mil e duzentos", "centavos": 1, "lugar": "fatos", "pedido": None}],
+            "mil e duzentos",
+        ),
+        (
+            "valores",
+            [{"texto": "1000 reais", "centavos": 100_000, "lugar": "fatos", "pedido": None}],
+            "1000 reais",
+        ),
+        ("nomes", [{"texto": "Parte Inventada", "papel": "outro"}], "Parte Inventada"),
+        ("documentos", [{"tipo": "cpf", "texto": "12345678900"}], "12345678900"),
+        ("datas", [{"texto": "04/06/2026", "data": "2026-06-04"}], "04/06/2026"),
+        ("comarca", "Jundiaí", "Jundiaí"),
+        ("juizo", "2ª Vara Cível", "2ª Vara Cível"),
+        ("juizo", "", "''"),
+        (
+            "pedidos",
+            [{"natureza": "danos_morais", "texto": "indenização por danos morais"}],
+            "indenização por danos morais",
+        ),
+    ],
+)
+def test_texto_que_nao_esta_na_peca_e_fora_do_formato(
+    amb: Ambiente, peca_g3: RefPeca, campo: str, valor: Any, faltou: str
+) -> None:
+    dados = extracao_vazia(**{campo: valor})
+    assert _receber_extracao(amb, peca_g3, dados) == FORA_DO_FORMATO
+    assert not amb.arquivos.existe(f"saida/conferencias/{peca_g3.nome_versao}_extracao.json")
+    [ocorrencia] = amb.servicos.registro.ocorrencias()
+    assert (ocorrencia.causa, ocorrencia.peca) == ("trecho_nao_achado", peca_g3.nome_versao)
+    assert campo in ocorrencia.detalhe and faltou in ocorrencia.detalhe
+
+
+def test_valor_por_extenso_no_lugar_do_algarismo_e_fora_do_formato(amb: Ambiente) -> None:
+    r = ref(INICIAL, versao=2)
+    amb.arquivos.gravar_texto(f"saida/rascunhos/{r.nome_versao}.md", "O total é R$ 1.000,00.")
+    valor = {"texto": "mil reais", "centavos": 100_000, "lugar": "fatos", "pedido": None}
+    assert _receber_extracao(amb, r, extracao_vazia(valores=[valor])) == FORA_DO_FORMATO
+
+
+def test_duas_extracoes_com_texto_inventado_reprovam_por_formato(amb: Ambiente) -> None:
+    r = ref(INICIAL)
+    ruim = json.dumps(extracao_vazia(comarca="Jundiaí"))
+    amb.cliente.fila = [ruim, ruim]
+    estado.avancar([extracao.EtapaExtracao()], amb.servicos, [r])
+    assert estado.destino(r, amb.arquivos) == estado.REPROVADA_FORMATO
+    causas = [o.causa for o in amb.servicos.registro.ocorrencias()]
+    assert causas == ["trecho_nao_achado"] * 2
+
+
+def _resposta_local(resposta_do_item: str, trecho: str) -> Resultado:
+    itens = [{"item": "coerencia", "resposta": resposta_do_item, "trecho": trecho}]
+    lida = RespostaLocal.model_validate_json(json.dumps({"itens": itens}))
+    return Resultado("rodou", None, "ok", lida, 0.4, 1.0, None)
+
+
+@pytest.mark.parametrize(
+    "trecho",
+    ["ao pagamento de R$ 1.000,00", "AO PAGAMENTO de **R$ 1.000,00**", "juizado especial civel"],
+)
+def test_reprovacao_do_local_com_trecho_da_peca_passa(
+    amb: Ambiente, peca_g3: RefPeca, trecho: str
+) -> None:
+    recebido = _resposta_local("nao_passa", trecho)
+    assert local.EtapaLocal().receber(peca_g3, recebido, amb.servicos) is None
+    assert amb.arquivos.existe(f"saida/conferencias/{peca_g3.nome_versao}_local.json")
+
+
+@pytest.mark.parametrize("trecho", ["a ré confessou a dívida", "", "  ", "**"])
+def test_reprovacao_do_local_sem_trecho_da_peca_e_fora_do_formato(
+    amb: Ambiente, peca_g3: RefPeca, trecho: str
+) -> None:
+    recebido = _resposta_local("nao_passa", trecho)
+    assert local.EtapaLocal().receber(peca_g3, recebido, amb.servicos) == FORA_DO_FORMATO
+    assert not amb.arquivos.existe(f"saida/conferencias/{peca_g3.nome_versao}_local.json")
+    [ocorrencia] = amb.servicos.registro.ocorrencias()
+    assert ocorrencia.causa == "trecho_nao_achado" and "coerencia" in ocorrencia.detalhe
+
+
+def test_aprovacao_do_local_nao_tem_o_trecho_conferido(amb: Ambiente, peca_g3: RefPeca) -> None:
+    recebido = _resposta_local("passa", "trecho que não está na peça")
+    assert local.EtapaLocal().receber(peca_g3, recebido, amb.servicos) is None
+
+
+def test_rascunho_vai_inteiro_em_todas_as_conferencias(amb: Ambiente) -> None:
+    r = ref(INICIAL)
+    fim = "Frase marcada da última linha da peça."
+    longo = rascunho(amb, INICIAL, ("Parágrafo longo da peça. " * 40 + "\n\n") * 30 + fim)
+    (amb.raiz / f"saida/rascunhos/{r.nome_versao}.md").write_text(longo, "utf-8")
+    gravar_extracao(amb, r, extracao_vazia())
+    programas(amb, r)
+    amb.arquivos.gravar_json(
+        f"saida/conferencias/{r.nome_versao}_checklist.json",
+        RespostaChecklist.model_validate_json(resposta_checklist(B2[INICIAL])),
+    )
+    indisponivel = Resultado("indisponivel", "falha", None, None, 0.4, 0.0, None)
+    assert local.EtapaLocal().receber(r, indisponivel, amb.servicos) is None
+    for etapa in (
+        extracao.EtapaExtracao(),
+        checklist.EtapaChecklist(),
+        local.EtapaLocal(),
+        desempate.EtapaDesempate(),
+    ):
+        gravado = etapa.pedir(r, amb.servicos)
+        assert gravado is not None
+        partes = amb.arquivos.ler_json(gravado, Pedido).partes
+        conteudo = next(p.texto for p in partes if p.nome == "conteudo")
+        assert longo.strip() in conteudo and fim in conteudo, etapa.nome
+        assert conteudo.startswith(MARCA), etapa.nome

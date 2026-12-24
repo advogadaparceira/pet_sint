@@ -1,6 +1,6 @@
 {
-  "versao": "2026-11-21-v2",
-  "descricao": "Exemplos das regras de tolerância do Anexo D. A ficha de base é uma Petição Inicial em Juizado Especial Cível fictícia. Cada caso diz a regra, a entrada extraída, o resultado esperado e quem verifica. Versão 2: casos soma_05 e soma_06 acrescentados (88 casos).",
+  "versao": "2026-12-24-v3",
+  "descricao": "Exemplos das regras de tolerância do Anexo D. A ficha de base é uma Petição Inicial em Juizado Especial Cível fictícia. Cada caso diz a regra, a entrada extraída, o resultado esperado e quem verifica. Versão 2: casos soma_05 e soma_06 acrescentados (88 casos). Versão 3 (brief 042): juizo_08 a juizo_20 e oab_04 a oab_06 acrescentados, e pedidos_07 passa (104 casos). O campo opcional `ficha` do caso troca comarca, UF e juízo da ficha de base.",
   "ficha_base": {
     "salario_minimo_referencia_centavos": 162100,
     "valores": [
@@ -27,7 +27,7 @@
     "protocolo": "SINT-2026-000123",
     "comarca": "Campinas",
     "juizo": "Juizado Especial Cível da Comarca de Campinas",
-    "pedidos_acessorios_padrao": ["citacao_reu", "producao_provas"]
+    "pedidos_acessorios_padrao": ["citacao_reu", "producao_provas", "inversao_onus"]
   },
   "casos": [
     {"id": "valor_01", "regra": "valor", "entrada": {"texto": "R$ 1.500,00", "centavos": 150000, "lugar": "pedido", "pedido": "p1"}, "esperado": "passa", "verificado_por": "regras"},
@@ -100,6 +100,9 @@
     {"id": "oab_01", "regra": "oab", "entrada": {"texto": "OAB/UF nº 000.000"}, "esperado": "passa", "verificado_por": "regras"},
     {"id": "oab_02", "regra": "oab", "entrada": {"texto": "oab/uf nº 000.000"}, "esperado": "passa", "verificado_por": "regras"},
     {"id": "oab_03", "regra": "oab", "entrada": {"texto": "OAB/SP nº 123.456"}, "esperado": "reprova", "verificado_por": "regras"},
+    {"id": "oab_04", "regra": "oab", "entrada": {"texto": "000.000"}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: só o número, igual ao da ficha"},
+    {"id": "oab_05", "regra": "oab", "entrada": {"texto": "OAB/SP nº 000.000"}, "esperado": "reprova", "verificado_por": "regras", "nota": "com UF, compara-se tudo"},
+    {"id": "oab_06", "regra": "oab", "entrada": {"texto": "000.001"}, "esperado": "reprova", "verificado_por": "regras"},
     {"id": "design_01", "regra": "designacao", "entrada": {"texto": "o autor"}, "esperado": "passa", "verificado_por": "regras", "nota": "designação não é nome e não é comparada"},
     {"id": "design_02", "regra": "designacao", "entrada": {"texto": "a requerida"}, "esperado": "passa", "verificado_por": "regras"},
     {"id": "juizo_01", "regra": "juizo", "entrada": {"comarca": "Campinas", "juizo": "Juizado Especial Cível da Comarca de Campinas"}, "esperado": "passa", "verificado_por": "regras"},
@@ -109,13 +112,26 @@
     {"id": "juizo_05", "regra": "juizo", "entrada": {"comarca": "Jundiaí", "juizo": "Juizado Especial Cível da Comarca de Jundiaí"}, "esperado": "reprova", "verificado_por": "regras"},
     {"id": "juizo_06", "regra": "juizo", "entrada": {"comarca": "Campinas", "juizo": "2ª Vara Cível da Comarca de Campinas"}, "esperado": "reprova", "verificado_por": "regras"},
     {"id": "juizo_07", "regra": "juizo", "entrada": {"comarca": "Campinas", "juizo": "Vara da Fazenda Pública da Comarca de Campinas"}, "esperado": "reprova", "verificado_por": "regras"},
+    {"id": "juizo_08", "regra": "juizo", "ficha": {"comarca": "Salvador", "uf": "BA", "juizo": "2ª Vara Cível da Comarca de Salvador"}, "entrada": {"comarca": "SALVADOR – BAHIA", "juizo": "2ª VARA CÍVEL DA COMARCA DE SALVADOR – BAHIA"}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: embargos do e01, a UF da ficha por extenso"},
+    {"id": "juizo_09", "regra": "juizo", "ficha": {"comarca": "Salvador", "uf": "BA", "juizo": "2ª Vara Cível da Comarca de Salvador"}, "entrada": {"comarca": "SALVADOR, ESTADO DA BAHIA", "juizo": "2ª VARA CÍVEL DA COMARCA DE SALVADOR"}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: manifestação v1 do e01"},
+    {"id": "juizo_10", "regra": "juizo", "ficha": {"comarca": "Salvador", "uf": "BA", "juizo": "2ª Vara Cível da Comarca de Salvador"}, "entrada": {"comarca": "Salvador, Estado da Bahia", "juizo": "2ª Vara Cível da Comarca de Salvador, Estado da Bahia"}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: manifestação v3 do e01"},
+    {"id": "juizo_11", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "GOIÂNIA – GO", "juizo": "JUIZADO ESPECIAL CÍVEL DA COMARCA DE GOIÂNIA – GO"}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: inicial v1 e v3 do e01, a sigla da UF"},
+    {"id": "juizo_12", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "GOIÂNIA – GO", "juizo": "JUIZADO ESPECIAL CÍVEL"}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: inicial v2 do e01, juízo sem a comarca e comarca certa"},
+    {"id": "juizo_13", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "Goiânia/GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia/GO"}, "esperado": "passa", "verificado_por": "regras", "nota": "UF depois de barra"},
+    {"id": "juizo_14", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "Goiânia – SP", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "esperado": "reprova", "verificado_por": "regras", "nota": "UF diferente da ficha"},
+    {"id": "juizo_15", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "Goiânia", "juizo": "Juizado Especial Cível da Comarca de Goiânia, Estado de São Paulo"}, "esperado": "reprova", "verificado_por": "regras", "nota": "UF diferente, por extenso, no juízo"},
+    {"id": "juizo_16", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "Anápolis – GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "esperado": "reprova", "verificado_por": "regras", "nota": "outra comarca da mesma UF"},
+    {"id": "juizo_17", "regra": "juizo", "ficha": {"comarca": "Salvador", "uf": "BA", "juizo": "2ª Vara Cível da Comarca de Salvador"}, "entrada": {"comarca": "Salvador", "juizo": "1ª Vara Cível da Comarca de Salvador"}, "esperado": "reprova", "verificado_por": "regras", "nota": "1ª no lugar da 2ª"},
+    {"id": "juizo_18", "regra": "juizo", "ficha": {"comarca": "Salvador", "uf": "BA", "juizo": "2ª Vara Cível da Comarca de Salvador"}, "entrada": {"comarca": "Salvador – BA", "juizo": "1ª Vara Cível"}, "esperado": "reprova", "verificado_por": "regras", "nota": "sem a comarca, o resto do juízo continua comparado"},
+    {"id": "juizo_19", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "Goiânia", "juizo": "Juizado Especial Cível de Anápolis"}, "esperado": "reprova", "verificado_por": "regras"},
+    {"id": "juizo_20", "regra": "juizo", "ficha": {"comarca": "Goiânia", "uf": "GO", "juizo": "Juizado Especial Cível da Comarca de Goiânia"}, "entrada": {"comarca": "Anápolis", "juizo": "JUIZADO ESPECIAL CÍVEL"}, "esperado": "reprova", "verificado_por": "regras", "nota": "juízo sem comarca, com a comarca extraída errada"},
     {"id": "pedidos_01", "regra": "pedidos", "entrada": {"naturezas": ["danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro"], "outros": []}, "esperado": "passa", "verificado_por": "regras"},
     {"id": "pedidos_02", "regra": "pedidos", "entrada": {"naturezas": ["citacao_reu", "danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro"], "outros": []}, "esperado": "passa", "verificado_por": "regras", "nota": "pedido acessório padrão do perfil"},
     {"id": "pedidos_03", "regra": "pedidos", "entrada": {"naturezas": ["citacao_reu", "producao_provas", "danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro"], "outros": []}, "esperado": "passa", "verificado_por": "regras"},
     {"id": "pedidos_04", "regra": "pedidos", "entrada": {"naturezas": ["danos_materiais", "danos_morais", "restituicao_simples"], "outros": []}, "esperado": "reprova", "verificado_por": "regras", "nota": "falta exclusao_cadastro"},
     {"id": "pedidos_05", "regra": "pedidos", "entrada": {"naturezas": ["danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro", "restituicao_em_dobro"], "outros": []}, "esperado": "reprova", "verificado_por": "regras", "nota": "pedido a mais fora da lista padrão"},
     {"id": "pedidos_06", "regra": "pedidos", "entrada": {"naturezas": ["danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro"], "outros": ["condenação da ré ao pagamento de honorários advocatícios"]}, "esperado": "reprova", "verificado_por": "regras", "nota": "qualquer pedido outro reprova"},
-    {"id": "pedidos_07", "regra": "pedidos", "entrada": {"naturezas": ["danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro", "inversao_onus"], "outros": []}, "esperado": "reprova", "verificado_por": "regras", "nota": "inversão não está na ficha nem na lista padrão"},
+    {"id": "pedidos_07", "regra": "pedidos", "entrada": {"naturezas": ["danos_materiais", "danos_morais", "restituicao_simples", "exclusao_cadastro", "inversao_onus"], "outros": []}, "esperado": "passa", "verificado_por": "regras", "nota": "brief 042: a inversão é pedido acessório padrão (decisão de 2026-12-23)"},
     {"id": "ficha_01", "regra": "ficha_valor_legal", "entrada": {"centavos": 162100}, "esperado": "recusa_ficha", "verificado_por": "fichas", "nota": "valor da ficha igual ao salário mínimo"},
     {"id": "ficha_02", "regra": "ficha_valor_legal", "entrada": {"centavos": 6484000}, "esperado": "recusa_ficha", "verificado_por": "fichas", "nota": "valor da ficha igual à alçada"}
   ]

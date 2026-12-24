@@ -74,8 +74,13 @@ class EtapaChecklist:
             ],
         }
         tabela = arquivos.ler_json(TABELA, TabelaNormas)
-        teto = servicos.config.geral.trecho.teto_tokens
-        trecho = estruturas.trecho_da_tabela(tabela, peca.tipo, teto)  # type: ignore[arg-type]
+        geral = servicos.config.geral
+        trecho = estruturas.trecho_da_tabela(
+            tabela,
+            peca.tipo,  # type: ignore[arg-type]
+            geral.trecho.teto_tokens,
+            divisor=geral.api.divisor_caracteres_por_token,
+        )
         caminho: str = api(servicos).gravar_pedido(
             rodada=peca.rodada,
             peca=peca.id,

@@ -7,6 +7,7 @@ programa. Não lê arquivo nem chama modelo. A normalização roda sobre cópias
 
 from __future__ import annotations
 
+import collections
 import datetime
 import itertools
 import re
@@ -30,6 +31,7 @@ from fabrica.comum.formatos import (
     FichaManifestacao,
     FichaQualquer,
     ItemPrograma,
+    PedidoExtraido,
     Perfil,
     ReaisPermitidos,
     ReaisProibidos,
@@ -50,6 +52,13 @@ from fabrica.conferencia.extracao import (
 
 MARCA = "DOCUMENTO SINTÉTICO — FICTÍCIO"
 LUGARES_DE_REFERENCIA = ("fatos", "outro")
+# Brief 042: naturezas que a extração troca de nome sem mudar o pedido (Anexo D).
+DEFEITO_DOS_EMBARGOS = {
+    "suprir_omissao": re.compile(r"\bomiss(?:ao|oes)\b"),
+    "eliminar_contradicao": re.compile(r"\bcontradic(?:ao|oes)\b"),
+    "esclarecer_obscuridade": re.compile(r"\bobscuridades?\b"),
+    "corrigir_erro_material": re.compile(r"\berros? materia(?:l|is)\b"),
+}
 _TITULO = re.compile(r"^##(?!#)\s*(.*?)\s*#*\s*$")
 
 
@@ -228,7 +237,9 @@ def _documentos(extracao: Extracao, ficha: FichaQualquer) -> list[Divergencia]:
             if norm.cep(d.texto) not in ceps:
                 por_regra["cep"].append(_div("cep", d.texto, f"CEPs da ficha: {sorted(ceps)}"))
         elif d.tipo == "oab":
-            if norm.nome(d.texto) != oab:
+            so_numero = not any(c.isalpha() for c in d.texto)
+            certo = so_numero and norm.so_digitos(d.texto) == norm.so_digitos(ficha.advogado.oab)
+            if not certo and norm.nome(d.texto) != oab:
                 por_regra["oab"].append(_div("oab", d.texto, ficha.advogado.oab))
         elif norm.so_digitos_e_letras(d.texto) not in ids[d.tipo]:
             ficha_txt = ", ".join(sorted(ids[d.tipo])) or "nenhum na ficha"
@@ -256,26 +267,77 @@ def _nomes(extracao: Extracao, ficha: FichaQualquer) -> list[Divergencia]:
 
 def _comarca_juizo(extracao: Extracao, ficha: FichaQualquer) -> list[Divergencia]:
     divergencias: list[Divergencia] = []
-    if extracao.comarca is not None and norm.comarca(extracao.comarca) != norm.comarca(
-        ficha.processo.comarca
-    ):
-        divergencias.append(_div("comarca", extracao.comarca, ficha.processo.comarca))
-    if extracao.juizo is not None and norm.juizo(extracao.juizo) != norm.juizo(
-        ficha.processo.juizo
-    ):
-        divergencias.append(_div("juizo", extracao.juizo, ficha.processo.juizo))
+    processo = ficha.processo
+    comarca_certa = False
+    if extracao.comarca is not None:
+        extraida = norm.comarca(norm.sem_uf(extracao.comarca, processo.uf))
+        comarca_certa = extraida == norm.comarca(processo.comarca)
+        if not comarca_certa:
+            divergencias.append(_div("comarca", extracao.comarca, processo.comarca))
+    if extracao.juizo is not None:
+        aceitos = {norm.juizo(processo.juizo)}
+        if comarca_certa:  # juízo escrito sem a comarca, que a peça traz à parte e certa
+            aceitos.add(norm.juizo_sem_comarca(processo.juizo, processo.comarca))
+        if norm.juizo(norm.sem_uf(extracao.juizo, processo.uf)) not in aceitos:
+            divergencias.append(_div("juizo", extracao.juizo, processo.juizo))
     return divergencias
+
+
+def _equivalentes(pedido: Any, extraido: PedidoExtraido, valores: dict[str, int]) -> bool:
+    """O mesmo pedido da ficha, extraído com outra natureza (Anexo D, brief 042)."""
+    if pedido.natureza == "danos_materiais" and extraido.natureza == "restituicao_simples":
+        centavos = valores.get(pedido.valor or "")
+        em_dobro = norm.contem_termo(extraido.texto, "em dobro")
+        return not em_dobro and centavos in norm.valores_em_reais(extraido.texto)
+    defeito = DEFEITO_DOS_EMBARGOS.get(pedido.natureza)
+    if defeito is not None and extraido.natureza == "acolhimento_embargos":
+        return defeito.search(norm.comparavel(extraido.texto)) is not None
+    return False
+
+
+def _pares_equivalentes(
+    extracao: Extracao, ficha: FichaQualquer
+) -> tuple[collections.Counter[str], set[int]]:
+    """Os pares, um para um: quantos pedidos da ficha por natureza, e as posições extraídas.
+
+    Só entra em par o que sobra dos dois lados depois das naturezas iguais.
+    """
+    valores = {v.id: v.centavos for v in ficha.valores}
+    na_ficha = collections.Counter[str](p.natureza for p in ficha.pedidos)
+    na_peca = collections.Counter[str](p.natureza for p in extracao.pedidos)
+    faltam, sobram = na_ficha - na_peca, na_peca - na_ficha
+    achados: collections.Counter[str] = collections.Counter()
+    usados: set[int] = set()
+    for pedido in ficha.pedidos:
+        if not faltam[pedido.natureza]:
+            continue
+        for i, extraido in enumerate(extracao.pedidos):
+            livre = i not in usados and sobram[extraido.natureza] > 0
+            if livre and _equivalentes(pedido, extraido, valores):
+                usados.add(i)
+                achados[pedido.natureza] += 1
+                faltam[pedido.natureza] -= 1
+                sobram[extraido.natureza] -= 1
+                break
+    return achados, usados
 
 
 def _pedidos(extracao: Extracao, ficha: FichaQualquer, perfil: Perfil) -> list[Divergencia]:
     da_ficha = [p.natureza for p in ficha.pedidos]
     extraidos = [p.natureza for p in extracao.pedidos]
+    achados, usados = _pares_equivalentes(extracao, ficha)
     divergencias: list[Divergencia] = []
     for natureza in da_ficha:
-        if natureza not in extraidos:
+        if natureza in extraidos:
+            continue
+        if achados[natureza]:
+            achados[natureza] -= 1
+        else:
             divergencias.append(_div("pedido faltando", "ausente", natureza))
     padrao = set(perfil.pedidos_acessorios_padrao)
-    for p in extracao.pedidos:
+    for i, p in enumerate(extracao.pedidos):
+        if i in usados:
+            continue
         if p.natureza == "outro":
             divergencias.append(_div("pedido outro", p.texto, "nenhum pedido outro na ficha"))
         elif p.natureza not in da_ficha and p.natureza not in padrao:

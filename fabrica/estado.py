@@ -61,6 +61,7 @@ QUEDA_LOCAL = "modelo_local"
 SUBSTITUICAO_OPUS = "substituicao_opus"
 PAUSA_7_DIAS = "modelo_local_7_dias"
 NAO_CABE = "nao_cabe"
+LOCAL_FORA_DO_FORMATO = "local_fora_do_formato"  # brief 042: duas respostas ruins do local
 RECUSA = "recusa"  # brief 030: a API recusou; não há segundo pedido igual
 ACIMA_DO_LIMITE = "acima_do_limite_do_ensaio"
 
@@ -401,20 +402,28 @@ def dentro_da_janela(agora: datetime.datetime, servicos: Servicos) -> bool:
     return hora >= janela.inicio or hora < janela.fim
 
 
-def _uma_vez(servicos: Servicos, ref: RefPeca, causa: str, pedido: Pedido) -> None:
+def _uma_vez(
+    servicos: Servicos,
+    ref: RefPeca,
+    causa: str,
+    pedido: Pedido,
+    tipo: Literal["contexto", "pausa"] = "contexto",
+) -> None:
     ja = any(
-        o.tipo == "contexto" and o.causa == causa and pedido.nome in o.detalhe
+        o.tipo == tipo and o.causa == causa and pedido.nome in o.detalhe
         for o in servicos.registro.ocorrencias()
     )
     if not ja:
-        _ocorrencia(servicos, ref, "contexto", causa, f"{pedido.nome}")
+        agora = servicos.relogio()
+        fim = agora if tipo == "pausa" else None  # a peça segue: não é pausa em aberto
+        _ocorrencia(servicos, ref, tipo, causa, f"{pedido.nome}", inicio=agora, fim=fim)
 
 
 def _coletar_local(
     ref: RefPeca, etapa: Etapa, pedido: Pedido, caminho: str, servicos: Servicos
 ) -> Passo:
     local = servicos.config.geral.modelo_local
-    texto = "\n\n".join(parte.texto for parte in pedido.partes)
+    texto = servicos.modelo_local.texto_enviado(pedido)
     estimativa = servicos.modelo_local.estimar_tokens(texto, pedido.teto_saida)
     fracao = estimativa / local.num_ctx
     nao_cabe = Resultado("indisponivel", "contexto", None, None, fracao, 0.0, None)
@@ -442,8 +451,12 @@ def _coletar_local(
         if pedido.tentativa < TENTATIVA_MAXIMA:
             registrar_pedido(ref, etapa.nome, _gravar_t2(caminho, servicos), servicos.arquivos)
             return "seguir"
-        # Segunda falha do conferente local: não é formato, é modelo local indisponível.
+        # Brief 042: a resposta ruim fica gravada e seria relida. Esperar não resolve: vale a
+        # regra do pedido que não cabe (§5.12.4), em nenhuma classe com espera.
         resultado = replace(resultado, resultado="indisponivel", causa="falha", respostas=None)
+        _uma_vez(servicos, ref, LOCAL_FORA_DO_FORMATO, pedido, tipo="pausa")
+        _receber(etapa, ref, resultado, servicos)
+        return "seguir"
     if resultado.causa == "contexto":
         _uma_vez(servicos, ref, NAO_CABE, pedido)
         _receber(etapa, ref, resultado, servicos)

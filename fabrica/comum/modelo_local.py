@@ -20,6 +20,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from fabrica.comum import cerca
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.config import Config
 from fabrica.comum.formatos import (
@@ -47,6 +48,7 @@ PORTEIRO_ESPERE = 1
 PORTEIRO_SEM_SERVIDOR = 2
 PORTEIRO_FALHA = 3  # erro de uso ou falha do porteiro; também a saída ilegível e o tempo limite
 MOTIVO_TAMANHO = "length"
+LEITURA_INCOMPLETA = "leitura_incompleta"  # causa da ocorrência (brief 042, G1)
 # Brief 027: estourar o tempo é falha como qualquer outra (modelo local indisponível).
 TEMPO_LIMITE_OLLAMA_SEGUNDOS = 900
 TEMPO_LIMITE_TAGS_SEGUNDOS = 30
@@ -255,19 +257,20 @@ class ModeloLocal:
     # --- contexto -----------------------------------------------------------
 
     def estimar_tokens(self, texto: str, teto_saida: int) -> int:
-        """Estimativa pessimista: caracteres divididos por 3, para cima, mais o teto."""
+        """Estimativa pessimista: caracteres pelo divisor do config, para cima, mais o teto."""
         return math.ceil(len(texto) / self._local.divisor_caracteres_por_token) + teto_saida
 
     @staticmethod
-    def _texto(pedido: Pedido) -> str:
-        return "\n\n".join(parte.texto for parte in pedido.partes)
+    def texto_enviado(pedido: Pedido) -> str:
+        """O texto que vai ao modelo; o condutor estima por ele também (brief 042)."""
+        return "\n\n".join(cerca.texto_da_parte(parte) for parte in pedido.partes)
 
     # --- conferência ----------------------------------------------------------
 
     def conferir(self, pedido: Pedido) -> Resultado:
         if pedido.servico != "local":
             raise ValueError(f"{pedido.nome}: pedido não é do modelo local")
-        texto = self._texto(pedido)
+        texto = self.texto_enviado(pedido)
         estimativa = self.estimar_tokens(texto, pedido.teto_saida)
         fracao = estimativa / self._local.num_ctx
         etiqueta = self._local.etiqueta_completa
@@ -286,6 +289,7 @@ class ModeloLocal:
             "format": pedido.esquema,
             "options": {"num_ctx": self._local.num_ctx, "num_predict": pedido.teto_saida},
             "stream": False,
+            "think": False,  # brief 042: sem isso, o gemma4 gasta a saída raciocinando
         }
         url = f"http://{ENDERECO}:{self._local.porta}{CAMINHO_CONVERSA}"
         inicio = self._relogio()
@@ -304,6 +308,8 @@ class ModeloLocal:
             raciocinio=0,
             saida=int(bruto.get("eval_count") or 0),
         )
+        if not self._leu_inteiro(pedido, tokens.entrada):
+            situacao, respostas = "fora_do_formato", None
         caminho = f"{RESPOSTAS}/{pedido.nome}.json"
         self._arquivos.gravar_json(
             caminho,
@@ -336,11 +342,22 @@ class ModeloLocal:
         )
         return Resultado(porteiro.resultado, None, situacao, respostas, fracao, duracao, caminho)
 
+    def _leu_inteiro(self, pedido: Pedido, lidos: int) -> bool:
+        """Os tokens lidos ficaram longe do fim da janela? Sem contagem, não há como saber."""
+        limite = self._local.fracao_maxima_contexto_lido * self._local.num_ctx
+        if 0 < lidos < limite:
+            return True
+        detalhe = f"{pedido.nome}: {lidos} tokens lidos, janela de {self._local.num_ctx}"
+        if lidos <= 0:
+            detalhe = f"{pedido.nome}: resposta sem a contagem de tokens lidos"
+        self._ocorrencia(LEITURA_INCOMPLETA, detalhe, pedido.rodada, pedido.peca)
+        return False
+
     @staticmethod
     def _situacao(
         pedido: Pedido, conteudo: str, motivo: object
     ) -> tuple[SituacaoResposta, RespostaLocal | None]:
-        if motivo == MOTIVO_TAMANHO:
+        if motivo == MOTIVO_TAMANHO or cerca.tem_marca(conteudo):
             return "fora_do_formato", None
         modelo = MODELOS_RESPOSTA.get(pedido.formato or "", RespostaLocal)
         try:

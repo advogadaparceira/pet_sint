@@ -1022,7 +1022,11 @@ def conferir_ensaio(rodada: str, etapas: Sequence[Any], servicos: Servicos) -> F
         *arquivos.listar("saida/pedidos", f"{teste_conferentes.PREFIXO}{rodada}_*_t2.json"),
     ]:
         pedido = arquivos.ler_json(caminho, Pedido)
-        motivos.append(f"resposta fora do formato no pedido {pedido.nome.removesuffix('_t2')}_t1")
+        primeiro = f"{pedido.nome.removesuffix('_t2')}_t1"
+        if pedido.servico == "local":  # brief 042: sozinho, não reprova o ensaio
+            avisos.append(f"resposta do conferente local fora do formato no pedido {primeiro}")
+        else:
+            motivos.append(f"resposta fora do formato no pedido {primeiro}")
     # Brief 030: a recusa da API não gera t2; conta pela resposta t1 gravada.
     for caminho in [
         *arquivos.listar("saida/respostas", f"{rodada}_*_t1.json"),

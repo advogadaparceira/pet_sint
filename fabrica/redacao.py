@@ -71,8 +71,13 @@ class EtapaRedacao:
         _conferir_versao(peca, servicos)
         arquivos = servicos.arquivos
         tabela = arquivos.ler_json(TABELA, TabelaNormas)
-        teto = servicos.config.geral.trecho.teto_tokens
-        trecho = estruturas.trecho_da_tabela(tabela, peca.tipo, teto)  # type: ignore[arg-type]
+        geral = servicos.config.geral
+        trecho = estruturas.trecho_da_tabela(
+            tabela,
+            peca.tipo,  # type: ignore[arg-type]
+            geral.trecho.teto_tokens,
+            divisor=geral.api.divisor_caracteres_por_token,
+        )
         partes = {
             "instrucoes": arquivos.ler_texto(INSTRUCAO),
             "estrutura": arquivos.ler_texto(caminho_estrutura(peca)),

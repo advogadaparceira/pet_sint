@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -583,9 +584,9 @@ def _conteudo(origem: Origem, alvo: Alvo, marcada: str, servicos: Servicos) -> s
 
 def custo_previsto(servicos: Servicos, tarefa: str, texto: str) -> int:
     """Custo pessimista de um pedido, pelos caracteres (sem chamar a API)."""
-    divisor = servicos.config.geral.modelo_local.divisor_caracteres_por_token
+    divisor = servicos.config.geral.api.divisor_caracteres_por_token
     gasto = servicos.gasto
-    return gasto.custo_previsto(gasto.previsto(tarefa, len(texto) // divisor + 1))
+    return gasto.custo_previsto(gasto.previsto(tarefa, math.ceil(len(texto) / divisor)))
 
 
 def custo_de_olhar(alvo: Alvo, servicos: Servicos) -> int:

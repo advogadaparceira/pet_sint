@@ -41,6 +41,7 @@ from fabrica.conferencia.local import EtapaLocal
 from fabrica.estado import FORA_DO_FORMATO, RefPeca, Servicos
 
 INSTRUCAO = "instrucoes/opus_desempate.md"
+TITULO_DAS_OUTRAS = "# Respostas dos outros conferentes"
 TABELA = "dados/normas/tabela_normas.json"
 ITENS_LOCAIS = frozenset(get_args(ItemLocal))
 
@@ -99,6 +100,10 @@ def _entradas(peca: RefPeca, servicos: Servicos) -> list[Pergunta] | None:
     return perguntas(classe, itens, checklist, local)
 
 
+def _entre_aspas(trecho: str) -> str:
+    return json.dumps(trecho, ensure_ascii=False)
+
+
 class EtapaDesempate:
     nome = "desempate"
 
@@ -123,6 +128,7 @@ class EtapaDesempate:
             do_local = {i.item: i for i in local.respostas.itens}
         texto_das = {i["item"]: i["pergunta"] for i in itens_do_tipo(peca, servicos)}
         itens: list[dict[str, Any]] = []
+        outras: list[str] = []
         for p in lista:
             linha: dict[str, Any] = {
                 "item": p.item,
@@ -131,12 +137,26 @@ class EtapaDesempate:
             }
             if p.situacao == "discordancia":
                 h, lo = haiku[p.item], do_local[p.item]
-                linha["primeiro_conferente"] = {"resposta": h.resposta, "trecho": h.trecho}
-                linha["conferente_local"] = {"resposta": lo.resposta, "trecho": lo.trecho}
+                outras += [
+                    f"## {p.item}",
+                    "",
+                    f"- primeiro conferente: {h.resposta}; trecho: {_entre_aspas(h.trecho)}",
+                    f"- conferente local: {lo.resposta}; trecho: {_entre_aspas(lo.trecho)}",
+                    "",
+                ]
             itens.append(linha)
+        # Brief 042: texto de outro modelo vai no material, e não na lista de itens a responder.
+        conteudo = arquivos.ler_texto(caminho_rascunho(peca))
+        if outras:
+            conteudo = "\n".join([conteudo.rstrip(), "", TITULO_DAS_OUTRAS, "", *outras])
         tabela = arquivos.ler_json(TABELA, TabelaNormas)
-        teto = servicos.config.geral.trecho.teto_tokens
-        trecho = estruturas.trecho_da_tabela(tabela, peca.tipo, teto)  # type: ignore[arg-type]
+        geral = servicos.config.geral
+        trecho = estruturas.trecho_da_tabela(
+            tabela,
+            peca.tipo,  # type: ignore[arg-type]
+            geral.trecho.teto_tokens,
+            divisor=geral.api.divisor_caracteres_por_token,
+        )
         caminho: str = api(servicos).gravar_pedido(
             rodada=peca.rodada,
             peca=peca.id,
@@ -147,7 +167,7 @@ class EtapaDesempate:
                 "estrutura": json.dumps({"itens": itens}, ensure_ascii=False, indent=2),
                 "trecho": trecho.texto,
                 "ficha": arquivos.ler_texto(caminho_ficha(peca)),
-                "conteudo": arquivos.ler_texto(caminho_rascunho(peca)),
+                "conteudo": conteudo,
             },
             modelo_resposta=RespostaDesempate,
         )

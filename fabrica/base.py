@@ -369,7 +369,7 @@ def _trecho(caso: CasoBase, ctx: _Contexto) -> str:
         ctx.tabela,
         caso.tipo,
         geral.trecho.teto_tokens,
-        geral.modelo_local.divisor_caracteres_por_token,
+        divisor=geral.api.divisor_caracteres_por_token,
     ).texto
 
 

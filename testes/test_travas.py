@@ -7,9 +7,12 @@ escritos aqui, em pasta temporária. Os nomes reservados são lidos de
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import json
+import math
 import shutil
+import types
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -17,7 +20,9 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import estruturas, matriz
+from fabrica import atualizacao, estruturas, fichas, matriz
+from fabrica.comum import config
+from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
     Acrescimo,
     Condicao,
@@ -31,6 +36,9 @@ from fabrica.comum.formatos import (
     Travas,
     VisaoTravas,
 )
+from fabrica.comum.gasto import ControleGasto
+from fabrica.comum.modelo_local import ModeloLocal
+from fabrica.comum.registro import Registro
 
 RAIZ = Path(__file__).resolve().parent.parent
 D = datetime.date
@@ -1071,7 +1079,7 @@ def tabela() -> TabelaNormas:
 
 
 def test_trecho_filtrado_e_ordenado() -> None:
-    t = estruturas.trecho_da_tabela(tabela(), "embargos_declaracao")
+    t = estruturas.trecho_da_tabela(tabela(), "embargos_declaracao", divisor=3.0)
     assert [d.id for d in t.dispositivos] == [
         "cpc_art1022",
         "cpc_art1022_pu",
@@ -1080,14 +1088,14 @@ def test_trecho_filtrado_e_ordenado() -> None:
         "lei9099_art8_p1",
     ]
     assert t.situacao == "ok"
-    i = estruturas.trecho_da_tabela(tabela(), "peticao_inicial_jec")
+    i = estruturas.trecho_da_tabela(tabela(), "peticao_inicial_jec", divisor=3.0)
     assert [d.id for d in i.dispositivos] == [
         "cpc_art319",
         "lei9099_art3",
         "lei9099_art8",
         "lei9099_art8_p1",
     ]
-    m = estruturas.trecho_da_tabela(tabela(), "manifestacao_ar_negativo")
+    m = estruturas.trecho_da_tabela(tabela(), "manifestacao_ar_negativo", divisor=3.0)
     assert [d.id for d in m.dispositivos] == [
         "cpc_art218_p2",
         "cpc_art218_p3",
@@ -1095,7 +1103,7 @@ def test_trecho_filtrado_e_ordenado() -> None:
         "lei9099_art8_p1",
     ]
     # Mesmo trecho para todas as peças do tipo.
-    assert estruturas.trecho_da_tabela(tabela(), "embargos_declaracao") == t
+    assert estruturas.trecho_da_tabela(tabela(), "embargos_declaracao", divisor=3.0) == t
     assert "cpc_art1022_pu" in t.texto and "Texto vigente de exemplo." in t.texto
 
 
@@ -1110,7 +1118,9 @@ def test_ordem_dos_paragrafos() -> None:
         dispositivo("a4", "cpc", "4º", "caput", "a", "prazo", TODOS),
     ]
     t = estruturas.trecho_da_tabela(
-        TabelaNormas.model_validate_json(json.dumps(dados)), "embargos_declaracao"
+        TabelaNormas.model_validate_json(json.dumps(dados)),
+        "embargos_declaracao",
+        divisor=3.0,
     )
     assert [d.id for d in t.dispositivos] == ["a4", "caput", "pu", "p2", "p10", "a40"]
 
@@ -1118,9 +1128,9 @@ def test_ordem_dos_paragrafos() -> None:
 def test_pares_contados() -> None:
     # Embargos: cpc/embargos tem requisito, definição e prazo (3 com par);
     # lei9099/partes tem requisito e exceção (2 com par).
-    assert estruturas.trecho_da_tabela(tabela(), "embargos_declaracao").pares == 5
+    assert estruturas.trecho_da_tabela(tabela(), "embargos_declaracao", divisor=3.0).pares == 5
     # Manifestação: cpc/prazos são os dois "prazo" (sem par); lei9099/partes, 2.
-    assert estruturas.trecho_da_tabela(tabela(), "manifestacao_ar_negativo").pares == 2
+    assert estruturas.trecho_da_tabela(tabela(), "manifestacao_ar_negativo", divisor=3.0).pares == 2
 
 
 def test_trecho_grande_demais_volta_para_a_preparacao() -> None:
@@ -1138,11 +1148,16 @@ def test_trecho_grande_demais_volta_para_a_preparacao() -> None:
         )
     )
     t = estruturas.trecho_da_tabela(
-        TabelaNormas.model_validate_json(json.dumps(dados)), "embargos_declaracao"
+        TabelaNormas.model_validate_json(json.dumps(dados)),
+        "embargos_declaracao",
+        divisor=3.0,
     )
     assert t.tokens_estimados > 8000
     assert t.situacao == matriz.VOLTA
-    assert estruturas.trecho_da_tabela(tabela(), "embargos_declaracao").tokens_estimados < 8000
+    assert (
+        estruturas.trecho_da_tabela(tabela(), "embargos_declaracao", divisor=3.0).tokens_estimados
+        < 8000
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1420,3 +1435,53 @@ def test_preparar_conta_reservado_sem_mostrar_o_nome(
     assert not (tmp_path / "saida/preparacao/resumo.md").exists()
     assert "nomes reservados em reais_proibidos.json: 1" in saida
     assert nome not in saida
+
+
+def test_divisor_do_trecho_e_obrigatorio_e_muda_a_conta() -> None:
+    """Brief 042, G1: o divisor vem do config.toml ([api]); não há mais valor no código."""
+    with pytest.raises(TypeError):
+        estruturas.trecho_da_tabela(tabela(), "embargos_declaracao")  # type: ignore[call-arg]
+    tres = estruturas.trecho_da_tabela(tabela(), "embargos_declaracao", divisor=3.0)
+    dois = estruturas.trecho_da_tabela(tabela(), "embargos_declaracao", divisor=2.0)
+    assert dois.tokens_estimados == math.ceil(len(dois.texto) / 2.0) > tres.tokens_estimados
+
+
+def test_cada_divisor_muda_so_a_sua_conta() -> None:
+    """O da API: trecho da tabela e custo previsto. O do modelo local: a janela dele."""
+    lida = config.carregar(Arquivos(RAIZ))
+    geral = lida.geral
+
+    def contas(api: float, local: float) -> tuple[int, int, int]:
+        novo = geral.model_copy(
+            update={
+                "api": geral.api.model_copy(update={"divisor_caracteres_por_token": api}),
+                "modelo_local": geral.modelo_local.model_copy(
+                    update={"divisor_caracteres_por_token": local}
+                ),
+            }
+        )
+        nova = dataclasses.replace(lida, geral=novo)
+        arquivos = Arquivos(RAIZ)
+        servicos: Any = types.SimpleNamespace(
+            config=nova, gasto=ControleGasto(nova, Registro(arquivos))
+        )
+        custo = atualizacao.custo_previsto(servicos, "atualizar_trecho", "a" * 9_001)
+        assert type(custo) is int
+        trecho = fichas.carregar_contexto(arquivos, nova).trechos["peticao_inicial_jec"]
+        janela = ModeloLocal(nova, arquivos, Registro(arquivos)).estimar_tokens("a" * 9_001, 0)
+        return custo, trecho.tokens_estimados, janela
+
+    base, so_api, so_local = contas(2.0, 2.7), contas(4.0, 2.7), contas(2.0, 5.4)
+    assert so_api[0] < base[0] and so_api[1] < base[1] and so_api[2] == base[2]
+    assert so_local[:2] == base[:2] and so_local[2] < base[2]
+
+
+def test_trechos_reais_cabem_com_o_divisor_do_config() -> None:
+    lida = config.carregar(Arquivos(RAIZ))
+    trechos = fichas.carregar_contexto(Arquivos(RAIZ), lida).trechos
+    assert set(trechos) == {
+        "peticao_inicial_jec",
+        "embargos_declaracao",
+        "manifestacao_ar_negativo",
+    }
+    assert all(t.situacao == "ok" for t in trechos.values())
