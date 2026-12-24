@@ -1,21 +1,23 @@
 # Brief 043 — Página de revisão, banco de exemplos, catálogo, origem dos exemplos e documentos
 
 - Fase: correções antes do próximo ensaio. Segundo de dois: vem depois do 042 e também antes do ensaio.
-- Objetivo: corrigir os demais defeitos da auditoria do brief 040, aplicar a decisão sobre o trecho compartilhado (T1), deixar a classificação de variante responder que nenhuma serve e pôr em prática os itens G5 (só a origem) e G8 (1 e 3) da resposta v2 às propostas de evolução.
-- Quem executa: o Claude Code, no ramo em que o 042 foi entregue, no Mac do responsável.
-- Seções a ler: `docs/docs/doc_040_auditoria_do_ramo_base_032_2026-12-23.md`, seção 2; `docs/docs/doc_041_correcoes_para_integrar_base_032_2026-12-23.md`, seções 1 e 5 e pendências; `docs/ARQUITETURA.md` §2.1, §5.12.5, §7.4 a §7.9 e Anexo A; os briefs 035 a 038; `~/github/referencias/propostas/evolucao_projetos/resposta_pet_sint_v2_2026-12-13.md`, §3, G5 e G8 (só leitura); `AGENTS_pet_sint.md` §3, §4 e §8.
-- Arquivos que pode criar: o relatório `docs/docs/doc_043_pagina_banco_catalogo_e_documentos_<AAAA-MM-DD>.md`; as instruções do A22, se o texto não couber nas que existem, com o parágrafo "Material recebido" do 042.
+- Objetivo: corrigir os demais defeitos da auditoria do brief 040, aplicar a decisão sobre o trecho compartilhado (T1), deixar a classificação de variante responder que nenhuma serve, pôr em prática os itens G5 (só a origem) e G8 (1 e 3) da resposta v2 às propostas de evolução, fixar o endereçamento da base por tipo de peça e consultar o porteiro por carga do modelo.
+- Emenda de 24/12/2026, por decisão do responsável: partes g (endereçamento fixo), h (porteiro por carga do modelo) e i (PLANO, roteiro e memória do modelo local), com as listas de arquivos abaixo já atualizadas.
+- Quem executa: o Claude Code, no ramo em que o 042 foi entregue, no Mac do responsável, na cópia `~/github/pet_sint_043`. A pasta `~/github/pet_sint` está em uso por uma rodada paga: nela, só leitura.
+- Seções a ler: `docs/docs/doc_040_auditoria_do_ramo_base_032_2026-12-23.md`, seção 2; `docs/docs/doc_041_correcoes_para_integrar_base_032_2026-12-23.md`, seções 1 e 5 e pendências; `docs/ARQUITETURA.md` §2.1, §5.12.5, §7.4 a §7.9 e Anexo A; os briefs 035 a 038; `~/github/referencias/propostas/evolucao_projetos/resposta_pet_sint_v2_2026-12-13.md`, §3, G5 e G8 (só leitura); `~/github/referencias/propostas/plano_atualizacoes/respostas/resposta_pet_sint_gemma4_bge_m3_2026-12-24.md`, seção 3 (só leitura); `AGENTS_pet_sint.md` §3, §4 e §8.
+- Arquivos que pode criar: o relatório `docs/docs/doc_043_pagina_banco_catalogo_e_documentos_<AAAA-MM-DD>.md`; as instruções do A22, se o texto não couber nas que existem, com o parágrafo "Material recebido" do 042; `dados/base/enderecamentos.json`, `fabrica/enderecamento.py` e `testes/test_enderecamento.py` (parte g).
 - Arquivos que pode alterar:
   - `fabrica/base.py`, `elementos.py`, `variantes.py`, `atualizacao.py`, `revisao_trechos.py`, `sugestao_elemento.py`, `estado.py`, `relatorios.py`, `__main__.py`, `interface/servidor.py` e `interface/revisao.html`;
+  - `fabrica/comum/modelo_local.py`, só para a parte h;
   - `fabrica/comum/formatos.py` e `arquivos.py`; `fabrica/comum/api_claude.py`, só o comentário vencido do A36;
-  - `config/config.toml` (A23, A41 e G8); as instruções das tarefas do A22; `instrucoes/classificar_variante.md` (parte e); `dados/elementos/` (só arquivo novo, pela importação ou pela consolidação);
-  - os testes desses módulos;
-  - `docs/ARQUITETURA.md`, `docs/adr/` (só um ADR novo, se preciso para o A24), `AGENTS_pet_sint.md` (só a frase do A36), `ESTADO_ATUAL_pet_sint.md` e `CONTEXT_pet_sint.md`.
-- Arquivos que não pode tocar: `fabrica/conferencia/`, `fabrica/comum/modelo_local.py` e `cerca.py`, `saida/`, `peticoes_para_aprovar/`, os dados aprovados fora do que está acima, os briefs e relatórios anteriores e qualquer outro repositório.
+  - `config/config.toml` (A23, A41 e G8); as instruções das tarefas do A22; `instrucoes/classificar_variante.md` (parte e); `dados/elementos/` (só arquivo novo, pela importação ou pela consolidação); `dados/base/campos_padrao.json` (só o campo da parte g); `instrucoes/base_redacao.md` e `instrucoes/base_conferencia.md` (partes a e g);
+  - os testes desses módulos, inclusive os da consulta única ao porteiro (`testes/test_modelo_local.py`, `test_adaptacao_aos_padroes.py`, `test_estado.py`, `test_integracao.py`) e os apoios deles;
+  - `docs/ARQUITETURA.md`, `docs/adr/` (só um ADR novo, se preciso para o A24), `AGENTS_pet_sint.md` (só a frase do A36), `ESTADO_ATUAL_pet_sint.md`, `CONTEXT_pet_sint.md`, `LEIA-ME.md`, `docs/PLANO.md` e `docs/roteiros/roteiro_ensaio_2026-11-21.md` (parte i).
+- Arquivos que não pode tocar: `fabrica/conferencia/`, `fabrica/comum/cerca.py`, `fabrica/comum/modelo_local.py` fora da parte h, `~/github/pet_sint`, `saida/`, `peticoes_para_aprovar/`, os dados aprovados fora do que está acima, os briefs e relatórios anteriores e qualquer outro repositório.
 - Teste de aceite: os de cada parte, escritos antes do código. Dados falsos, cliente falso, pasta temporária. Nenhum teste lê `saida/`.
 - Critério de conclusão: testes de aceite passando, gate verde, também na cópia só com os arquivos do git, e entrega por `scripts/entregar.sh 043`.
-- Fora do escopo: o que está no 042; oferecer ao redator só exemplo aprovado pelo responsável (G5, item 1); mudar limite numérico declarado na ARQUITETURA; juntar o código repetido (A37); abrir a página contra `saida/`; rodar ensaio; mexer no Ollama.
-- Decisões do responsável já escritas abaixo: o trecho compartilhado (23/12/2026; T1); a divisão em dois briefs, os nomes da origem (parte d) e a resposta `nenhuma_destas` (parte e) (24/12/2026).
+- Fora do escopo: o que está no 042; oferecer ao redator só exemplo aprovado pelo responsável (G5, item 1); mudar limite numérico declarado na ARQUITETURA; juntar o código repetido (A37); abrir a página contra `saida/`; rodar ensaio ou qualquer comando da fábrica, inclusive o da parte g, que é do responsável; chamar a API ou o modelo local; mexer no Ollama.
+- Decisões do responsável já escritas abaixo: o trecho compartilhado (23/12/2026; T1); a divisão em dois briefs, os nomes da origem (parte d) e a resposta `nenhuma_destas` (parte e) (24/12/2026); o endereçamento fixo (parte g), a consulta ao porteiro por carga (parte h) e os acertos de documentos (parte i) (24/12/2026).
 - Depende de: 042.
 
 ---
@@ -137,9 +139,72 @@ Decisão do responsável de 24/12/2026. Hoje a tarefa `classificar_variante` só
 - **`ESTADO_ATUAL_pet_sint.md`:** as linhas que ainda dizem que a `b01` espera a revisão são refeitas com o que está em `saida/` no dia, com a data da medição (pendência 3 do relatório do 041). Em 23/12/2026, o banco tinha 22 aprovações e 1 reprovação.
 - **`CONTEXT_pet_sint.md`:** uma linha para cada brief de 039 a 043.
 
+## Parte g — Endereçamento fixo por tipo
+
+Decisão do responsável de 24/12/2026. Na `b01`, o endereçamento saiu de quatro formas, e a versão correta escrita pelo responsável foi recusada pelo redator porque usa `[CIDADE/UF]`, que não estava na lista de campos padrão.
+
+**A fórmula, por tipo de peça da base:**
+
+| Tipo | Endereçamento |
+|---|---|
+| `peticao_inicial_jec` e `manifestacao_ar_negativo` | `AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]` |
+| `embargos_declaracao` | `AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]` |
+
+**Mudança:**
+
+- a fórmula fica em `dados/base/enderecamentos.json`, com o código do elemento (C01), a versão e a origem; o formato fica em `formatos.py`;
+- `[CIDADE/UF]` entra em `dados/base/campos_padrao.json`; nenhum campo sai;
+- o pedido de redação leva a fórmula do tipo na parte `estrutura`, e `instrucoes/base_redacao.md` manda copiá-la, mesmo que um exemplo do banco traga outra coisa. O pedido de conferência também a leva, e `instrucoes/base_conferencia.md` diz que ela é fixa: a lacuna `___` e o campo não reprovam;
+- o programa reprova a petição em que uma parte de endereçamento seja diferente da fórmula do tipo (só espaços repetidos não contam). Vale também para o trecho trocado pelo agente. Na versão correta do responsável, vira aviso, como as outras regras (decisão do 036).
+
+**Comando novo, `base --trocar-enderecamento`,** sem API, para todas as rodadas; quem roda é o responsável:
+
+- troca pela fórmula o endereçamento de cada petição aprovada (menos as reprovadas inteiras pelo responsável), numa versão nova da petição, com a origem `enderecamento`; as versões anteriores ficam como estão;
+- trecho com a fórmula que já esteja no banco é usado de novo, sem criar outro igual;
+- as decisões de revisão já marcadas nos outros trechos ficam como estão, também o texto escrito e ainda não aplicado. No próprio endereçamento: `aprovo` continua `aprovo`; `reprovo` fica vazio, com o motivo escrito mantido e um aviso, porque o texto reprovado saiu. A cópia do formulário anterior vai para `.historico/`;
+- retira do banco, com um evento novo, todo exemplo de endereçamento fora da fórmula do tipo, mesmo o aprovado pelo responsável e o ainda em uso (T1 não se aplica); nenhum arquivo ou evento antigo é reescrito;
+- rodado de novo, não muda nada; interrompido, termina o que faltou (A12).
+
+**Testes de aceite:**
+
+1. a fórmula de cada um dos três tipos vai no pedido de redação, e a lista de campos do pedido traz `[CIDADE/UF]`;
+2. endereçamento diferente reprova na versão 1, e o motivo do segundo pedido traz a fórmula; igual à fórmula, passa; a fórmula da vara nos tipos de juizado reprova;
+3. o agente que troca o endereçamento por outro texto recebe o segundo pedido; a versão correta do responsável fora da fórmula entra, com aviso;
+4. o comando, sem chave de API: petição com endereçamento antigo ganha a versão `r2` só com ele trocado, a `r1` fica igual, e a que já está na fórmula não ganha versão;
+5. as decisões marcadas (aprovo, reprovo com motivo e texto ainda não aplicado) continuam no formulário depois do comando; o endereçamento aprovado continua aprovado, e o reprovado fica vazio, com o motivo e o aviso;
+6. os exemplos fora da fórmula deixam de ser oferecidos, inclusive o aprovado; os da fórmula continuam;
+7. o comando rodado duas vezes não grava nada na segunda; petição reprovada inteira não ganha versão;
+8. interrompido no meio, o comando rodado de novo termina.
+
+## Parte h — Porteiro por carga do modelo
+
+Decisão do responsável de 24/12/2026, pela seção 3 da resposta à proposta do gemma4. Muda a decisão de 28/11/2026 ("uma vez por comando"): se o modelo sai da memória no meio do comando, a fábrica o recarregava sem perguntar.
+
+- **Onde:** `fabrica/comum/modelo_local.py` e nada mais do módulo além disto.
+- **Regra:** antes de cada conferência local, o programa lê `/api/ps` na porta do `config.toml` (só leitura).
+  - Se o modelo da etiqueta está carregado, envia o pedido, sem consultar o porteiro.
+  - Se não está, ou se a leitura falha, pergunta ao porteiro, com a mesma espera de hoje.
+  - Depois de um "não cabe" que esgotou a espera, o comando não pergunta outra vez ao porteiro.
+  - O digest continua conferido uma vez por comando.
+- **Mudam junto:** ARQUITETURA 7.2, `LEIA-ME.md` (convivência com o Ollama) e os testes da consulta única.
+- **Testes de aceite,** com o porteiro e o `/api/ps` falsos:
+  1. modelo carregado: nenhuma consulta ao porteiro, e o pedido é enviado;
+  2. modelo fora da memória: uma consulta; carregado depois do primeiro pedido, os seguintes não consultam;
+  3. o modelo sai da memória entre duas conferências: segunda consulta, antes do segundo envio;
+  4. leitura do `/api/ps` com erro ou ilegível: consulta o porteiro;
+  5. "não cabe" até o fim da espera: indisponível, e a conferência seguinte do mesmo comando não consulta nem espera; o comando seguinte consulta;
+  6. nenhum pedido ao Ollama leva `keep_alive`, e a leitura do `/api/ps` é um GET.
+
+## Parte i — PLANO, roteiro e memória do modelo local
+
+- `docs/PLANO.md`: saem as duas menções ao segundo conferente local (`qwen3:30b`), no que o MVP não usa e na tabela do que fica para depois; a janela passa de 16.384 para 32.768 nas três linhas que ainda a trazem.
+- `docs/roteiros/roteiro_ensaio_2026-11-21.md`: na seção 6, a janela é 32.768, e não há valor a decidir nem a subir; na 1.2, o modelo ocupa até 33 GiB.
+- `ESTADO_ATUAL_pet_sint.md`: memória do `gemma4:26b-mlx` de até 33 GiB onde hoje se lê cerca de 22 GB.
+- **Conferência:** busca por `qwen`, `16.384` e `22 GB` nesses documentos; o que sobrar é registro histórico, e o relatório diz qual.
+
 ## Ordem de execução
 
-Parte a, começando por A11 e A12; parte b; parte c; parte d; parte e; parte f. O gate é rodado ao fim de cada parte. A entrega é uma só.
+Parte a, começando por A11 e A12; parte b; parte c; parte d; parte e; parte g; parte h; partes f e i, juntas, por último, porque descrevem as outras. O gate é rodado ao fim de cada parte. A entrega é uma só.
 
 ## Recomendação de execução
 
