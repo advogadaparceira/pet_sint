@@ -60,21 +60,39 @@ O resultado deve ser "1231 passed" ou mais, e nenhuma falha.
 
 ### 1.2 Conferir o modelo local, antes de qualquer comando que gaste
 
+O `gemma4:26b-mlx` ocupa cerca de 22 GB. Com o `gemma4:12b-mlx` do trf6 na memória, o porteiro responde "não cabe". Por isso, a leitura contínua do trf6 fica pausada durante o ensaio e volta no fim.
+
+**Antes do ensaio,** com o aplicativo Ollama (Ollama.app) aberto:
+
 ```
+launchctl unload ~/Library/LaunchAgents/com.trf6.classificar_continuo.plist
+ollama stop gemma4:12b-mlx
 ollama list
-porteiro cabe gemma3:27b --porta 11434 --json; echo "resposta: $?"
+porteiro cabe gemma4:26b-mlx --porta 11434 --json; echo "resposta: $?"
 echo "[$ANTHROPIC_BASE_URL][$ANTHROPIC_CUSTOM_HEADERS]"
 ```
 
-- `ollama list` precisa mostrar `gemma3:27b`.
+- A primeira linha pausa a leitura contínua do trf6. A segunda tira o modelo dele da memória; rode nesta ordem, porque a leitura carregaria o modelo de novo.
+- `ollama list` precisa mostrar `gemma4:26b-mlx`.
 - O porteiro precisa terminar com "resposta: 0".
-- A terceira linha precisa mostrar só `[][]`. Se aparecer algo entre os colchetes, outra ferramenta deixou no Terminal um endereço ou cabeçalho que desviaria os pedidos da API: não comece e leve o caso para a conversa do projeto.
+- A última linha precisa mostrar só `[][]`. Se aparecer algo entre os colchetes, outra ferramenta deixou no Terminal um endereço ou cabeçalho que desviaria os pedidos da API: não comece e leve o caso para a conversa do projeto.
 
-**Antes de começar, e durante todo o ensaio:**
-- mantenha o aplicativo Ollama (Ollama.app) aberto: a porta 11434, que a fábrica usa, só funciona com ele aberto;
-- não marque o ensaio para segunda-feira de madrugada: às 3h roda a preparação do trf6, que usa o Ollama.
+**No fim do ensaio,** ou se você desistir dele no meio, religue a leitura do trf6:
 
-**Se o porteiro responder 1 ("não cabe"):** outro projeto está com um modelo na memória, e o `gemma3:27b` (cerca de 22 GB) só cabe com a memória livre. Não feche nenhum aplicativo nem descarregue modelo. O `avancar` espera sozinho até 15 minutos, consultando o porteiro a cada minuto. Se a peça continuar esperando (`esperando:` no fim do `avancar`), rode `python -m fabrica avancar` de novo mais tarde: a peça continua de onde parou.
+```
+launchctl load ~/Library/LaunchAgents/com.trf6.classificar_continuo.plist
+launchctl list | grep classificar_continuo
+```
+
+A segunda linha precisa mostrar o serviço.
+
+**Durante todo o ensaio:**
+- mantenha o Ollama.app aberto: a porta 11434, que a fábrica usa, só funciona com ele aberto;
+- não atravesse a madrugada. O trf6 usa o Ollama às 3h nos dias úteis (`com.trf6.relatorio_preparo`) e às 4h todo dia (`com.trf6.janela_complexo`), e esta última religa a leitura contínua quando termina;
+- se o Mac reiniciar, a leitura do trf6 volta sozinha: rode de novo as duas primeiras linhas;
+- o vigia do trf6 (8h30, 12h, 18h e 23h30) vai avisar que a leitura está desligada. É esperado.
+
+**Se o porteiro responder 1 ("não cabe"):** outro projeto está com um modelo na memória. Rode `porteiro status` e veja qual é. Se for o `gemma4:12b-mlx`, repita as duas primeiras linhas. Se for outro, espere o projeto dele terminar ou leve o caso para a conversa do projeto. O `avancar` também espera sozinho até 15 minutos, consultando o porteiro a cada minuto; se a peça continuar esperando (`esperando:` no fim), rode `python -m fabrica avancar` de novo mais tarde: ela continua de onde parou.
 
 **Se o modelo não aparecer ou o porteiro não responder, não comece o ensaio.** Sem o modelo local, os embargos (a peça de risco alto) ficam esperando e o ensaio não fecha. Leve o caso para a conversa do projeto.
 
@@ -138,9 +156,11 @@ Qualquer uma dessas coisas invalida o ensaio.
 
 O reinício não zera a contagem dos 7 dias de espera, que corre desde a primeira queda naquela peça. Se o modelo não voltar, pare e leve o caso para a conversa do projeto.
 
-### 4.2 Se o modelo local responder errado duas vezes nos embargos
+### 4.2 Se o modelo local responder errado duas vezes
 
-Se o `avancar` passar a mostrar sempre `esperando:` com a peça dos embargos, com o modelo local funcionando, ele respondeu fora do formato duas vezes. Esse ensaio acabou: pare e leve o caso para a conversa do projeto. Não adianta repetir o `avancar`.
+Nada a fazer. A peça segue sem ele no mesmo `avancar`: nos embargos vale a resposta do Opus; na inicial, o Opus responde os itens do modelo local; na manifestação, fica a do Haiku. O fechamento do ensaio mostra o aviso "resposta do conferente local fora do formato", e isso, sozinho, não reprova o ensaio. O relatório registra a ocorrência com a causa `local_fora_do_formato`.
+
+Se o `avancar` mostrar `esperando:` com a peça dos embargos, o caso é outro: o modelo local caiu ou não coube na memória (1.2 e 4.1).
 
 ## 5. Custo e limites
 

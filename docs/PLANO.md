@@ -79,7 +79,7 @@ Decisões de escopo, tomadas e fechadas.
 | Linguagem | Python 3.12, pacote `fabrica`, ponto de entrada `python -m fabrica <comando>` |
 | Banco | Não há. Arquivos JSON e Markdown em `saida/`, com gravação atômica, nada sobrescrito nem apagado |
 | Contratos de dados | Pydantic 2, modelos estritos em `fabrica/comum/formatos.py` (`extra="forbid"` e modo estrito), validados ao gravar e ao ler; os mesmos modelos geram o esquema das respostas estruturadas |
-| Inferência / serviços externos | API da Claude (Opus 5.5, Sonnet 5.5 e Haiku 5.5), uma chamada por vez, em dois passos (gravar pedido, coletar resposta), saída estruturada por `output_config.format`, esforço e teto de saída por tarefa. Modelo local `gemma3:27b` no Ollama, porta 11434, sempre com `num_ctx` explícito (16.384 no MVP; 32.768 se o ensaio pedir), consultando o `porteiro` antes de cada uso. Só três arquivos falam com fora: `api_claude.py`, `modelo_local.py` e `arquivos.py` |
+| Inferência / serviços externos | API da Claude (Opus 5.5, Sonnet 5.5 e Haiku 5.5), uma chamada por vez, em dois passos (gravar pedido, coletar resposta), saída estruturada por `output_config.format`, esforço e teto de saída por tarefa. Modelo local `gemma4:26b-mlx` no Ollama, porta 11434, sempre com `num_ctx` explícito (16.384 no MVP; 32.768 se o ensaio pedir), consultando o `porteiro` antes de cada uso. Só três arquivos falam com fora: `api_claude.py`, `modelo_local.py` e `arquivos.py` |
 | Interface | Linha de comando. `fichas`, `avancar`, `revisar` e `revisar --resumo`, mais um comando por fluxo. Nenhuma porta aberta |
 | Agendamento | Não existe. Toda execução é disparada pelo responsável |
 | Testes, tipagem e lint | `pytest` em `testes/`; `mypy` em `fabrica/`; `ruff` para lint e formatação. Gate único: `scripts/verificar.sh` |
@@ -101,7 +101,7 @@ Decisões de escopo, tomadas e fechadas.
 | Conferência do risco alto e desempate | Opus | Baixo | 8 mil tokens | Barreira a mais no risco alto e juiz das discordâncias |
 | Cópia com erro | Opus | Médio | 8 mil tokens | Erro sutil e convincente exige o modelo mais forte |
 | Verificação da cópia | Sonnet | Médio | 8 mil tokens | Quem verifica não pode criar o erro nem ser conferente avaliado |
-| Itens de coerência, peças anteriores e texto genérico | `gemma3:27b` local | — | — | Conferente de outra família que não a do Claude, sem custo de API |
+| Itens de coerência, peças anteriores e texto genérico | `gemma4:26b-mlx` local | — | — | Conferente de outra família que não a do Claude, sem custo de API |
 
 Os níveis seguem a seção 8.2 do plano. O roteamento fica declarado em `config/config.toml`, nunca no código.
 
@@ -124,7 +124,7 @@ A fase 1 é o acréscimo do método de trabalho. Estas fases não são as do pla
 **Conclui quando:** `scripts/verificar.sh` sai verde; `test_entrega.py` mostra que `entregar.sh` recusa commit com gate vermelho e com arquivo fora do manifesto, e que a trava bloqueia git de escrita digitado; o primeiro commit foi feito por `entregar.sh`.
 
 ### Fase 2 — Configuração do MVP travada
-`config/config.toml` e `config/gasto.toml` com todos os valores da ARQUITETURA 2.1: modelos, preços e data da conferência; esforço e teto de saída por tarefa; alerta de US$ 30 e corte de US$ 100; 10 peças por tipo; 5 cópias por peça boa (4 do Opus e 1 por programa) e a regra do plano B; limite de semelhança 0,85; `gemma3:27b` com etiqueta, digest e `num_ctx` 16.384; janela da conferência local; salário mínimo de 2026 com o decreto; data da conferência dos DDDs; modo de chamada uma a uma.
+`config/config.toml` e `config/gasto.toml` com todos os valores da ARQUITETURA 2.1: modelos, preços e data da conferência; esforço e teto de saída por tarefa; alerta de US$ 30 e corte de US$ 100; 10 peças por tipo; 5 cópias por peça boa (4 do Opus e 1 por programa) e a regra do plano B; limite de semelhança 0,85; `gemma4:26b-mlx` com etiqueta, digest e `num_ctx` 16.384; janela da conferência local; salário mínimo de 2026 com o decreto; data da conferência dos DDDs; modo de chamada uma a uma.
 **Conclui quando:** os dois arquivos existem com todos esses valores e o responsável os conferiu (registro no relatório do brief). É o que impede o custo de andar sem ninguém perceber.
 
 ### Fase 3 — Base
@@ -204,7 +204,7 @@ Se o MVP passar nos critérios, o caminho é o do plano v15, com as correções 
 
 ## 5. Perfis de hardware e ambiente
 
-- **Máquina de produção:** não definida. A arquitetura não depende dela. O que a máquina precisa ter: Python 3.12 e acesso à internet para a API da Claude, com a chave da API numa variável de ambiente, nunca no repositório. O Ollama com `gemma3:27b` e o `porteiro` são desejáveis, não obrigatórios: sem eles, ou com a máquina desligada ou ocupada, a válvula de escape do modelo local decide o destino de cada peça (ARQUITETURA 5.12.4), e o relatório mede quantas peças ficaram sem o conferente local, com a ressalva "sem conferente local estável" acima de 20% das peças de risco médio e alto.
+- **Máquina de produção:** não definida. A arquitetura não depende dela. O que a máquina precisa ter: Python 3.12 e acesso à internet para a API da Claude, com a chave da API numa variável de ambiente, nunca no repositório. O Ollama com `gemma4:26b-mlx` e o `porteiro` são desejáveis, não obrigatórios: sem eles, ou com a máquina desligada ou ocupada, a válvula de escape do modelo local decide o destino de cada peça (ARQUITETURA 5.12.4), e o relatório mede quantas peças ficaram sem o conferente local, com a ressalva "sem conferente local estável" acima de 20% das peças de risco médio e alto.
 - **Janela da conferência local:** a que o responsável definir no `config.toml`, de 24 horas ou menos. O plano sugere a noite.
 - **Convivência com o Ollama:** ele pode ser compartilhado com outros projetos. A fábrica consulta o `porteiro` (`porteiro cabe <modelo> --porta 11434 --json`) antes de cada uso, segue a resposta e nunca inicia, para ou descarrega o Ollama.
 - **Máquina de desenvolvimento:** a mesma regra. Os testes não chamam a API nem o Ollama, e por isso o gate roda em qualquer máquina com Python 3.12.

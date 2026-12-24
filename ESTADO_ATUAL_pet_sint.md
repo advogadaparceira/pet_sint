@@ -2,13 +2,13 @@
 
 **Nome do arquivo:** `ESTADO_ATUAL_pet_sint.md`.
 
-**Versão:** 8 · **Data:** 2026-12-24 · **Medido em:** a data de cada linha; o gate, em 2026-12-24
+**Versão:** 9 · **Data:** 2026-12-24 · **Medido em:** a data de cada linha; o gate, em 2026-12-24
 
 Situação de hoje. Cada versão nova substitui esta; as anteriores ficam no histórico do git. Todo número vem com a data da medição. Substitui, desde o brief 030, as seções vivas de `docs/PLAN.md`, que fica no lugar só porque testes e briefs antigos o citam. O histórico dos briefs está em `CONTEXT_pet_sint.md`.
 
 ## 1. O que o software faz
 
-A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileiro, de três tipos (petição inicial em juizado especial cível, embargos de declaração e manifestação sobre aviso de recebimento negativo), com dados inventados e a marca "DOCUMENTO SINTÉTICO — FICTÍCIO". Cada peça vai da ficha à redação e à conferência por modelos (Haiku, Sonnet, Opus e o `gemma3:27b` local), e o responsável, advogado, lê às cegas a primeira versão. O MVP mede se a conferência pega erros plantados (critério central: 80%, com limite inferior de Wilson de 65%).
+A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileiro, de três tipos (petição inicial em juizado especial cível, embargos de declaração e manifestação sobre aviso de recebimento negativo), com dados inventados e a marca "DOCUMENTO SINTÉTICO — FICTÍCIO". Cada peça vai da ficha à redação e à conferência por modelos (Haiku, Sonnet, Opus e o `gemma4:26b-mlx` local), e o responsável, advogado, lê às cegas a primeira versão. O MVP mede se a conferência pega erros plantados (critério central: 80%, com limite inferior de Wilson de 65%).
 
 ## 2. O que existe
 
@@ -21,8 +21,8 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; aberta no Mac com a rodada `b01`, sem aplicar nada | 3 petições, 56 trechos na página (2026-12-03) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033 | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 68 eventos (2026-12-02) |
-| Gate | `scripts/verificar.sh` | Em uso | 1512 testes passando no Mac (2026-12-24, brief 039) |
-| Medição do modelo local, só para o responsável rodar | `scripts/medir_modelo_local.py`, `scripts/medicao_039/`; resultados em `saida/medicoes/` (fora do git) | Construída no brief 039; ainda não rodada | — |
+| Gate | `scripts/verificar.sh` | Em uso | 1642 testes passando no Mac (2026-12-24, brief 042) |
+| Medição do modelo local, só para o responsável rodar | `scripts/medir_modelo_local.py`, `scripts/medicao_039/`; resultados em `saida/medicoes/` (fora do git) | Rodada pelo responsável em 2026-12-24, completa | 14 de 14 chamadas; resultado na seção 2 do relatório do 039 |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
 | Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
@@ -33,11 +33,11 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | O quê | Brief | Situação |
 |---|---|---|
-| Medição do `gemma4:26b-mlx` no conferente local | 039 | Programa entregue em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; espera o responsável rodar a medição |
-| Página, banco de exemplos, catálogo, origem e documentos | 043 | Escrito em 2026-12-24; não executado; roda depois do 042 |
+| Medição do `gemma4:26b-mlx` no conferente local | 039 | Medido em 2026-12-24; a conclusão de viabilidade, da mesma data, aprova a troca |
+| Página, banco de exemplos, catálogo, origem e documentos | 043 | Escrito em 2026-12-24; não executado; é o próximo |
 | Correções para integrar o `base-032` | 041 | Integrado ao `main` em 2026-12-24 (`0d4f6b7`) |
 | Auditoria do ramo `base-032` | 040 | Feita em 2026-12-23: integra depois das nove correções do 041; os outros defeitos ficaram no 042 e no 043 |
-| O que afeta o ensaio: comparação, envio, leitura integral, proteção dos pedidos e modelo local | 042 | Reescrito em 2026-12-24, com as decisões do responsável; não executado; roda depois da medição do 039 |
+| O que afeta o ensaio: comparação, envio, leitura integral, proteção dos pedidos e modelo local | 042 | Executado em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; relatório em `docs/docs/doc_042_regras_de_comparacao_e_correcoes_do_ensaio_2026-12-24.md` |
 | Base de 20 petições-modelo pelo Opus | 032 | Entregue em 2026-12-01; integrado ao `main` em 2026-12-24 |
 | Catálogo de elementos e banco de exemplos na base | 033 (versão 2) | Entregue em 2026-12-02, integrado ao `main` em 2026-12-24; espera o responsável rodar as 10 primeiras petições |
 | Variantes de elemento, com exemplos de cada uma na base | 038 | Integrado ao `main` em 2026-12-24; espera o responsável rodar `elementos --classificar-variantes --rodada b01` e, depois de ver a tabela de cobertura, `base --rodada b01 --cobrir-variantes` |
@@ -76,9 +76,9 @@ As nove correções do brief 041 (A1 a A9 do relatório do 040):
 8. "Aplicar revisão" não começa com texto não salvo, e o fim da aplicação não o apaga.
 9. Segundo pedido de tipos do mesmo elemento, com outro texto, é recusado com aviso.
 
-Próximo passo: o responsável roda a medição do 039 (roteiro no relatório `docs/docs/doc_039_medicao_do_gemma4_26b_2026-12-24.md`); a sessão do Project escreve a conclusão de viabilidade; depois, os briefs 042 e 043 e um ensaio novo.
+Próximo passo: o brief 043 e, depois dele, um ensaio novo, rodado pelo responsável com o roteiro `docs/roteiros/roteiro_ensaio_2026-11-21.md`.
 
-**O ensaio não pode começar antes disso:** o `gemma3:27b` do `config.toml` não está mais instalado no Mac (lista de modelos do Ollama, 2026-12-24).
+Em estudo, a pedido do responsável: a API escrevendo várias petições da base ao mesmo tempo (`docs/docs/relatorio_api_claude_em_paralelo_2026-12-24.md`). Se aprovado, vira o brief 044, antes do ensaio.
 
 ## 4. Parado
 
@@ -100,6 +100,13 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 - 025 · Rodada do MVP: roteiro para o responsável e leitura do relatório (Fase 13) · não iniciado · — · —
 
 ## 5. Decisões em vigor
+
+Decisões do responsável de 2026-12-24, aplicadas pelo brief 042:
+
+1. **O conferente local passa a ser o `gemma4:26b-mlx`**, com janela de 32.768 tokens e raciocínio desligado. O qwen não volta.
+2. **Duas respostas do conferente local fora do formato não fazem a peça esperar**: risco baixo segue com o Haiku; no médio, o Opus responde na hora; no alto, vale a resposta do Opus. A peça conta entre as que ficaram sem conferente local. Isso, sozinho, não reprova o ensaio.
+3. **Se o `gemma4` reprovar peças boas demais.** A medida: das peças que o responsável considerou boas e que o conferente local respondeu, quantas ele reprovou em pelo menos um item, na primeira versão. O limite é 10%. Acima dele, primeiro se ajusta a instrução e se mede de novo com o programa do 039; se não resolver, o conferente local só aponta dúvida e os conferentes pagos decidem, por outro brief, que mexe no Anexo B.3.
+4. **Onde sai essa conta:** o relatório da rodada ainda não a mostra. Por enquanto, sai dos arquivos `_local.json` e dos vereditos do responsável. O ensaio tem só três peças e não serve para medir os 10%.
 
 Decisões do responsável de 2026-12-01, aplicadas pelo brief 032:
 
@@ -171,7 +178,7 @@ Decisões do responsável de 2026-12-03 sobre as pendências do brief 035:
 Decisões anteriores:
 
 
-- O modelo local continua o `gemma3:27b`, na porta 11434; ocupa cerca de 22 GB num teto de 26 GB, e o porteiro diz a cada `avancar` se cabe (2026-11-28, brief 030, decisão 1).
+- O modelo local fica na porta 11434; ocupa cerca de 22 GB num teto de 26 GB, e o porteiro diz a cada `avancar` se cabe (2026-11-28, brief 030, decisão 1; modelo trocado pelo brief 042).
 - Recusa da API (`stop_reason: refusal`): não se faz o segundo pedido igual; a peça vai direto ao destino de §5.12.8, com a causa "recusa" registrada (2026-11-28, brief 030, decisão 4).
 - Documentos do desenvolvimento mudam direto, sem brief, num commit só de documentos; código só por brief; na entrega de um brief, dois commits (2026-11-28, brief 030, decisão 5).
 - O ambiente do Python é do `uv`, com `uv.lock`; `uv sync` recria o `.venv` (2026-11-28, brief 030, decisão 6).
@@ -229,7 +236,8 @@ As regras do executor estão em `AGENTS_pet_sint.md`. Exceções ao padrão comu
 
 Pendências de Sidarta Borges abertas pelos briefs 032 e 033 (2026-12-02):
 
-- **Rodar a medição do modelo local** (brief 039, 2026-12-24), pelo roteiro do relatório.
+- **Decidir sobre a base em paralelo** (2026-12-24): trocar ou não a decisão 11 de 2026-12-02, pelo relatório `docs/docs/relatorio_api_claude_em_paralelo_2026-12-24.md`.
+- **Atualizar os mapas de outros repositórios** (`llm_offline_por_projeto.md` e o mapa de portas do porteiro): pet_sint, `gemma4:26b-mlx`, porta 11434.
 - Integração do `base-032`: feita em 2026-12-24 (`0d4f6b7`). Depois dela, rodar `python -m fabrica base --rodada b01 --casos B01,B03,B11` (cerca de US$ 1,50); se os três saírem bem, as 10 petições da decisão 12 (US$ 6 a 9); ler as versões limpas, reprovar com `--reprovar` as que não servirem e só então rodar os outros 10 casos. Roteiro no relatório do 033, que substitui o do 032.
 
 Pendências de Sidarta Borges, como estavam em `docs/PLAN.md`:

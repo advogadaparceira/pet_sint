@@ -48,10 +48,10 @@ uv sync
 
 O modelo local roda no Ollama, que pode ser compartilhado com outros projetos. A regra, copiada do plano:
 
-- antes de usar o modelo local, a fábrica consulta o `porteiro` pelo comando completo, com os dois caminhos do `config.toml` (brief 030): `/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe gemma3:27b --porta 11434 --json`;
+- antes de usar o modelo local, a fábrica consulta o `porteiro` pelo comando completo, com os dois caminhos do `config.toml` (brief 030): `/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe gemma4:26b-mlx --porta 11434 --json`;
 - consulta uma vez por `avancar`, na primeira conferência local, e reusa a resposta nas peças seguintes do mesmo comando;
 - lê a resposta pelo campo `codigo_de_saida` do JSON: 0 roda; 1 espera 60 segundos e consulta de novo, por até 15 minutos; 2 e 3 deixam o modelo local indisponível. JSON ilegível, porteiro ausente ou sem resposta em 30 segundos contam como 3, com ocorrência registrada;
-- confere, na lista de modelos do Ollama, que o digest do `gemma3:27b` é o do `config.toml`;
+- confere, na lista de modelos do Ollama, que o digest do `gemma4:26b-mlx` é o do `config.toml`;
 - se o modelo local ficar indisponível, vale a válvula de escape (`docs/ARQUITETURA.md`, seção 5.12.4);
 - a fábrica **nunca** inicia, para, reinicia ou descarrega o Ollama nem um modelo dele.
 
