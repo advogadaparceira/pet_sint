@@ -37,6 +37,7 @@ from testes.test_modelo_local import (
     pedido,
     preparar,
     resposta_ollama,
+    tags_do_config,
 )
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -68,7 +69,7 @@ def _local_de_verdade(raiz: Path, executar: Any = None, tags: Any = None) -> Amb
         amb.arquivos,
         amb.registro,
         enviar=amb.ollama,
-        tags=tags or (lambda url: {"models": [{"name": ETIQUETA, "digest": "sha256:abc"}]}),
+        tags=tags or tags_do_config(amb.config),
         dormir=amb.esperas.append,
         **opcoes,
     )
@@ -168,11 +169,11 @@ def test_porteiro_tempo_limite_vale_3(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 # ---------------------------------------------------------------------------
-# 3. Uma consulta por comando
+# 3. Uma consulta por carga do modelo (brief 043; era uma por comando)
 # ---------------------------------------------------------------------------
 
 
-def test_porteiro_consultado_uma_vez_por_avancar(integ: Integracao) -> None:
+def test_porteiro_consultado_uma_vez_por_carga(integ: Integracao) -> None:
     preparar_e_abrir_ensaio(integ)
     contagem = {"n": 0}
     original = integ.local.executar
@@ -184,16 +185,16 @@ def test_porteiro_consultado_uma_vez_por_avancar(integ: Integracao) -> None:
     integ.servicos.modelo_local._executar = contar
     por_avancar: list[int] = []
     for vez in range(30):
-        # No primeiro avancar o porteiro diz que não cabe: as peças médias e altas esperam
-        # e o avancar seguinte precisa consultar de novo.
-        integ.local.disponivel = vez > 0
+        # No primeiro avancar o porteiro diz que não cabe até o fim da espera (16 consultas):
+        # as peças médias e altas esperam, e o avancar seguinte precisa consultar de novo.
+        integ.local.nao_cabe = vez == 0
+        integ.local.na_memoria = False  # entre um comando e outro, o modelo saiu da memória
         antes = contagem["n"]
         assert integ.executar("avancar") == 0
         por_avancar.append(contagem["n"] - antes)
     assert integ.local.envios >= 2  # houve mais de uma conferência local
-    assert max(por_avancar) == 1
-    assert sum(por_avancar) >= 2  # cada avancar novo consulta de novo
-    # No mesmo processo, duas conferências seguidas consultam uma vez só.
+    assert por_avancar[0] == 16 and max(por_avancar[1:]) == 1
+    # Duas conferências seguidas, com o modelo na memória, consultam uma vez só.
     amb = Ambiente(
         _pasta(integ.raiz.parent, "unidade"),
         Porteiro([0, 0]),
@@ -202,7 +203,7 @@ def test_porteiro_consultado_uma_vez_por_avancar(integ: Integracao) -> None:
     amb.local.conferir(pedido())
     amb.local.conferir(pedido().model_copy(update={"nome": "outro_v1_conferente_local_t1"}))
     assert len(amb.porteiro.comandos) == 1
-    amb.local.nova_consulta()
+    amb.ollama.na_memoria = False
     amb.local.conferir(pedido().model_copy(update={"nome": "mais_v1_conferente_local_t1"}))
     assert len(amb.porteiro.comandos) == 2
 
@@ -225,9 +226,9 @@ def test_digest_diferente_deixa_indisponivel(tmp_path: Path, modelos: Any) -> No
     def tags(url: str) -> dict[str, Any]:
         if isinstance(modelos, Exception):
             raise modelos
-        return {"models": modelos}
+        return {"models": [] if url.endswith("/api/ps") else modelos}
 
-    amb = _local_de_verdade(preparar(tmp_path), executar=Porteiro([0, 0]), tags=tags)
+    amb = _local_de_verdade(preparar(tmp_path), executar=Porteiro([0]), tags=tags)
     for nome in ("a_v1_conferente_local_t1", "b_v1_conferente_local_t1"):
         resultado = amb.local.conferir(pedido().model_copy(update={"nome": nome}))
         assert (resultado.resultado, resultado.causa) == ("indisponivel", "falha")
@@ -244,10 +245,10 @@ def test_digest_igual_segue(tmp_path: Path) -> None:
         urls.append(url)
         return {"models": [{"name": ETIQUETA, "digest": "abc"}]}  # sem o prefixo sha256:
 
-    amb = _local_de_verdade(preparar(tmp_path), executar=Porteiro([0]), tags=tags)
+    amb = _local_de_verdade(preparar(tmp_path), executar=Porteiro([]), tags=tags)
     resultado = amb.local.conferir(pedido())
     assert (resultado.resultado, resultado.situacao) == ("rodou", "ok")
-    assert urls == ["http://localhost:11434/api/tags"]
+    assert urls == ["http://localhost:11434/api/ps", "http://localhost:11434/api/tags"]
 
 
 # ---------------------------------------------------------------------------

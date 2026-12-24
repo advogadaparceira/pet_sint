@@ -9,9 +9,16 @@ import pytest
 
 from fabrica.comum import arquivos as modulo
 from fabrica.comum.arquivos import Arquivos, ErroArquivo
-from fabrica.comum.formatos import Rodada, Rodadas, Tokens
+from fabrica.comum.formatos import (
+    ComplementoCatalogo,
+    LiberacaoElemento,
+    Rodada,
+    Rodadas,
+    Tokens,
+)
 
 UTC = datetime.UTC
+COMPLEMENTO = "saida/elementos/complemento.json"
 
 
 def relogio_fixo() -> datetime.datetime:
@@ -192,3 +199,24 @@ def test_impressao_do_codigo_pelo_git(tmp_path: Path) -> None:
     (tmp_path / "config").mkdir()
     (tmp_path / "config/novo.toml").write_text("")
     assert arq.mudanca_pendente()
+
+
+def test_complemento_regravado_com_copia_anterior(arq: Arquivos, tmp_path: Path) -> None:
+    """Brief 043, A24 (ADR 003)."""
+    vazio = ComplementoCatalogo(versao_catalogo="7", liberacoes=[], elementos_novos=[])
+    data = datetime.datetime(2026, 12, 24, tzinfo=datetime.UTC)
+    li = {"tipo": "peticao_inicial_jec", "bloco": "fatos", "codigo": "C15", "sugestao": "S0001"}
+    com_uma = vazio.model_copy(
+        update={"liberacoes": [LiberacaoElemento.model_validate({**li, "data": data})]}
+    )
+    arq.regravar_complemento(vazio)
+    arq.regravar_complemento(com_uma)
+    arq.regravar_complemento(vazio)
+    assert arq.ler_json(COMPLEMENTO, ComplementoCatalogo) == vazio
+    copias = sorted((tmp_path / "saida/elementos/.historico").glob("complemento_*.json"))
+    assert [ComplementoCatalogo.model_validate_json(c.read_text("utf-8")) for c in copias] == [
+        vazio,
+        com_uma,
+    ]
+    with pytest.raises(ErroArquivo):  # fora do caminho próprio, continua proibido
+        arq.gravar_json(COMPLEMENTO, vazio)

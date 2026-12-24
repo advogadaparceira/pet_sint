@@ -337,18 +337,23 @@ class LocalFalso:
 
     def __init__(self) -> None:
         self.disponivel = True
+        self.nao_cabe = False
+        self.na_memoria = False  # brief 043: o que o `/api/ps` falso mostra
         self.falha = False
         self.respostas: dict[str, dict[str, str]] = {}
         self.envios = 0
 
     def executar(self, comando: Any) -> str:
         # Brief 030: o porteiro responde em JSON, pelo campo `codigo_de_saida`.
+        if self.nao_cabe:
+            return json.dumps({"codigo_de_saida": 1})
         return json.dumps({"codigo_de_saida": PORTEIRO_CABE if self.disponivel else 2})
 
     def enviar(self, url: str, corpo: dict[str, Any]) -> dict[str, Any]:
         self.envios += 1
         if self.falha:
             raise ConnectionError("o modelo caiu antes de responder")
+        self.na_memoria = True
         texto = corpo["messages"][0]["content"]
         tipo = tipo_no_texto([texto]) or ""
         trocas = self.respostas.get(tipo, {})
@@ -385,7 +390,7 @@ class Integracao:
                 enviar=self.local.enviar,
                 relogio=self.relogio,
                 dormir=lambda segundos: None,
-                tags=tags_do_config(lida),
+                tags=tags_do_config(lida, lambda: self.local.na_memoria),
             ),
             arquivos=arquivos,
             config=lida,

@@ -124,6 +124,11 @@ class Servicos:
     modo_teste: bool
 
 
+def passou_do_alerta(servicos: Servicos) -> bool:
+    """O gasto passou do alerta do gasto.toml (ARQUITETURA 5.12.5); quem gasta avisa."""
+    return servicos.gasto.total_gasto() > servicos.gasto.alerta_milionesimos
+
+
 class Etapa(Protocol):
     """Interface fixa das etapas (registro de decisão 002, item 3)."""
 
@@ -557,5 +562,5 @@ def avancar(
             if resultado in ("esperar", "pausa"):
                 resumo.esperando.append(atual.peca.nome_versao)
                 break
-    resumo.alerta_de_gasto = servicos.gasto.total_gasto() > servicos.gasto.alerta_milionesimos
+    resumo.alerta_de_gasto = passou_do_alerta(servicos)
     return resumo

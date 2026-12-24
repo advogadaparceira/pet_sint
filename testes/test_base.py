@@ -18,7 +18,7 @@ import anthropic
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import base, elementos, revisao_trechos
+from fabrica import base, elementos, revisao_trechos, sugestao_elemento, variantes
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude
 from fabrica.comum.arquivos import Arquivos
@@ -27,6 +27,7 @@ from fabrica.comum.formatos import (
     CasoBase,
     CasosBase,
     CatalogoTipos,
+    ConfigBanco,
     FichaEscolha,
     OferecidosBase,
     Pedido,
@@ -35,6 +36,7 @@ from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.estado import Servicos
+from testes import apoio_config
 from testes.apoio_api import ComFluxo, textos_do_envio
 from testes.test_api_claude import erro_rede, mensagem
 
@@ -49,7 +51,8 @@ FATOS = (
     "com rito da Lei 9.099/1995."
 )
 PETICAO_OK = (
-    "## Endereçamento\n\n<!-- elemento: C01 -->\n[JUÍZO] da [COMARCA/UF]\n\n"
+    "## Endereçamento\n\n<!-- elemento: C01 -->\n"
+    "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
     "## Qualificação das Partes\n\n<!-- elemento: C03 -->\n"
     "[NOME DA PARTE AUTORA], [QUALIFICAÇÃO DA PARTE AUTORA], contra [NOME DA PARTE RÉ].\n\n"
     "<!-- elemento: C04 -->\nPor seu advogado, procuração anexa.\n\n"
@@ -62,7 +65,8 @@ PETICAO_OK = (
     "[NOME DO ADVOGADO] — [OAB/UF Nº]\n"
 )
 PETICAO_EMBARGOS = (
-    "## Endereçamento\n\n<!-- elemento: C01 -->\n[JUÍZO] da [COMARCA/UF]\n\n"
+    "## Endereçamento\n\n<!-- elemento: C01 -->\n"
+    "AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
     "## Identificação do Processo e das Partes\n\n<!-- elemento: C02 -->\n"
     "Processo [NÚMERO DO PROCESSO].\n\n<!-- elemento: C03 -->\n"
     "[NOME DA PARTE AUTORA], já qualificada.\n\n<!-- elemento: C04 -->\n"
@@ -75,7 +79,8 @@ PETICAO_EMBARGOS = (
     "## Encerramento\n\n<!-- elemento: C08 -->\n[LOCAL], [DATA]\n"
 )
 PETICAO_AR = (
-    "## Endereçamento\n\n<!-- elemento: C01 -->\n[JUÍZO] da [COMARCA/UF]\n\n"
+    "## Endereçamento\n\n<!-- elemento: C01 -->\n"
+    "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
     "## Identificação do Processo e das Partes\n\n<!-- elemento: C02 -->\n"
     "Processo [NÚMERO DO PROCESSO].\n\n<!-- elemento: C03 -->\n"
     "[NOME DA PARTE AUTORA], já qualificada.\n\n<!-- elemento: C04 -->\n"
@@ -342,10 +347,13 @@ class Relogio:
 
 
 class Ambiente:
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, **numeros: int) -> None:
+        """`numeros` (brief 043): chave do config de teste → o valor posto no lugar."""
         self.raiz = tmp_path / "repo"
         for pasta in ("dados", "instrucoes", "config"):
             shutil.copytree(RAIZ / pasta, self.raiz / pasta)
+        for chave, valor in numeros.items():
+            apoio_config.trocar_numero(self.raiz / "config", chave, valor)
         self.api = ApiDeTeste()
         relogio = Relogio()
         arquivos = Arquivos(self.raiz, relogio=relogio)
@@ -368,6 +376,10 @@ class Ambiente:
     @property
     def arquivos(self) -> Arquivos:
         return self.servicos.arquivos
+
+    @property
+    def numeros(self) -> ConfigBanco:
+        return self.servicos.config.geral.banco
 
     def rodar(self, casos: list[str] | None = None) -> base.Execucao:
         return base.rodar(RODADA, casos, self.servicos)
@@ -734,7 +746,7 @@ def test_casos_base_validos() -> None:
 
 def test_campos_padrao_validos() -> None:
     lidos = base.ler_campos(Arquivos(RAIZ))
-    assert "[NOME DA PARTE AUTORA]" in lidos.campos and len(lidos.campos) == 15
+    assert "[NOME DA PARTE AUTORA]" in lidos.campos and len(lidos.campos) == 16
     assert lidos.prefixo_livre == ["[DATA DE ", "[NOVO ENDEREÇO DA PARTE RÉ]"]
 
 
@@ -788,7 +800,7 @@ def _reprovar_o_c11_da_b01(amb: Ambiente) -> None:
         amb.arquivos, RODADA, "B01", C11_B01, "reprovo", "Erro jurídico.", ""
     )
     revisao_trechos.aplicar(RODADA, amb.servicos)
-    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido(2)
 
 
 def _redacoes(amb: Ambiente, desde: int = 0) -> list[str]:
@@ -895,7 +907,142 @@ def test_pedido_novo_continua_valendo_se_o_trecho_volta(amb: Ambiente) -> None:
     assert base.rodar("b02", ["B03"], amb.servicos).parada == "pausa"  # já redigida
     revisao_trechos.salvar_decisao(amb.arquivos, RODADA, "B01", C11_B01, "aprovo", "", "")
     revisao_trechos.aplicar(RODADA, amb.servicos)
-    assert elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+    assert elementos.Banco(amb.arquivos).historico(C11_B01).oferecido(2)
     enviados = len(amb.api.enviados)
     assert base.rodar("b02", ["B03"], amb.servicos).desfechos["B03"].situacao == "aprovada"
     assert _redacoes(amb, enviados) == []  # o primeiro pedido não volta a valer
+
+
+# Brief 043 ----------------------------------------------------------------
+
+
+# A22
+
+
+def test_ordem_ao_modelo_so_nas_instrucoes(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B17"])
+    amb.api.classificacoes.append(texto({**CLASSIFICACAO_PADRAO, "tipo": "pergunta_ao_conferente"}))
+    _reprovar_o_c11_da_b01(amb)
+    amb.api.conferencias.append(malformada())
+    amb.rodar(["B02", "B11"])
+    sugestao_elemento.validar("S0001", "recusar", "Não é elemento.", amb.servicos)
+    sugestao_elemento.sugerir_rodada(RODADA, amb.servicos)
+    pedidos = [amb.pedido(Path(c).stem) for c in amb.pedidos()]
+    assert {p.tarefa for p in pedidos} >= {
+        "base_redacao",
+        "base_conferencia",
+        "sugerir_elemento",
+        "classificar_correcao",
+    }
+    for pedido in pedidos:
+        for parte in pedido.partes:
+            if parte.nome != "instrucoes":
+                for frase in ("arque a usada", "não marcar", "não repita", "cada uma é um item"):
+                    assert frase not in parte.texto, (pedido.nome, parte.nome)
+            elif pedido.tarefa != "base_redacao":
+                assert "arque a usada" not in parte.texto
+    assert any("Perguntas do revisor" in (_parte(p, "estrutura") or "") for p in pedidos)
+    redacao, conferencia_, sugerir = (
+        (amb.raiz / "instrucoes" / f"{nome}.md").read_text("utf-8")
+        for nome in ("base_redacao", "base_conferencia", "sugerir_elemento")
+    )
+    assert "marque a usada: <!-- elemento: CÓDIGO | variante: ID" in redacao
+    assert "Não marque os elementos que valem para a peça inteira" in redacao
+    assert "Cada pergunta do revisor é um item" in conferencia_
+    assert "Não repita uma sugestão recusada" in sugerir
+
+
+# A23
+
+
+def test_versoes_vem_do_config(tmp_path: Path) -> None:
+    amb = Ambiente(tmp_path, versoes=1)
+    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "x"}))
+    amb.rodar(["B01"])
+    assert amb.desfecho("B01").situacao == "descartada" and amb.desfecho("B01").versao == 1
+    assert len(amb.pedidos("*_base_redacao_t1.json")) == 1
+
+
+def test_sorteio_vem_do_config(tmp_path: Path) -> None:
+    amb = Ambiente(tmp_path, lidos_no_sorteio=1, semente_do_sorteio=7)
+    amb.rodar(["B01", "B02", "B03"])
+    secao = (amb.pasta() / "relatorio.md").read_text("utf-8").split("## Leitura opcional", 1)[1]
+    assert "semente 7" in secao
+    sorteados = re.findall(r"^- (B\d{2})", secao, re.MULTILINE)
+    assert sorteados == random.Random(7).sample(["B01", "B02", "B03"], 1)
+
+
+# A27
+
+
+def test_estimativa_da_cobertura_conta_todos_os_pedidos(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B17"])  # a de cobertura do B17 também pede sugestão de elemento
+    previstos: list[int] = []
+
+    def confirmar(chamadas: int, custo: int) -> bool:
+        previstos.append(chamadas)
+        assert custo > 0
+        return True
+
+    ruim = conferencia(reprovar={"coerencia": "x"})
+    amb.api.redacoes += [malformada(), redacao_do_tipo(), malformada()]
+    amb.api.conferencias += [malformada(), ruim, malformada()]
+    amb.api.sugestoes += [malformada()]
+    enviados = len(amb.api.enviados)
+    base.cobrir_variantes(RODADA, amb.servicos, confirmar)
+    assert 0 < len(amb.api.enviados) - enviados <= previstos[0]
+
+
+# A33
+
+
+def test_cobertura_diz_que_ha_variante_aprovada_depois(
+    amb: Ambiente, capsys: pytest.CaptureFixture[str]
+) -> None:
+    amb.rodar(["B01"])
+    argumentos = ["base", "--rodada", RODADA, "--cobrir-variantes"]
+    assert principal.executar(argumentos, amb.servicos, lambda p: "s") == 0
+    capsys.readouterr()
+    assert principal.executar(argumentos, amb.servicos, lambda p: "s") == 0
+    assert "rodada nova" not in capsys.readouterr().out
+    variantes.pedir("C11", "", RODADA, "B01", C11_B01, amb.servicos)
+    variantes.propor_pendentes(amb.servicos)
+    variantes.validar("V0001", "aprovar", "", amb.servicos)
+    enviados = len(amb.api.enviados)
+    assert principal.executar(argumentos, amb.servicos, lambda p: "s") == 0
+    saida = capsys.readouterr().out
+    assert "aprovada depois" in saida and "rodada nova" in saida and "C11-um" in saida
+    assert len(amb.api.enviados) == enviados
+
+
+# A34
+
+
+def test_relatorio_mostra_o_motivo_inteiro(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B02"])
+    base.reprovar(RODADA, "B01", "Primeira linha.\nSegunda linha.\n- Terceira.", amb.servicos)
+    amb.rodar(["B01"])
+    relatorio = (amb.pasta() / "relatorio_2.md").read_text("utf-8")
+    secao = relatorio.split("## Reprovadas pelo responsável", 1)[1].split("\n## ", 1)[0]
+    assert "- B01: Primeira linha.\n  Segunda linha.\n  - Terceira." in secao
+    assert "Exemplos retirados" not in secao
+
+
+# A35
+
+
+def test_trocas_de_variante_no_relatorio(amb: Ambiente) -> None:
+    dados = resposta_redacao(variante="C04-especiais")
+    dados["trocas_de_variante"] = [
+        {
+            "codigo": "C04",
+            "pedida": "C04-gerais",
+            "usada": "C04-especiais",
+            "motivo": "O caso pede levantamento.",
+        }
+    ]
+    amb.api.redacoes.append(texto(dados))
+    amb.rodar(["B01"])
+    relatorio = (amb.pasta() / "relatorio.md").read_text("utf-8")
+    secao = relatorio.split("## Trocas de variante", 1)[1].split("\n## ", 1)[0]
+    assert "- B01, C04: pedida C04-gerais, usada C04-especiais: O caso pede levantamento." in secao

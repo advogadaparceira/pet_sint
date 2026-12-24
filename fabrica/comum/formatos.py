@@ -172,6 +172,7 @@ AmostraDescartada = Literal["erro_existe", "erro_nao_existe"]
 TipoCartao = Literal[
     "revisao", "ensaio", "amostra_copias", "amostra_descartadas", "leitura_publicacao"
 ]
+VersaoCatalogo = Annotated[str, Field(pattern=r"^[1-9]\d*$")]  # brief 043
 EstadoRodada = Literal["aberta", "parada", "encerrada", "invalida"]
 TipoOcorrencia = Literal["pausa", "parada", "intervencao", "contexto"]
 ResultadoLocal = Literal["rodou", "esperou_e_rodou", "indisponivel"]
@@ -1366,6 +1367,15 @@ class CamposPadrao(Modelo):
     prefixo_livre: list[str]
 
 
+class Enderecamentos(Modelo):
+    """`dados/base/enderecamentos.json`: a fórmula do endereçamento por tipo (brief 043)."""
+
+    versao: str
+    origem: str
+    codigo: CodigoElemento
+    formulas: dict[NomeCurto, str]
+
+
 class RecusaExemplo(Modelo):
     """Exemplo do banco recusado pelo redator, com o motivo (brief 033)."""
 
@@ -1428,7 +1438,7 @@ class FichaEscolha(Modelo):
     versao_aprovada: int
     rodada: str
     elementos: list[str]  # brief 033: códigos na ordem da primeira aparição
-    versao_catalogo: Literal["7"]
+    versao_catalogo: VersaoCatalogo
 
 
 class ResultadoProgramaBase(Modelo):
@@ -1454,6 +1464,7 @@ class DesfechoBase(Modelo):
 
 CodigoElemento = Annotated[str, Field(pattern=r"^[CDEGHIJK]\d{2}$")]
 PesoElemento = Literal["ALTO", "MEDIO", "BAIXO"]
+OrigemExemplo = Literal["ia_forte", "pessoa"]  # brief 043, G5
 EventoBanco = Literal[
     "criado",
     "usado",
@@ -1467,7 +1478,11 @@ EventoBanco = Literal[
     "atribuicao_desfeita",  # brief 037: o responsável desfez a validação
     "variante_atribuida",  # brief 038: a classificação da parte já escrita (item = variante)
     "variante_corrigida_pelo_responsavel",  # brief 038: troca na página (item = variante)
+    # Brief 043: a classificação disse que nenhuma variante serve (item = as oferecidas).
+    "nenhuma_variante",
     "decisao_desfeita",  # brief 041: o responsável desfez uma decisão já aplicada
+    # Brief 043: o endereçamento diferente da fórmula do tipo sai do banco.
+    "fora_da_formula",
 ]
 
 
@@ -1490,7 +1505,11 @@ class ElementoCatalogo(Modelo):
 
 
 class CatalogoElementos(Modelo):
-    versao: Literal["7"]
+    versao: VersaoCatalogo
+    # Brief 043, G8: obrigatórios em toda importação e consolidação; o catálogo v7, já
+    # aprovado, não os tem e não é reescrito.
+    data: datetime.date | None = None
+    dono: str | None = None
     elementos: list[ElementoCatalogo]
 
 
@@ -1502,7 +1521,7 @@ class MapaTipo(Modelo):
 
 
 class MapaTipos(Modelo):
-    versao_catalogo: Literal["7"]
+    versao_catalogo: VersaoCatalogo
     tipos: list[MapaTipo]
 
 
@@ -1521,11 +1540,14 @@ class ExemploElemento(Modelo):
     caso: IdCaso
     versao_aprovada: int
     pai: str | None
-    versao_catalogo: Literal["7"]
+    versao_catalogo: VersaoCatalogo
     criado_em: datetime.datetime
     # Brief 038: a variante do marcador, quando o elemento tem variantes. Com valor
     # padrão: os exemplos gravados antes do brief continuam válidos.
     variante: str | None = None
+    # Brief 043 (G5): quem escreveu o texto. Ausente nos exemplos gravados antes do brief
+    # ("não registrada"); obrigatória ao gravar (`Banco.gravar_exemplo`).
+    origem: OrigemExemplo | None = None
 
 
 class EventoExemplo(Modelo):
@@ -1602,12 +1624,16 @@ class PeticaoARefazer(Modelo):
 
 
 class PeticaoRefeita(Modelo):
-    """Uma linha de `saida/correcoes/refeitas.jsonl`: a nova foi aprovada e baixa a lista."""
+    """Uma linha de `saida/correcoes/refeitas.jsonl`: a nova foi aprovada e baixa a lista.
+
+    `versao` (brief 043): a petição não foi refeita, mas consertada na própria rodada; é a
+    versão dela que já não viola nenhuma correção."""
 
     rodada_origem: str
     caso: IdCaso
     rodada_nova: str
     quando: datetime.datetime
+    versao: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1629,8 +1655,10 @@ class OrigemVersao(Modelo):
     caso: IdCaso
     rodada: str
     numero: Annotated[int, Field(ge=2)]
-    origem: Literal["versao_correta", "correcao"]
-    # Id da correção (K0001) ou do exemplo da versão correta que provocou a troca.
+    # Brief 043: `enderecamento` é a troca pela fórmula do tipo, sem IA.
+    origem: Literal["versao_correta", "correcao", "enderecamento"]
+    # Id da correção (K0001) ou do exemplo da versão correta que provocou a troca; na
+    # troca do endereçamento, o do exemplo com a fórmula.
     causa: str
     parte: Annotated[int, Field(ge=1)]  # a posição da parte na petição
     trecho_antigo: str
@@ -1640,6 +1668,10 @@ class OrigemVersao(Modelo):
     justificativa: str
     avisos: list[str]  # o que o programa achou na petição nova
     data: datetime.datetime
+    # Brief 043: o motivo e a correção da reprovação que trouxe a versão correta, para a
+    # retomada gravar o evento que faltou. Com valor padrão: as origens já gravadas valem.
+    motivo: str = ""
+    correcao: str | None = None
 
 
 class AtualizacaoTrecho(Modelo):
@@ -1653,6 +1685,20 @@ class AtualizacaoTrecho(Modelo):
     justificativa: str
     motivo: str  # por que ficou para o responsável, ou vazio
     versao: int | None  # a versão nova da petição, quando atualizou
+    quando: datetime.datetime
+
+
+class AplicacaoRevisao(Modelo):
+    """Uma linha de `saida/correcoes/aplicacoes.jsonl` (brief 043): o começo e o fim de
+    cada aplicação da revisão, com o que já havia no começo. Aplicação iniciada e não
+    concluída foi interrompida: o resultado da retomada conta desde o começo dela."""
+
+    rodada: str
+    situacao: Literal["iniciada", "concluida"]
+    eventos: int
+    correcoes: int
+    atualizacoes: int
+    gasto_milionesimos: int
     quando: datetime.datetime
 
 
@@ -1746,7 +1792,7 @@ class ElementoNovo(Modelo):
 class ComplementoCatalogo(Modelo):
     """`saida/elementos/complemento.json`: refeito dos eventos a cada validação."""
 
-    versao_catalogo: Literal["7"]
+    versao_catalogo: VersaoCatalogo
     liberacoes: list[LiberacaoElemento]
     elementos_novos: list[ElementoNovo]
 
@@ -2064,7 +2110,39 @@ class ConfigRevisao(Modelo):
     """A página de revisão (brief 036)."""
 
     porta_inicial: int
+    portas_tentadas: int
     aviso_estimativa_centavos: Centavos
+    aprovados_no_pedido: int
+
+
+class ConfigElementos(Modelo):
+    """O catálogo de elementos em uso e o mapa dele (brief 043, G8)."""
+
+    catalogo: str
+    mapa: str
+
+
+class ConfigBase(Modelo):
+    """O comando `base` (brief 043, A23)."""
+
+    versoes: int
+    semente_do_sorteio: int
+    lidos_no_sorteio: int
+
+
+class ConfigBanco(Modelo):
+    """O banco de exemplos (brief 043, A23)."""
+
+    oferecidos_por_codigo: int
+    erros_para_sair: int
+
+
+class ConfigVariantes(Modelo):
+    """A proposta de variantes (brief 043, A23)."""
+
+    trechos_na_proposta: int
+    minimo_na_proposta: int
+    maximo_na_proposta: int
 
 
 class Configuracao(Modelo):
@@ -2090,6 +2168,10 @@ class Configuracao(Modelo):
     erros: ConfigErros
     comparacao: ConfigComparacao
     revisao: ConfigRevisao  # brief 036
+    elementos: ConfigElementos  # brief 043
+    base: ConfigBase  # brief 043
+    banco: ConfigBanco  # brief 043
+    variantes: ConfigVariantes  # brief 043
 
 
 class Gasto(Modelo):

@@ -18,6 +18,7 @@ regravado, como o `rodadas.json`, sempre com a cópia do anterior guardada antes
 
 from __future__ import annotations
 
+import datetime
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -25,7 +26,7 @@ from pathlib import PurePosixPath
 
 from pydantic import ValidationError
 
-from fabrica import atualizacao, elementos, revisao_trechos
+from fabrica import atualizacao, elementos, revisao_trechos, variantes
 from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -40,6 +41,7 @@ from fabrica.comum.formatos import (
     ItemSugestao,
     LiberacaoElemento,
     MapaTipo,
+    Pedido,
     Resposta,
     RespostaSugestaoElemento,
 )
@@ -59,11 +61,11 @@ __all__ = [
 
 SUGESTOES = "saida/elementos/sugestoes.jsonl"
 COMPLEMENTO = elementos.COMPLEMENTO
-HISTORICO = "saida/elementos/.historico"
 INSTRUCAO = "instrucoes/sugerir_elemento.md"
 TAREFA = "sugerir_elemento"
 PASTA_BASE = "saida/base"
 _ID = re.compile(r"^S(\d{4})$")
+_TRECHO_PEDIDO = re.compile(r"^### Trecho sem elemento <!-- trecho: (\S+) -->$", re.MULTILINE)
 DECISOES = ("aprovar", "recusar", "desfazer")
 
 
@@ -96,6 +98,7 @@ class Sugestao:
     observacao: str = ""
     trechos: list[TrechoCoberto] = field(default_factory=list)
     validacoes: int = 0  # quantas vezes foi aprovada (eventos do banco não se repetem)
+    aprovada_em: datetime.datetime | None = None  # brief 043: a data de cada liberação
 
 
 def ler_eventos(arquivos: Arquivos) -> list[EventoSugestao]:
@@ -119,6 +122,7 @@ def estados(arquivos: Arquivos) -> dict[str, Sugestao]:
         elif e.evento == "aprovada":
             s.situacao, s.observacao = "aprovada", e.observacao
             s.validacoes += 1
+            s.aprovada_em = e.data
         elif e.evento == "recusada":
             s.situacao, s.observacao = "recusada", e.observacao
         elif e.evento == "validacao_desfeita":
@@ -134,7 +138,7 @@ def _proximo_id(arquivos: Arquivos) -> str:
 
 
 def _codigos_ocupados(arquivos: Arquivos, fora: str = "") -> set[str]:
-    """Catálogo v7, elementos novos aprovados e códigos reservados pelos pendentes."""
+    """Catálogo em uso, elementos novos aprovados e códigos reservados pelos pendentes."""
     ocupados = {e.codigo for e in elementos.ler_catalogo_gravado(arquivos).elementos}
     for s in estados(arquivos).values():
         if s.id != fora and s.acao == "criar_novo" and s.codigo and s.situacao != "recusada":
@@ -155,7 +159,8 @@ def proximo_codigo(arquivos: Arquivos, familia: str, fora: str = "") -> str:
 
 def ler_complemento(arquivos: Arquivos) -> ComplementoCatalogo:
     if not arquivos.existe(COMPLEMENTO):
-        return ComplementoCatalogo(versao_catalogo="7", liberacoes=[], elementos_novos=[])
+        versao = elementos.ler_catalogo_gravado(arquivos).versao
+        return ComplementoCatalogo(versao_catalogo=versao, liberacoes=[], elementos_novos=[])
     return arquivos.ler_json(COMPLEMENTO, ComplementoCatalogo)
 
 
@@ -181,11 +186,10 @@ def _elemento(codigo: str, ficha: FichaSugerida, id_: str) -> ElementoCatalogo:
 
 def _refazer_complemento(servicos: Servicos) -> None:
     arquivos = servicos.arquivos
-    agora = servicos.relogio()
     liberacoes: list[LiberacaoElemento] = []
     novos: list[ElementoNovo] = []
     for s in estados(arquivos).values():
-        if s.situacao != "aprovada" or not s.codigo:
+        if s.situacao != "aprovada" or not s.codigo or s.aprovada_em is None:
             continue
         liberacoes.append(
             LiberacaoElemento.model_validate(
@@ -194,7 +198,7 @@ def _refazer_complemento(servicos: Servicos) -> None:
                     "bloco": s.bloco,
                     "codigo": s.codigo,
                     "sugestao": s.id,
-                    "data": agora,
+                    "data": s.aprovada_em,
                 }
             )
         )
@@ -210,24 +214,16 @@ def _refazer_complemento(servicos: Servicos) -> None:
                         if origem
                         else ""
                     ),
-                    data=agora,
+                    data=s.aprovada_em,
                 )
             )
+    versao = elementos.ler_catalogo_gravado(arquivos).versao
     complemento = ComplementoCatalogo(
-        versao_catalogo="7", liberacoes=liberacoes, elementos_novos=novos
+        versao_catalogo=versao, liberacoes=liberacoes, elementos_novos=novos
     )
-    caminho = arquivos.raiz / COMPLEMENTO
-    if caminho.exists():  # a cópia do anterior, antes de regravar
-        carimbo = agora.astimezone().strftime("%Y-%m-%d_%H-%M-%S-%f")
-        destino = f"{HISTORICO}/complemento_{carimbo}.json"
-        numero = 1
-        while arquivos.existe(destino):
-            numero += 1
-            destino = f"{HISTORICO}/complemento_{carimbo}_{numero}.json"
-        arquivos.gravar_texto(destino, caminho.read_text(encoding="utf-8"))
-    revisao_trechos._gravar(
-        caminho, complemento.model_dump_json(indent=2) + "\n", sobrescrever=True
-    )
+    if complemento == ler_complemento(arquivos):
+        return  # brief 043: a validação repetida não regrava o que já está certo
+    arquivos.regravar_complemento(complemento)
 
 
 # ---------------------------------------------------------------------------
@@ -245,13 +241,23 @@ class TrechoSemElemento:
     depois: str  # o trecho vizinho seguinte, ou vazio
 
 
-def _cobertos(arquivos: Arquivos) -> set[str]:
-    return {
-        t.trecho
-        for s in estados(arquivos).values()
-        if s.situacao in ("pendente", "aprovada")
-        for t in s.trechos
+def _com_os_trocados(arquivos: Arquivos, trechos: Sequence[TrechoCoberto]) -> list[TrechoCoberto]:
+    """Brief 043: os trechos cobertos e os que tomaram o lugar deles em versões novas."""
+    novos = {
+        (o.rodada, o.caso, o.trecho_antigo): o.trecho_novo
+        for o in atualizacao.todas_as_origens(arquivos)
     }
+    achados = list(trechos)
+    for t in achados:  # a lista cresce com o trecho novo de cada troca
+        novo = novos.get((t.rodada, t.caso, t.trecho))
+        if novo is not None and (coberto := TrechoCoberto(t.rodada, t.caso, novo)) not in achados:
+            achados.append(coberto)
+    return achados
+
+
+def _cobertos(arquivos: Arquivos) -> set[str]:
+    vivas = [s for s in estados(arquivos).values() if s.situacao in ("pendente", "aprovada")]
+    return {t.trecho for t in _com_os_trocados(arquivos, [t for s in vivas for t in s.trechos])}
 
 
 def trechos_sem_sugestao(arquivos: Arquivos, rodada: str, caso: str) -> list[TrechoSemElemento]:
@@ -280,7 +286,7 @@ def trechos_sem_sugestao(arquivos: Arquivos, rodada: str, caso: str) -> list[Tre
 
 
 def _indice(catalogo: CatalogoElementos) -> list[str]:
-    linhas = ["## Índice do catálogo (versão 7 e elementos novos aprovados)", ""]
+    linhas = [f"## Índice do catálogo (versão {catalogo.versao} e elementos novos aprovados)", ""]
     for familia in sorted({e.familia for e in catalogo.elementos}):
         linhas += [
             f"### Família {familia}",
@@ -323,7 +329,7 @@ def _estrutura(tipo: str, mapa_tipo: MapaTipo, arquivos: Arquivos) -> str:
     if not vivas:
         linhas.append("(nenhuma)")
     recusadas = [s for s in do_tipo if s.situacao == "recusada"]
-    linhas += ["", "## Sugestões recusadas pelo revisor (não repita)", ""]
+    linhas += ["", "## Sugestões recusadas pelo revisor", ""]
     for s in recusadas:
         linhas.append(
             f"- {s.id}: {s.acao}, {s.codigo or 'sem código'} — {_nome(s, catalogo)}; "
@@ -360,7 +366,10 @@ def _conteudo(trechos: Sequence[TrechoSemElemento]) -> str:
 def _caminho_do_pedido(
     api: ApiClaude, arquivos: Arquivos, rodada: str, caso: str, partes: dict[str, str]
 ) -> str:
-    """O pedido desta vez: o último, se ainda não deu resultado nem falhou; senão um novo."""
+    """O pedido desta vez: o último, se ainda não deu resultado nem falhou; senão um novo.
+
+    Brief 043: falhou é ter as duas respostas fora do formato; o segundo pedido gravado e
+    sem resposta é retomado. O pedido feito para outros trechos dá lugar a um novo."""
     peca = f"{rodada}_{caso}_sugestao"
     feitos = sorted(
         (int(m.group(1)), c)
@@ -372,7 +381,10 @@ def _caminho_do_pedido(
         numero, caminho = feitos[-1]
         nome = PurePosixPath(caminho).stem
         t2 = f"{PEDIDOS}/{nome[: -len('_t1')]}_t2.json"
-        if nome not in usados and not arquivos.existe(t2):
+        gravadas = arquivos.ler_json(caminho, Pedido).partes
+        pedidos = _TRECHO_PEDIDO.findall(next(p.texto for p in gravadas if p.nome == "conteudo"))
+        mesmos = pedidos == _TRECHO_PEDIDO.findall(partes["conteudo"])
+        if mesmos and nome not in usados and not variantes.respondido(arquivos, t2):
             return caminho
         versao = numero + 1
     else:
@@ -503,6 +515,8 @@ def _registrar_resposta(
                 servicos, s.id, "trecho_agrupado", t.rodada, caso, item.trecho, s,
                 s.tipo_peca, s.acao, s.codigo, item.justificativa, pedido=pedido,
             )  # fmt: skip
+            if s.situacao == "aprovada":  # brief 043: já vale para o trecho novo
+                _ligar(estados(arquivos)[s.id], servicos, ligar=True)
             ids.append(s.id)
             continue
         acao, codigo, justificativa = item.acao, item.codigo, item.justificativa
@@ -584,6 +598,29 @@ def reavaliar_gravadas(rodada: str, caso: str, servicos: Servicos) -> Feita:
     return feita
 
 
+def _partes(
+    ficha: FichaEscolha, mapa_tipo: MapaTipo, conteudo: str, arquivos: Arquivos
+) -> dict[str, str]:
+    return {
+        "instrucoes": arquivos.ler_texto(INSTRUCAO),
+        "estrutura": _estrutura(ficha.tipo, mapa_tipo, arquivos),
+        "ficha": (
+            f"tipo: {ficha.tipo} ({ficha.rotulo})\nmatéria: {ficha.materia}\n"
+            f"tese: {ficha.tese}\nrito: {ficha.rito}\n"
+        ),
+        "conteudo": conteudo,
+    }
+
+
+def custo_de_sugerir(ficha: FichaEscolha, conteudo: str, servicos: Servicos) -> int:
+    """O custo pessimista de uma petição, com o segundo pedido (brief 043)."""
+    arquivos = servicos.arquivos
+    mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), ficha.tipo)
+    partes = _partes(ficha, mapa_tipo, conteudo, arquivos)
+    uma = atualizacao.custo_previsto(servicos, TAREFA, partes, RespostaSugestaoElemento)
+    return atualizacao.TENTATIVAS * uma
+
+
 def sugerir_peticao(rodada: str, caso: str, servicos: Servicos) -> Feita:
     """Uma chamada para os trechos sem elemento (e sem sugestão viva) da petição."""
     arquivos = servicos.arquivos
@@ -596,15 +633,7 @@ def sugerir_peticao(rodada: str, caso: str, servicos: Servicos) -> Feita:
         raise ErroSugestao("falta a chave da API (variável ANTHROPIC_API_KEY)")
     ficha = trechos[0].ficha
     mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), ficha.tipo)
-    partes = {
-        "instrucoes": arquivos.ler_texto(INSTRUCAO),
-        "estrutura": _estrutura(ficha.tipo, mapa_tipo, arquivos),
-        "ficha": (
-            f"tipo: {ficha.tipo} ({ficha.rotulo})\nmatéria: {ficha.materia}\n"
-            f"tese: {ficha.tese}\nrito: {ficha.rito}\n"
-        ),
-        "conteudo": _conteudo(trechos),
-    }
+    partes = _partes(ficha, mapa_tipo, _conteudo(trechos), arquivos)
     caminho = _caminho_do_pedido(api, arquivos, rodada, caso, partes)
     pedidos = {t.bloco.trecho for t in trechos}
     resposta, porque, nome = _pedir(
@@ -634,15 +663,8 @@ def estimar_rodada(rodada: str, servicos: Servicos) -> tuple[int, int]:
         trechos = trechos_sem_sugestao(arquivos, rodada, caso)
         if not trechos:
             continue
-        chamadas += 1
-        ficha = trechos[0].ficha
-        mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), ficha.tipo)
-        texto = (
-            arquivos.ler_texto(INSTRUCAO)
-            + _estrutura(ficha.tipo, mapa_tipo, arquivos)
-            + _conteudo(trechos)
-        )
-        custo += atualizacao.custo_previsto(servicos, TAREFA, texto)
+        chamadas += atualizacao.TENTATIVAS
+        custo += custo_de_sugerir(trechos[0].ficha, _conteudo(trechos), servicos)
     return chamadas, custo
 
 
@@ -689,33 +711,48 @@ def sugerir_rodada(
 
 
 def _ligar(s: Sugestao, servicos: Servicos, ligar: bool) -> None:
-    """Liga (ou desliga) os trechos cobertos ao código: banco e formulário."""
+    """Liga (ou desliga) os trechos cobertos ao código: banco e formulário.
+
+    Brief 043: pode ser repetido; só grava o que falta, e só desliga o trecho que foi esta
+    sugestão que ligou."""
     arquivos = servicos.arquivos
     banco = elementos.Banco(arquivos)
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     por_peticao: dict[tuple[str, str], dict[str, str]] = {}
-    for t in s.trechos:
-        banco.registrar(
-            EventoExemplo(
-                exemplo=t.trecho,
-                evento="elemento_atribuido" if ligar else "atribuicao_desfeita",
-                rodada=t.rodada,
-                caso=t.caso,
-                versao=None,
-                motivo=f"sugestão {s.id}, validação {s.validacoes}",
-                novo_exemplo=None,
-                item=s.codigo if ligar else None,
-                quando=servicos.relogio(),
+    for t in _com_os_trocados(arquivos, s.trechos):
+        atual = banco.atribuicao(t.trecho)
+        desta = atual is not None and atual.motivo.startswith(f"sugestão {s.id},")
+        ligado = atual is not None and atual.evento == "elemento_atribuido"
+        if ligar or (ligado and desta):
+            banco.registrar(
+                EventoExemplo(
+                    exemplo=t.trecho,
+                    evento="elemento_atribuido" if ligar else "atribuicao_desfeita",
+                    rodada=t.rodada,
+                    caso=t.caso,
+                    versao=None,
+                    motivo=f"sugestão {s.id}, validação {s.validacoes}",
+                    novo_exemplo=None,
+                    item=s.codigo if ligar else None,
+                    quando=servicos.relogio(),
+                )
             )
-        )
-        codigo = s.codigo if ligar else elementos.SEM_CODIGO
+        codigo = banco.codigo_de(t.trecho)
         por_peticao.setdefault((t.rodada, t.caso), {})[t.trecho] = codigo
     for (rodada, caso), codigos in por_peticao.items():
         revisao_trechos.renomear_trechos(arquivos, rodada, caso, codigos, catalogo)
 
 
+def _completar(s: Sugestao, servicos: Servicos) -> None:
+    """Brief 043: o que a situação da sugestão manda gravar, se ainda falta: o complemento
+    do catálogo, os trechos ligados (ou desligados) e o título deles no formulário."""
+    _refazer_complemento(servicos)
+    _ligar(s, servicos, ligar=s.situacao == "aprovada")
+
+
 def validar(id_: str, decisao: str, observacao: str, servicos: Servicos) -> Sugestao:
-    """Aprovar, recusar ou desfazer a validação. Repetir a mesma decisão não muda nada."""
+    """Aprovar, recusar ou desfazer a validação. Repetir a mesma decisão não muda nada, ou
+    completa o que uma interrupção deixou pela metade (brief 043)."""
     if decisao not in DECISOES:
         raise ErroSugestao(f"decisão {decisao!r}: aprovar, recusar ou desfazer")
     arquivos = servicos.arquivos
@@ -733,6 +770,7 @@ def validar(id_: str, decisao: str, observacao: str, servicos: Servicos) -> Suge
 
     if decisao == "aprovar":
         if s.situacao == "aprovada":
+            _completar(s, servicos)
             return s
         if s.acao == "criar_novo" and (s.ficha is None or not s.codigo):
             raise ErroSugestao(
@@ -740,27 +778,21 @@ def validar(id_: str, decisao: str, observacao: str, servicos: Servicos) -> Suge
                 "sugira de novo"
             )
         gravar("aprovada")
-        _refazer_complemento(servicos)
-        _ligar(estados(arquivos)[s.id], servicos, ligar=True)
     elif decisao == "recusar":
         if s.situacao == "recusada":
+            _completar(s, servicos)
             return s
-        aprovada = s.situacao == "aprovada"
         gravar("recusada")
-        _refazer_complemento(servicos)
-        if aprovada:
-            _ligar(s, servicos, ligar=False)
     else:  # desfazer
         if s.situacao == "pendente":
+            _completar(s, servicos)
             return s
         codigo = ""
         if s.situacao == "recusada" and s.acao == "criar_novo" and s.codigo and s.ficha:
             # O código ficou vago na recusa; se outro o tomou, reserva o próximo livre.
             if s.codigo in _codigos_ocupados(arquivos, fora=s.id):
                 codigo = proximo_codigo(arquivos, s.ficha.familia, fora=s.id)
-        aprovada = s.situacao == "aprovada"
         gravar("validacao_desfeita", codigo)
-        _refazer_complemento(servicos)
-        if aprovada:
-            _ligar(s, servicos, ligar=False)
-    return estados(arquivos)[s.id]
+    validada = estados(arquivos)[s.id]
+    _completar(validada, servicos)
+    return validada

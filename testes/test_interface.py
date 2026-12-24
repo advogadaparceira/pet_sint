@@ -20,6 +20,7 @@ import pytest
 from fabrica import __main__ as principal
 from fabrica import revisao_trechos
 from fabrica.interface import servidor
+from testes.test_api_claude import erro_rede
 from testes.test_base import RODADA, Ambiente
 
 C11_B01 = f"C11_{RODADA}_B01_4"
@@ -49,15 +50,27 @@ class Pagina:
     def __init__(self, amb: Ambiente, rodada: str | None = RODADA) -> None:
         self.http = servidor.criar(amb.servicos, rodada, porta_inicial=_porta_livre())
 
-    def _pedir(self, metodo: str, caminho: str, corpo: bytes = b"") -> tuple[int, str]:
+    @property
+    def endereco(self) -> str:
+        return f"127.0.0.1:{self.http.server_address[1]}"
+
+    def _pedir(
+        self, metodo: str, caminho: str, corpo: bytes = b"", **trocados: str | None
+    ) -> tuple[int, str]:
+        """`trocados`: cabeçalhos no lugar dos da página (`Content_Type=...`); None tira."""
+        cabecalhos: dict[str, str | None] = {
+            "Host": self.endereco,
+            "Origin": f"http://{self.endereco}",
+            "Content-Type": "application/json",
+            "Content-Length": str(len(corpo)),
+            "Connection": "close",
+            **{k.replace("_", "-"): v for k, v in trocados.items()},
+        }
+        linhas = [f"{k}: {v}" for k, v in cabecalhos.items() if v is not None]
         cliente, lado_do_servidor = socket.socketpair()
         with cliente:
-            cabecalhos = (
-                f"{metodo} {caminho} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                f"Content-Type: application/json\r\nContent-Length: {len(corpo)}\r\n"
-                "Connection: close\r\n\r\n"
-            )
-            cliente.sendall(cabecalhos.encode("ascii") + corpo)
+            inicio = "\r\n".join([f"{metodo} {caminho} HTTP/1.1", *linhas]) + "\r\n\r\n"
+            cliente.sendall(inicio.encode("ascii") + corpo)
 
             def atender() -> None:
                 with lado_do_servidor:
@@ -76,9 +89,29 @@ class Pagina:
         assert status == 200, texto
         return json.loads(texto) if caminho.startswith("/api/") else texto
 
-    def post(self, caminho: str, dados: dict[str, Any]) -> tuple[int, Any]:
-        status, texto = self._pedir("POST", caminho, json.dumps(dados).encode("utf-8"))
+    def post(self, caminho: str, dados: dict[str, Any], **trocados: str | None) -> tuple[int, Any]:
+        corpo = json.dumps(dados).encode("utf-8")
+        status, texto = self._pedir("POST", caminho, corpo, **trocados)
         return status, json.loads(texto)
+
+    def estimar(self) -> dict[str, Any]:
+        status, estimativa = self.post("/api/estimar", {"rodada": RODADA})
+        assert status == 200, estimativa
+        lida: dict[str, Any] = estimativa
+        return lida
+
+    def aplicar(self) -> tuple[int, Any]:
+        """Brief 043: aplicar exige o código da estimativa."""
+        return self.post("/api/aplicar", {"rodada": RODADA, "codigo": self.estimar()["codigo"]})
+
+    def esperar(self) -> dict[str, Any]:
+        """O andamento, depois de a aplicação terminar."""
+        for _ in range(400):
+            andamento: dict[str, Any] = self.get("/api/andamento")
+            if not andamento["rodando"]:
+                return andamento
+            time.sleep(0.02)
+        raise AssertionError("a aplicação não terminou")
 
     def fechar(self) -> None:
         self.http.server_close()
@@ -242,7 +275,9 @@ def test_estimar_antes_de_aplicar(amb: Ambiente, pagina: Pagina) -> None:
     enviados = len(amb.api.enviados)
     status, estimativa = pagina.post("/api/estimar", {"rodada": RODADA})
     assert status == 200
-    assert estimativa["classificacoes"] == 1 and estimativa["trechos"] == 1
+    # Brief 043: a correção ainda não classificada conta todos os trechos da outra petição.
+    assert estimativa["classificacoes"] == 1 and estimativa["trechos"] == 9
+    assert estimativa["chamadas"] == 2 + 6 * 9
     assert estimativa["dolares"] > 0
     assert estimativa["aviso"] == (estimativa["dolares"] > 5)
     assert len(amb.api.enviados) == enviados  # estimar não chama a API
@@ -255,14 +290,9 @@ def test_estimar_antes_de_aplicar(amb: Ambiente, pagina: Pagina) -> None:
     # Pela página: aplicar e acompanhar o andamento.
     nova = Pagina(amb)
     try:
-        status, corpo = nova.post("/api/aplicar", {"rodada": RODADA})
+        status, corpo = nova.aplicar()
         assert status == 200 and corpo["iniciado"] is True
-        andamento = nova.get("/api/andamento")
-        for _ in range(200):
-            if not andamento["rodando"]:
-                break
-            time.sleep(0.05)
-            andamento = nova.get("/api/andamento")
+        andamento = nova.esperar()
         assert andamento["erro"] is None
         assert andamento["resultado"]["correcoes"] == 1
         assert andamento["resultado"]["olhados"] == 1
@@ -473,7 +503,7 @@ def test_com_a_aplicacao_em_andamento_nada_grava(
 
     monkeypatch.setattr(revisao_trechos, "aplicar", aplicar_devagar)
     antes = _formulario(amb)
-    assert pagina.post("/api/aplicar", {"rodada": RODADA})[0] == 200
+    assert pagina.aplicar()[0] == 200
     try:
         assert comecou.wait(10)
         gravam = set(servidor.ROTAS_POST) - {"/api/estimar"}
@@ -484,10 +514,7 @@ def test_com_a_aplicacao_em_andamento_nada_grava(
         assert _formulario(amb) == antes
     finally:
         pode_acabar.set()
-    for _ in range(200):
-        if not pagina.get("/api/andamento")["rodando"]:
-            break
-        time.sleep(0.05)
+    pagina.esperar()
     assert pagina.post("/api/decisao", _decisao(decisao="aprovo"))[0] == 200
 
 
@@ -509,9 +536,15 @@ def test_aplicar_espera_a_decisao_que_esta_sendo_gravada(
         ordem.append("aplicar")
         return revisao_trechos.ResultadoRevisao()
 
+    # Brief 043: a decisão gravada de novo é a mesma, e o código da estimativa continua valendo.
+    assert pagina.post("/api/decisao", _decisao(decisao="aprovo"))[0] == 200
+    codigo = pagina.estimar()["codigo"]
     monkeypatch.setattr(revisao_trechos, "salvar_decisao", salvar_devagar)
     monkeypatch.setattr(revisao_trechos, "aplicar", aplicar)
-    pedidos = [("/api/decisao", _decisao(decisao="aprovo")), ("/api/aplicar", {"rodada": RODADA})]
+    pedidos = [
+        ("/api/decisao", _decisao(decisao="aprovo")),
+        ("/api/aplicar", {"rodada": RODADA, "codigo": codigo}),
+    ]
     linhas = [threading.Thread(target=pagina.post, args=p) for p in pedidos]
     linhas[0].start()
     assert gravando.wait(10)
@@ -550,3 +583,143 @@ def test_estimativa_leva_os_avisos_a_pagina(amb: Ambiente, pagina: Pagina) -> No
     [aviso] = estimativa["avisos"]
     assert "B01, trecho 4" in aviso
     assert "e.avisos" in _funcao(pagina.get("/"), "aoAplicar")
+
+
+# Brief 043 ----------------------------------------------------------------
+
+
+# A11
+
+
+@pytest.mark.parametrize(
+    "trocados",
+    [
+        {"Host": "outro-site.example"},
+        {"Host": "127.0.0.1:1"},
+        {"Host": None},
+        {"Origin": "http://outro-site.example"},
+        {"Origin": "null"},
+        {"Content_Type": "text/plain"},
+        {"Content_Type": None},
+    ],
+)
+def test_pedido_de_outra_origem_e_recusado(
+    amb: Ambiente, pagina: Pagina, trocados: dict[str, str | None]
+) -> None:
+    codigo = pagina.estimar()["codigo"]
+    antes, enviados = _formulario(amb), len(amb.api.enviados)
+    status, corpo = pagina.post("/api/decisao", _decisao(decisao="aprovo"), **trocados)
+    assert status == 403 and corpo["erro"]
+    dados = {"rodada": RODADA, "codigo": codigo}
+    assert pagina.post("/api/aplicar", dados, **trocados)[0] == 403
+    assert pagina.post("/api/estimar", {"rodada": RODADA}, **trocados)[0] == 403
+    assert _formulario(amb) == antes and len(amb.api.enviados) == enviados
+    assert pagina.get("/api/andamento")["rodando"] is False
+
+
+def test_pedido_da_propria_pagina_e_aceito(amb: Ambiente, pagina: Pagina) -> None:
+    porta = pagina.http.server_address[1]
+    corpo = _decisao(decisao="aprovo")
+    assert pagina.post("/api/decisao", corpo, Origin=None)[0] == 200
+    local = {"Host": f"localhost:{porta}", "Origin": f"http://localhost:{porta}"}
+    assert pagina.post("/api/decisao", corpo, **local)[0] == 200
+    tipo = "application/json; charset=utf-8"
+    assert pagina.post("/api/decisao", corpo, Content_Type=tipo)[0] == 200
+
+
+def test_aplicar_sem_estimativa_e_recusado(amb: Ambiente, pagina: Pagina) -> None:
+    pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos."))
+    enviados = len(amb.api.enviados)
+    for dados in ({"rodada": RODADA}, {"rodada": RODADA, "codigo": "inventado"}):
+        status, corpo = pagina.post("/api/aplicar", dados)
+        assert status == 400 and "estimativa" in corpo["erro"]
+    # Decisão nova depois da estimativa: recusa e pede outra.
+    codigo = pagina.estimar()["codigo"]
+    pagina.post("/api/decisao", _decisao(motivo="Falta a data."))
+    status, corpo = pagina.post("/api/aplicar", {"rodada": RODADA, "codigo": codigo})
+    assert status == 400 and "mudaram depois da estimativa" in corpo["erro"]
+    assert len(amb.api.enviados) == enviados
+    assert revisao_trechos.ler_correcoes(amb.arquivos) == []
+    # O código vale uma vez.
+    codigo = pagina.estimar()["codigo"]
+    dados = {"rodada": RODADA, "codigo": codigo}
+    assert pagina.post("/api/aplicar", dados)[0] == 200
+    pagina.esperar()
+    assert pagina.post("/api/aplicar", dados)[0] == 400
+    assert "codigo: codigo" in _funcao(pagina.get("/"), "confirmar")
+
+
+# A13
+
+
+def test_pagina_retoma_trechos_pendentes(amb: Ambiente, pagina: Pagina) -> None:
+    pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos."))
+
+    def cair(argumentos: dict[str, Any]) -> Any:
+        raise erro_rede()
+
+    amb.api.atualizacoes += [cair] * 4
+    assert pagina.aplicar()[0] == 200
+    andamento = pagina.esperar()
+    assert "parou (pausa)" in andamento["erro"]
+    estimativa = pagina.estimar()
+    assert (estimativa["decisoes"], estimativa["trechos"]) == (0, 1)
+    assert estimativa["retomar"] is True and estimativa["dolares"] > 0
+    assert pagina.aplicar()[0] == 200
+    andamento = pagina.esperar()
+    assert andamento["erro"] is None and andamento["resultado"]["olhados"] == 1
+    assert pagina.estimar()["retomar"] is False
+    aplicar = _funcao(pagina.get("/"), "aoAplicar")
+    assert "if (!e.decisoes && !e.retomar)" in aplicar and "Retomar" in aplicar
+
+
+# A28
+
+
+def test_alerta_de_gasto_no_andamento(amb: Ambiente, pagina: Pagina) -> None:
+    assert pagina.get("/api/andamento")["alerta"] == ""
+    amb.servicos.gasto._alerta = amb.servicos.gasto.total_gasto()
+    pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos."))
+    assert pagina.aplicar()[0] == 200
+    andamento = pagina.esperar()
+    assert "alerta" in andamento["alerta"]
+    assert "a.alerta" in _funcao(pagina.get("/"), "acompanhar")
+
+
+# A30
+
+
+def test_arquivo_invalido_vira_mensagem(amb: Ambiente, pagina: Pagina) -> None:
+    caminho = amb.raiz / "saida" / "elementos" / "variantes.jsonl"
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.write_text("isto não é JSON\n", "utf-8")
+    status, texto = pagina._pedir("GET", f"/api/peticao?rodada={RODADA}&id=B01")
+    assert status == 500 and "variantes.jsonl, linha 1" in json.loads(texto)["erro"]
+    status, corpo = pagina.post(
+        "/api/variante",
+        {"rodada": RODADA, "id": "B01", "trecho": C11_B01, "variante": "C11-um"},
+    )
+    assert status == 500 and "variantes.jsonl, linha 1" in corpo["erro"]
+
+
+# A23
+
+
+def test_portas_tentadas_vem_do_config(tmp_path: Path) -> None:
+    amb = Ambiente(tmp_path, portas_tentadas=1)
+    with socket.socket() as ocupada:
+        ocupada.bind(("127.0.0.1", 0))
+        ocupada.listen()
+        porta = ocupada.getsockname()[1]
+        with pytest.raises(revisao_trechos.ErroRevisao, match="nenhuma porta livre"):
+            servidor.criar(amb.servicos, None, porta)
+
+
+# A27
+
+
+def test_pagina_diz_o_que_a_estimativa_conta(pagina: Pagina) -> None:
+    aplicar = _funcao(pagina.get("/"), "aoAplicar")
+    assert "e.chamadas" in aplicar
+    for frase in ("segundo pedido", "maior alcance possível", "uma conferência"):
+        assert frase in aplicar

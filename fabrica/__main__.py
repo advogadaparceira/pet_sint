@@ -21,6 +21,7 @@ import anthropic
 from fabrica import (
     base,
     elementos,
+    enderecamento,
     erros_plantados,
     estado,
     estruturas,
@@ -102,7 +103,7 @@ def avisar(linha: str) -> None:
 
 def comando_avancar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
     """Leva cada peça à próxima etapa possível (ARQUITETURA §8)."""
-    # Brief 030: o porteiro e o digest são consultados uma vez por avancar.
+    # O "não cabe" do porteiro e o digest valem por avancar (briefs 030 e 043).
     servicos.modelo_local.nova_consulta()
     try:
         fichas.repor_falhas_de_formato(servicos)
@@ -377,7 +378,10 @@ def comando_base(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLi
     `--reprovar` retira do banco os exemplos de uma peça reprovada (brief 033);
     `--refazer` refaz as petições da lista "a refazer" numa rodada nova (brief 035);
     `--cobrir-variantes` monta e roda os casos que cobrem as variantes sem exemplo
-    (brief 038)."""
+    (brief 038); `--trocar-enderecamento` põe a fórmula do endereçamento nas petições já
+    aprovadas de todas as rodadas, sem API (brief 043)."""
+    if list(argumentos) == ["--trocar-enderecamento"]:
+        return _trocar_enderecamento(servicos)
     refazer = "--refazer" in argumentos
     cobrir = "--cobrir-variantes" in argumentos
     resto = [a for a in argumentos if a not in ("--refazer", "--cobrir-variantes")]
@@ -386,7 +390,8 @@ def comando_base(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLi
         "uso: python -m fabrica base --rodada bNN [--casos B01,B11]\n"
         '     python -m fabrica base --rodada bNN --reprovar B03 --motivo "texto do motivo"\n'
         "     python -m fabrica base --rodada bNN --refazer\n"
-        "     python -m fabrica base --rodada bNN --cobrir-variantes"
+        "     python -m fabrica base --rodada bNN --cobrir-variantes\n"
+        "     python -m fabrica base --trocar-enderecamento"
     )
     if opcoes is None or "--rodada" not in opcoes:
         print(uso, file=sys.stderr)
@@ -405,12 +410,20 @@ def comando_base(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLi
             coberta = base.cobrir_variantes(
                 opcoes["--rodada"],
                 servicos,
-                _confirmar_chamadas("base", "caso(s) a rodar", ler_linha),
+                _confirmar_chamadas("base", ler_linha),
                 avisar,
             )
             if coberta is None:
                 print("base: nada foi pedido.", file=sys.stderr)
                 return 1
+            if coberta.fora_da_cobertura:
+                print(
+                    f"base: a cobertura da rodada {opcoes['--rodada']} já foi montada e não "
+                    f"inclui {', '.join(coberta.fora_da_cobertura)} (variante aprovada depois, "
+                    "ou tipo que ainda não tinha petição aprovada): use uma rodada nova."
+                )
+                if not coberta.desfechos and coberta.parada is None:
+                    return 0
             if not coberta.desfechos and coberta.parada is None:
                 print("base: nenhuma variante a cobrir com caso aprovado do mesmo tipo.")
                 return 0
@@ -488,7 +501,8 @@ def comando_revisao(argumentos: Sequence[str], servicos: Servicos, ler_linha: Le
         f"{len(resultado.reprovados)} reprovado(s), {len(resultado.correcoes)} correção(ões); "
         f"{len(resultado.a_refazer)} petição(ões) a refazer."
     )
-    print(f"resultado em {resultado.arquivo}")
+    if resultado.arquivo is not None:
+        print(f"resultado em {resultado.arquivo}")
     return 0
 
 
@@ -501,7 +515,8 @@ def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bo
             f"{estimativa.classificacoes} correção(ões) a classificar; "
             f"{estimativa.versoes} versão(ões) correta(s); "
             f"{estimativa.trechos} trecho(s) para o agente olhar; "
-            f"custo estimado: US$ {estimativa.dolares:.2f}.",
+            f"até {estimativa.chamadas} envio(s) à API; "
+            f"custo estimado, no pior caso: US$ {estimativa.dolares:.2f}.",
             flush=True,
         )
         if estimativa.aviso:
@@ -510,6 +525,24 @@ def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bo
         return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
 
     return confirmar
+
+
+def _trocar_enderecamento(servicos: Servicos) -> int:
+    try:
+        troca = enderecamento.trocar(servicos, avisar)
+    except revisao_trechos.ErroRevisao as erro:
+        print(f"base recusado: {erro}", file=sys.stderr)
+        return 2
+    for aviso in troca.avisos:
+        print(f"aviso: {aviso}")
+    if not troca.peticoes and not troca.retirados:
+        print("base: nada a trocar; os endereçamentos já estão na fórmula.")
+        return 0
+    print(
+        f"base: endereçamento trocado em {len(troca.peticoes)} petição(ões); "
+        f"{len(troca.retirados)} exemplo(s) retirado(s) do banco."
+    )
+    return 0
 
 
 def _reprovar_base(opcoes: dict[str, str], servicos: Servicos) -> int:
@@ -530,14 +563,17 @@ def _reprovar_base(opcoes: dict[str, str], servicos: Servicos) -> int:
     return 0
 
 
-def _confirmar_chamadas(
-    comando: str, o_que: str, ler_linha: LerLinha
-) -> Callable[[int, int], bool]:
-    """Brief 038: quantas chamadas (ou casos) e o custo estimado, e a confirmação."""
+def _confirmar_chamadas(comando: str, ler_linha: LerLinha) -> Callable[[int, int], bool]:
+    """Brief 038: quantas chamadas e o custo estimado, e a confirmação. Brief 043: conta
+    todo envio que pode acontecer, também o segundo pedido."""
 
     def confirmar(quantos: int, custo: int) -> bool:
         dolares = custo / revisao_trechos.MILIONESIMOS_POR_DOLAR
-        print(f"{comando}: {quantos} {o_que}; custo estimado: US$ {dolares:.2f}.", flush=True)
+        print(
+            f"{comando}: até {quantos} chamada(s) à API; custo estimado, no pior caso: "
+            f"US$ {dolares:.2f}.",
+            flush=True,
+        )
         return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
 
     return confirmar
@@ -547,7 +583,7 @@ def _variantes(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinh
     """Brief 038: `--classificar-variantes --rodada bNN` e `--propor-variantes`."""
     try:
         if "--propor-variantes" in argumentos:
-            confirmar = _confirmar_chamadas("elementos", "chamada(s) à API", ler_linha)
+            confirmar = _confirmar_chamadas("elementos", ler_linha)
             feitas = variantes.propor_pendentes(servicos, confirmar, avisar)
             if feitas is None:
                 print("elementos: nada foi pedido.", file=sys.stderr)
@@ -561,7 +597,7 @@ def _variantes(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinh
                 file=sys.stderr,
             )
             return 2
-        confirmar = _confirmar_chamadas("elementos", "chamada(s) à API", ler_linha)
+        confirmar = _confirmar_chamadas("elementos", ler_linha)
         classificadas = variantes.classificar_rodada(
             opcoes["--rodada"], servicos, confirmar, avisar
         )
@@ -589,10 +625,14 @@ def _variantes(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinh
 
 def comando_elementos(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
     """Importa o catálogo de elementos v7 para `dados/elementos/` (brief 033);
+    `--consolidar` grava o catálogo com os elementos novos aprovados (brief 043);
     `--sugerir --rodada bNN` pede as sugestões de elemento da rodada (brief 037);
     `--classificar-variantes --rodada bNN` e `--propor-variantes` (brief 038)."""
     uso = (
-        "uso: python -m fabrica elementos --importar <caminho do catálogo .md>\n"
+        "uso: python -m fabrica elementos --importar <caminho do catálogo .md> "
+        '--data AAAA-MM-DD --dono "nome"\n'
+        "     python -m fabrica elementos --consolidar --versao N --data AAAA-MM-DD "
+        '--dono "nome"\n'
         "     python -m fabrica elementos --sugerir --rodada bNN\n"
         "     python -m fabrica elementos --classificar-variantes --rodada bNN\n"
         "     python -m fabrica elementos --propor-variantes"
@@ -610,13 +650,21 @@ def comando_elementos(argumentos: Sequence[str], servicos: Servicos, ler_linha: 
             print(uso, file=sys.stderr)
             return 2
         return _sugerir_elementos(opcoes["--rodada"], servicos, ler_linha)
-    opcoes = _opcoes(argumentos, ["--importar"])
-    if not opcoes or "--importar" not in opcoes:
+    consolidar = "--consolidar" in argumentos
+    principal = "--versao" if consolidar else "--importar"
+    opcoes = _opcoes(
+        [a for a in argumentos if a != "--consolidar"], [principal, "--data", "--dono"]
+    )
+    data = _data(opcoes.get("--data", "")) if opcoes else None
+    dono = opcoes.get("--dono", "").strip() if opcoes else ""
+    if not opcoes or principal not in opcoes or data is None or not dono:
         print(uso, file=sys.stderr)
         return 2
-    destino = servicos.arquivos.raiz / elementos.CATALOGO
     try:
-        catalogo = elementos.importar(Path(opcoes["--importar"]), destino)
+        if consolidar:
+            return _consolidar(servicos, opcoes[principal], data, dono)
+        destino = servicos.arquivos.raiz / elementos.CATALOGO
+        catalogo = elementos.importar(Path(opcoes[principal]), destino, data, dono)
     except (elementos.ErroCatalogo, OSError) as erro:
         print(f"elementos recusado: {erro}", file=sys.stderr)
         return 2
@@ -626,16 +674,26 @@ def comando_elementos(argumentos: Sequence[str], servicos: Servicos, ler_linha: 
     return 0
 
 
-def _sugerir_elementos(rodada: str, servicos: Servicos, ler_linha: LerLinha) -> int:
-    def confirmar(chamadas: int, custo: int) -> bool:
-        dolares = custo / revisao_trechos.MILIONESIMOS_POR_DOLAR
-        print(
-            f"elementos: {chamadas} chamada(s) à API (uma por petição com trecho sem "
-            f"elemento); custo estimado: US$ {dolares:.2f}.",
-            flush=True,
-        )
-        return ler_linha("Seguir? (s/n) ").strip().lower() in ("s", "sim")
+def _data(texto: str) -> datetime.date | None:
+    try:
+        return datetime.datetime.strptime(texto, "%Y-%m-%d").date()
+    except ValueError:
+        return None
 
+
+def _consolidar(servicos: Servicos, versao: str, data: datetime.date, dono: str) -> int:
+    """Brief 043, G8: rodado só pelo responsável, fora de rodada."""
+    feito = elementos.consolidar(servicos.arquivos, versao, data, dono)
+    print(
+        f"catálogo v{versao}: {feito.elementos} elementos ({feito.novos} novo(s)) em "
+        f"{feito.catalogo}; mapa em {feito.mapa}.\n"
+        "Para passar a usá-lo, troque as duas linhas da seção [elementos] do config.toml."
+    )
+    return 0
+
+
+def _sugerir_elementos(rodada: str, servicos: Servicos, ler_linha: LerLinha) -> int:
+    confirmar = _confirmar_chamadas("elementos", ler_linha)
     try:
         feita = sugestao_elemento.sugerir_rodada(rodada, servicos, confirmar, avisar=avisar)
     except (sugestao_elemento.ErroSugestao, revisao_trechos.ErroRevisao) as erro:
@@ -676,6 +734,9 @@ COMANDOS: dict[str, Comando] = {
 }
 
 
+GASTAM_FORA_DA_ESTEIRA = frozenset({"base", "revisao", "elementos"})
+
+
 def executar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha = input) -> int:
     """Executa o comando pedido; recusa comando ausente ou desconhecido."""
     if not argumentos:
@@ -692,7 +753,11 @@ def executar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha 
     try:
         # Brief 027: um comando da fábrica por vez.
         with servicos.arquivos.travar_comandos():
-            return funcao(argumentos[1:], servicos, ler_linha)
+            codigo = funcao(argumentos[1:], servicos, ler_linha)
+            # Brief 043: o `avancar` já mostra o alerta no resumo dele.
+            if comando in GASTAM_FORA_DA_ESTEIRA and estado.passou_do_alerta(servicos):
+                print("aviso: o gasto passou do alerta do gasto.toml.")
+            return codigo
     except ComandoRodando:
         print(
             "outro comando da fábrica está rodando: espere ele terminar e rode de novo.",

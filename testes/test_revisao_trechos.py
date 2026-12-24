@@ -14,14 +14,16 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import base, elementos, revisao_trechos
+from fabrica import atualizacao, base, elementos, revisao_trechos
 from fabrica.comum.formatos import (
     Correcao,
     CorrecaoClassificada,
     EventoExemplo,
     PeticaoARefazer,
+    PeticaoRefeita,
     ResultadoProgramaBase,
 )
+from testes.test_api_claude import erro_rede
 from testes.test_base import (
     CLASSIFICACAO_PADRAO,
     MARCA,
@@ -231,7 +233,7 @@ def test_aprovado_vem_primeiro_na_escolha(amb: Ambiente) -> None:
     _evento(banco, "C11_b01_B01_1", "usado", 5)
     _evento(banco, "C11_b01_B03_1", "erro_apontado", 3)
     _evento(banco, "C11_b01_B03_1", "aprovado_pelo_responsavel")
-    escolhidos = banco.escolher(INICIAL, "M", _mapa(INICIAL))
+    escolhidos = banco.escolher(INICIAL, "M", _mapa(INICIAL), amb.numeros)
     assert [e.id for e in escolhidos["C11"]] == ["C11_b01_B03_1", "C11_b01_B01_1"]
 
 
@@ -277,7 +279,7 @@ def test_reprovado_sai_do_banco_e_pede_classificacao(amb: Ambiente) -> None:
     assert (correcao.id, correcao.trecho, correcao.codigo) == ("K0001", C11_B01, "C11")
     assert correcao.motivo == "Os fatos não podem citar a lei."
     assert correcao.classificada == CorrecaoClassificada(**CLASSIFICACAO_PADRAO)  # type: ignore[arg-type]
-    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "x", _mapa(INICIAL))
+    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "x", _mapa(INICIAL), amb.numeros)
     assert C11_B01 not in [e.id for e in escolhidos.get("C11", [])]
 
 
@@ -445,7 +447,7 @@ def test_reconferencia_marca_a_refazer_e_retira_exemplos(amb: Ambiente) -> None:
     assert (pasta / "B11_embargos_declaracao_negativacao_indevida.md").is_file()
     retirados = [e for e in _eventos(amb) if e.evento == "erro_apontado" and e.item == "K0001"]
     assert [e.exemplo for e in retirados] == [f"C11_{RODADA}_B03_4"]
-    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "x", _mapa(INICIAL))
+    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "x", _mapa(INICIAL), amb.numeros)
     assert "C11" not in escolhidos
     resultado = (pasta / "resultado_da_revisao.md").read_text("utf-8")
     assert "- rodada b01, B03: viola K0001" in resultado
@@ -502,8 +504,9 @@ def test_decisao_aplicada_nao_repete(amb: Ambiente) -> None:
     assert _eventos(amb) == eventos
     assert len(amb.api.enviados) == enviados
     assert len(_correcoes(amb)) == 1
+    # Brief 043 (A18): sem nada novo, o resultado anterior fica.
     resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
-    assert "## Trechos aprovados\n\n- nenhum novo" in resultado
+    assert "- B01, trecho 1 (" in resultado
 
 
 # 16 -----------------------------------------------------------------------
@@ -563,7 +566,9 @@ def _salvar(amb: Ambiente, decisao: str, motivo: str = "", versao: str = "") -> 
 
 
 def _oferecidos_c11(amb: Ambiente) -> list[str]:
-    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "outra", _mapa(INICIAL))
+    escolhidos = elementos.Banco(amb.arquivos).escolher(
+        INICIAL, "outra", _mapa(INICIAL), amb.numeros
+    )
     return [e.id for e in escolhidos.get("C11", [])]
 
 
@@ -627,7 +632,7 @@ def test_reprovar_depois_de_aprovado_e_aplicado(amb: Ambiente) -> None:
     [pedido] = amb.pedidos("*_classificar_correcao_t1.json")
     conteudo = _parte(amb.pedido(Path(pedido).stem), "conteudo") or ""
     assert conteudo.endswith("aprovados pelo revisor\n\n(nenhum)\n")
-    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido(2)
     assert C11_B01 not in _oferecidos_c11(amb)
 
 
@@ -640,7 +645,7 @@ def test_desfazer_aprovacao_aplicada(amb: Ambiente) -> None:
     assert _aplicar(amb) == 0
     assert _eventos(amb)[-1].evento == "decisao_desfeita"
     historico = elementos.Banco(amb.arquivos).historico(C11_B01)
-    assert not historico.aprovado and not historico.reprovado and historico.oferecido
+    assert not historico.aprovado and not historico.reprovado and historico.oferecido(2)
     resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
     assert f"- B01, trecho 4 (`{C11_B01}`): a aprovação foi desfeita" in resultado
     base.rodar("b02", ["B03"], amb.servicos)
@@ -698,7 +703,7 @@ def test_peticao_reprovada_inteira_nao_volta_pelo_formulario(amb: Ambiente) -> N
     eventos = _eventos(amb)
     assert _aplicar(amb) == 0
     assert _eventos(amb) == eventos
-    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido(2)
 
 
 def test_motivo_mudado_depois_de_aplicado_avisa(
@@ -732,3 +737,280 @@ def test_formulario_refeito_do_zero_nao_desfaz_o_que_foi_aplicado(amb: Ambiente)
     assert _aplicar(amb) == 0
     assert _eventos(amb) == eventos
     assert "Decisão: aprovo" in _bloco_do_trecho(amb, "B01", C11_B01)
+
+
+# Brief 043 ----------------------------------------------------------------
+
+
+def _cair(argumentos: dict[str, Any]) -> Any:
+    raise erro_rede()
+
+
+def _resultado(amb: Ambiente) -> Path:
+    return _pasta(amb) / "resultado_da_revisao.md"
+
+
+# A18
+
+
+def test_resultado_da_retomada_traz_o_que_ja_foi_aplicado(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    _decidir(amb, "B01", {1: ("aprovo", ""), 4: ("reprovo", "Os fatos estão vagos.")})
+    _decidir(amb, "B03", {2: ("reprovo", "A qualificação está errada.")})
+    amb.api.classificacoes += [texto(CLASSIFICACAO_PADRAO)] + [_cair] * 4
+    assert _aplicar(amb) == 1  # parou na segunda classificação
+    assert not _resultado(amb).exists()
+    assert _aplicar(amb) == 0
+    resultado = _resultado(amb).read_text("utf-8")
+    assert "- B01, trecho 1 (`C01_b01_B01_1`): vira modelo" in resultado
+    assert f"- B01, trecho 4 (`{C11_B01}`): Os fatos estão vagos." in resultado
+    assert "- B03, trecho 2 (" in resultado
+    assert "- K0001 — " in resultado and "- K0002 — " in resultado
+    gasto = amb.servicos.gasto.total_gasto() - sum(
+        c.custo_milionesimos
+        for c in amb.servicos.registro.chamadas()
+        if c.tarefa in ("base_redacao", "base_conferencia")
+    )
+    assert f"- US$ {gasto / revisao_trechos.MILIONESIMOS_POR_DOLAR:.2f}" in resultado
+
+
+def test_resultado_so_e_regravado_com_novidade(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _decidir(amb, "B01", {1: ("aprovo", "")})
+    assert _aplicar(amb) == 0
+    caminho = _resultado(amb)
+    primeiro, quando = caminho.read_text("utf-8"), caminho.stat().st_mtime_ns
+    assert _aplicar(amb) == 0
+    assert (caminho.read_text("utf-8"), caminho.stat().st_mtime_ns) == (primeiro, quando)
+    _decidir(amb, "B01", {2: ("aprovo", "")})
+    assert _aplicar(amb) == 0
+    segundo = caminho.read_text("utf-8")
+    assert "trecho 2" in segundo and "- B01, trecho 1 (" not in segundo
+    copias = list((_pasta(amb) / ".historico").glob("resultado_da_revisao_*.md"))
+    assert [c.read_text("utf-8") for c in copias] == [primeiro]
+
+
+# A16
+
+
+def test_motivo_mudado_na_pausa_vai_num_pedido_novo(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.")})
+    amb.api.classificacoes += [_cair] * 4
+    assert _aplicar(amb) == 1
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data da consulta.")})
+    assert _aplicar(amb) == 0
+    enviado = json.dumps(amb.api.enviados[-1], ensure_ascii=False)
+    assert "Falta a data da consulta." in enviado and "Os fatos estão vagos." not in enviado
+    assert [c.motivo for c in _correcoes(amb)] == ["Falta a data da consulta."]
+    assert len(amb.pedidos("*_classificar_correcao_t1.json")) == 2
+
+
+def test_motivo_igual_retoma_o_pedido_gravado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _decidir(amb, "B01", {1: ("aprovo", ""), 4: ("reprovo", "Os fatos estão vagos.")})
+    amb.api.classificacoes += [_cair] * 4
+    assert _aplicar(amb) == 1
+    assert _aplicar(amb) == 0
+    assert len(amb.pedidos("*_classificar_correcao_t1.json")) == 1
+
+
+# A17
+
+
+def test_refazer_em_rodada_com_o_caso_ja_rodado_e_recusado(
+    amb: Ambiente, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _reprovar_c11(amb, _regra())
+    base.rodar("b02", ["B01"], amb.servicos)
+    abertas = revisao_trechos.a_refazer_abertas(amb.arquivos)
+    enviados = len(amb.api.enviados)
+    assert principal.executar(["base", "--rodada", "b02", "--refazer"], amb.servicos) == 2
+    assert "rodada nova" in capsys.readouterr().err
+    assert revisao_trechos.a_refazer_abertas(amb.arquivos) == abertas
+    assert len(amb.api.enviados) == enviados
+
+
+def test_refazer_pausado_e_retomado_na_mesma_rodada(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    amb.api.classificacoes.append(texto(_regra()))
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
+    assert _aplicar(amb) == 0
+    certa = texto(resposta_redacao(PETICAO_OK.replace("Lei 9.099/1995", "lei dos juizados")))
+    amb.api.redacoes += [certa] + [_cair] * 4
+    argumentos = ["base", "--rodada", "b02", "--refazer"]
+    assert principal.executar(argumentos, amb.servicos) == 1
+    amb.api.redacoes.append(certa)
+    assert principal.executar(argumentos, amb.servicos) == 0
+    assert revisao_trechos.a_refazer_abertas(amb.arquivos) == {}
+
+
+# A25
+
+
+def _pergunta() -> dict[str, str]:
+    return _classificacao(
+        tipo="pergunta_ao_conferente", alcance="todas", texto="Os fatos citam a lei?"
+    )
+
+
+def test_pergunta_nova_na_pausa_vai_num_pedido_novo(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    amb.api.conferencias += [_cair] * 4
+    assert amb.rodar(["B02"]).parada == "pausa"
+    amb.api.classificacoes.append(texto(_pergunta()))
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
+    assert _aplicar(amb) == 0
+    amb.api.conferencias.append(_conferencia_com({"correcao_K0001": "passa"}))
+    amb.rodar(["B02"])
+    assert amb.desfecho("B02").situacao == "aprovada" and amb.desfecho("B02").versao == 1
+    assert "correcao_K0001: Os fatos citam a lei?" in json.dumps(
+        amb.api.enviados[-1], ensure_ascii=False
+    )
+    assert len(amb.pedidos(f"{RODADA}_B02*_base_conferencia_t1.json")) == 2
+    assert amb.pedidos(f"{RODADA}_B02*_base_conferencia_t2.json") == []
+
+
+def test_resposta_ja_dada_e_conferida_contra_o_que_foi_pedido(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    amb.rodar(["B01"])
+    with monkeypatch.context() as m:
+        m.setattr(base, "_gravar_aprovada", lambda *a: (_ for _ in ()).throw(OSError("disco")))
+        with pytest.raises(OSError, match="disco"):
+            amb.rodar(["B02"])
+    amb.api.classificacoes.append(texto(_pergunta()))
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
+    assert _aplicar(amb) == 0
+    enviados = len(amb.api.enviados)
+    amb.rodar(["B02"])
+    assert amb.desfecho("B02").situacao == "aprovada" and amb.desfecho("B02").versao == 1
+    assert len(amb.api.enviados) == enviados
+
+
+# A29
+
+
+def test_peticao_consertada_sai_da_lista_a_refazer(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    amb.api.classificacoes.append(texto(_regra()))
+    _decidir(amb, "B03", {4: ("reprovo", "Os fatos não podem citar a lei.")})
+    assert _aplicar(amb) == 0
+    assert set(revisao_trechos.a_refazer_abertas(amb.arquivos)) == {
+        (RODADA, "B01"),
+        (RODADA, "B03"),
+    }
+    lista = (amb.raiz / revisao_trechos.LISTA_A_REFAZER).read_text("utf-8")
+    assert (_pasta(amb) / "a_refazer" / NOME_B01).is_file()
+    revisao_trechos.salvar_decisao(
+        amb.arquivos, RODADA, "B01", C11_B01, "reprovo", "", "Descobriu a inscrição em [DATA]."
+    )
+    assert _aplicar(amb) == 0
+    assert set(revisao_trechos.a_refazer_abertas(amb.arquivos)) == {(RODADA, "B03")}
+    assert (amb.raiz / revisao_trechos.LISTA_A_REFAZER).read_text("utf-8") == lista
+    [baixa] = amb.arquivos.ler_linhas(revisao_trechos.REFEITAS, PeticaoRefeita)
+    assert (baixa.rodada_origem, baixa.caso, baixa.rodada_nova, baixa.versao) == (
+        RODADA,
+        "B01",
+        RODADA,
+        2,
+    )
+    assert (_pasta(amb) / NOME_B01).is_file()
+    assert not (_pasta(amb) / "a_refazer" / NOME_B01).exists()
+    # Uma violação posterior põe a petição na lista outra vez.
+    amb.api.classificacoes.append(texto(_regra(r"R\$ 1\.380", "todas")))
+    _decidir(amb, "B03", {8: ("reprovo", "O valor não vai assim.")})
+    assert _aplicar(amb) == 0
+    assert revisao_trechos.a_refazer_abertas(amb.arquivos)[(RODADA, "B01")] == ["K0002"]
+
+
+# A23
+
+
+def test_aprovados_no_pedido_vem_do_config(tmp_path: Path) -> None:
+    amb = Ambiente(tmp_path, aprovados_no_pedido=1)
+    amb.rodar(["B01", "B02", "B03"])
+    for caso in ("B02", "B03"):
+        _decidir(amb, caso, {4: ("aprovo", "")})
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.")})
+    assert _aplicar(amb) == 0
+    [pedido] = [amb.pedido(Path(c).stem) for c in amb.pedidos("*_classificar_correcao_t1.json")]
+    aprovados = (_parte(pedido, "conteudo") or "").split("aprovados pelo revisor", 1)[1]
+    assert aprovados.count("### C11_") == 1
+
+
+# A24
+
+
+def test_leia_me_sem_caminho_da_maquina(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    texto_ = (_pasta(amb) / "LEIA-ME.md").read_text("utf-8")
+    assert "na pasta do projeto" in texto_ and "~/github" not in texto_
+
+
+# A28
+
+
+@pytest.mark.parametrize("alerta", [0, 100_000])
+def test_alerta_de_gasto_nos_comandos(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], alerta: int
+) -> None:
+    amb = Ambiente(tmp_path, alerta_centavos=alerta)
+    for argumentos in (
+        ["base", "--rodada", RODADA, "--casos", "B01"],
+        ["revisao", "--aplicar", "--rodada", RODADA],
+        ["elementos", "--sugerir", "--rodada", RODADA],
+        ["elementos", "--classificar-variantes", "--rodada", RODADA],
+    ):
+        assert principal.executar(argumentos, amb.servicos, lambda pergunta: "s") == 0
+        assert ("alerta do gasto.toml" in capsys.readouterr().out) == (alerta == 0)
+
+
+# A31
+
+
+def test_formulario_e_lido_so_pela_quebra_de_linha(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    separado = "Descobriu a inscrição\u2028em [DATA].\x0bSegunda\u0085parte."
+    revisao_trechos.salvar_decisao(
+        amb.arquivos, RODADA, "B01", C11_B01, "reprovo", "Falta\u2028a data.", separado
+    )
+    lidas, erros = revisao_trechos.ler_formulario(
+        (_pasta(amb) / "B01_revisao.md").read_text("utf-8"), "B01_revisao.md"
+    )
+    assert erros == [] and (lidas[3].motivo, lidas[3].versao) == ("Falta\u2028a data.", separado)
+    assert _aplicar(amb) == 0
+    exemplo = elementos.Banco(amb.arquivos).exemplo(f"C11_{RODADA}r2_B01_4")
+    assert exemplo is not None and exemplo.texto == separado
+    limpa = (amb.pasta() / "versoes" / "B01_r2.md").read_text("utf-8")
+    assert separado in limpa
+
+
+# A27
+
+
+@pytest.mark.parametrize("alcance", ["elemento", "tipo_de_peca", "todas"])
+def test_envios_ficam_ate_o_numero_estimado(amb: Ambiente, alcance: str) -> None:
+    amb.rodar(["B01", "B03", "B11"])
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
+    # O padrão está em todas as partes: a regra mais larga possível.
+    amb.api.classificacoes += [malformada(), texto(_regra(r"[a-z]{4}", alcance))]
+    ruim = texto({"decisao": "atualiza", "trecho_novo": "CPF 123.456.789-09", "justificativa": "x"})
+    boa = texto({"decisao": "atualiza", "trecho_novo": "10, 20 e 30.", "justificativa": "x"})
+    amb.api.atualizacoes += [malformada(), ruim, malformada(), boa] * 30
+    amb.api.conferencias += [malformada(), _conferencia_com({})] * 30
+    estimativa = revisao_trechos.estimar(RODADA, amb.servicos)
+    enviados = len(amb.api.enviados)
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    feitos = len(amb.api.enviados) - enviados
+    assert feitos <= estimativa.chamadas
+    if alcance == "todas":
+        # O pior caso, contado inteiro, menos a conferência (com o segundo pedido) dos dois
+        # endereçamentos: fora da fórmula, a troca nem chega a ela (brief 043, parte g).
+        assert feitos == estimativa.chamadas - 2 * atualizacao.TENTATIVAS
+    gasto = sum(
+        c.custo_milionesimos
+        for c in amb.servicos.registro.chamadas()
+        if c.tarefa in ("classificar_correcao", "atualizar_trecho")
+    )
+    assert 0 < gasto <= estimativa.custo_milionesimos

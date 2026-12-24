@@ -16,21 +16,24 @@
 
 from __future__ import annotations
 
+import itertools
 import re
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
 from fabrica import atualizacao, elementos, revisao_trechos
-from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude
+from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
+    ConfigVariantes,
     EventoExemplo,
     EventoVariante,
     FichaEscolha,
     MapaTipo,
+    Pedido,
     Resposta,
     RespostaClassificacaoVariante,
     RespostaPropostaVariantes,
@@ -54,6 +57,7 @@ __all__ = [
     "nome_da_variante",
     "pedir",
     "propor_pendentes",
+    "que_existe",
     "todas",
     "trocar",
     "validar",
@@ -67,7 +71,9 @@ TAREFA_CLASSIFICAR = "classificar_variante"
 TAREFA_PROPOR = "propor_variantes"
 _ID = re.compile(r"^V(\d{4})$")
 _ID_VARIANTE = re.compile(r"^[CDEGHIJK]\d{2}-[a-z0-9]+$")
-TRECHOS_NA_PROPOSTA = 10  # os trechos do elemento já escritos que vão no pedido
+# Brief 043: a resposta da classificação quando nenhuma variante descreve o texto. Não é
+# variante: não vale no marcador, não entra na cobertura nem em `variantes_aprovadas.json`.
+NENHUMA = "nenhuma_destas"
 DECISOES = ("aprovar", "recusar", "desfazer")
 
 
@@ -138,6 +144,14 @@ def todas(arquivos: Arquivos) -> dict[str, list[VarianteElemento]]:
 
 def ids(arquivos: Arquivos) -> dict[str, list[str]]:
     return {codigo: [v.id for v in lista] for codigo, lista in todas(arquivos).items()}
+
+
+def que_existe(
+    por_codigo: Mapping[str, Sequence[VarianteElemento]], codigo: str, variante: str | None
+) -> str | None:
+    """Brief 043: a variante, se ainda existe para o elemento; a de uma aprovação desfeita
+    volta a "sem variante"."""
+    return variante if variante in [v.id for v in por_codigo.get(codigo, [])] else None
 
 
 def nome_da_variante(arquivos: Arquivos, variante: str | None) -> str:
@@ -273,10 +287,6 @@ def _pedir[M: BaseModel](
     return None, "resposta fora do formato duas vezes", ""
 
 
-def _custo(servicos: Servicos, tarefa: str, texto: str) -> int:
-    return atualizacao.custo_previsto(servicos, tarefa, texto)
-
-
 # ---------------------------------------------------------------------------
 # Classificação das partes já escritas (seção 4)
 # ---------------------------------------------------------------------------
@@ -287,10 +297,42 @@ class ParteSemVariante:
     rodada: str
     ficha: FichaEscolha
     bloco: revisao_trechos.Bloco
+    serie: int = 1  # brief 043: o pedido desta lista de variantes e deste texto
 
     @property
     def peca(self) -> str:
-        return f"{self.rodada}_{self.ficha.id}_variante_p{self.bloco.parte}"
+        sufixo = f"_n{self.serie}" if self.serie > 1 else ""
+        return f"{self.rodada}_{self.ficha.id}_variante_p{self.bloco.parte}{sufixo}"
+
+
+def _do_pedido(p: ParteSemVariante, arquivos: Arquivos) -> ParteSemVariante | None:
+    """A parte com a série do pedido dela; None se os dois pedidos iguais já tiveram
+    resposta e nenhuma valeu (fica para o responsável, na página).
+
+    Brief 043: o pedido sem resposta não conta como falha, e é retomado; o pedido feito
+    com outra lista de variantes, ou sobre outro texto, dá lugar a um novo.
+    """
+    partes = _partes_da_classificacao(p, arquivos)
+    for serie in itertools.count(1):
+        desta = replace(p, serie=serie)
+        caminhos = [
+            f"{PEDIDOS}/{nome_do_pedido(desta.peca, None, TAREFA_CLASSIFICAR, t)}.json"
+            for t in (1, 2)
+        ]
+        if not arquivos.existe(caminhos[0]):
+            return desta
+        gravadas = {q.nome: q.texto for q in arquivos.ler_json(caminhos[0], Pedido).partes}
+        if all(gravadas.get(nome) == partes[nome] for nome in ("estrutura", "conteudo")):
+            return None if respondido(arquivos, caminhos[1]) else desta
+    raise AssertionError("inalcançável")
+
+
+def respondido(arquivos: Arquivos, caminho_do_pedido: str) -> bool:
+    return arquivos.existe(f"{RESPOSTAS}/{PurePosixPath(caminho_do_pedido).name}")
+
+
+def _oferecidas(ids_: Iterable[str]) -> str:
+    return ", ".join(sorted(ids_))
 
 
 def _sem_variante(arquivos: Arquivos, rodada: str) -> list[ParteSemVariante]:
@@ -298,6 +340,7 @@ def _sem_variante(arquivos: Arquivos, rodada: str) -> list[ParteSemVariante]:
     que já tiveram os dois pedidos recusados (ficam para o responsável, na página)."""
     banco = elementos.Banco(arquivos)
     com_variantes = todas(arquivos)
+    nenhuma = banco.nenhuma_variante()  # brief 043
     achadas: list[ParteSemVariante] = []
     vistos: set[str] = set()
     for r, ficha in atualizacao.peticoes(arquivos):
@@ -308,9 +351,11 @@ def _sem_variante(arquivos: Arquivos, rodada: str) -> list[ParteSemVariante]:
             if b.codigo not in com_variantes or b.variante is not None or b.trecho in vistos:
                 continue
             vistos.add(b.trecho)
-            parte = ParteSemVariante(rodada, ficha, b)
-            t2 = f"{PEDIDOS}/{parte.peca}_{TAREFA_CLASSIFICAR}_t2.json"
-            if not arquivos.existe(t2):
+            dita = nenhuma.get(b.trecho)
+            if dita is not None and dita.item == _oferecidas(v.id for v in com_variantes[b.codigo]):
+                continue  # nenhuma serviu, e as variantes ainda são as mesmas
+            parte = _do_pedido(ParteSemVariante(rodada, ficha, b), arquivos)
+            if parte is not None:
                 achadas.append(parte)
     return achadas
 
@@ -351,13 +396,16 @@ def classificar_rodada(
     feitas = Classificadas()
     if not partes:
         return feitas
-    custo = sum(
-        _custo(
-            servicos, TAREFA_CLASSIFICAR, "".join(_partes_da_classificacao(p, arquivos).values())
+    custo = atualizacao.TENTATIVAS * sum(
+        atualizacao.custo_previsto(
+            servicos,
+            TAREFA_CLASSIFICAR,
+            _partes_da_classificacao(p, arquivos),
+            RespostaClassificacaoVariante,
         )
         for p in partes
     )
-    if not confirmar(len(partes), custo):
+    if not confirmar(atualizacao.TENTATIVAS * len(partes), custo):
         return None
     api = servicos.api_claude
     if api is None:
@@ -376,26 +424,31 @@ def classificar_rodada(
         aceitas = validas.get(p.bloco.codigo, [])
 
         def aceita(r: RespostaClassificacaoVariante, aceitas: list[str] = aceitas) -> bool:
-            return r.variante in aceitas
+            return r.variante in aceitas or r.variante == NENHUMA
 
         lida, porque, _ = _pedir(api, arquivos, caminho, RespostaClassificacaoVariante, aceita)
         if lida is None:
             feitas.sem_variante.append((p.bloco.trecho, porque))
             avisar(f"{p.ficha.id}: {p.bloco.trecho} sem variante ({porque})")
             continue
+        nenhuma = lida.variante == NENHUMA  # brief 043
         banco.registrar(
             EventoExemplo(
                 exemplo=p.bloco.trecho,
-                evento="variante_atribuida",
+                evento="nenhuma_variante" if nenhuma else "variante_atribuida",
                 rodada=rodada,
                 caso=p.ficha.id,
                 versao=None,
                 motivo=lida.justificativa,
                 novo_exemplo=None,
-                item=lida.variante,
+                item=_oferecidas(aceitas) if nenhuma else lida.variante,
                 quando=servicos.relogio(),
             )
         )
+        if nenhuma:
+            feitas.sem_variante.append((p.bloco.trecho, lida.justificativa))
+            avisar(f"{p.ficha.id}: {p.bloco.trecho} sem variante ({lida.justificativa})")
+            continue
         feitas.atribuidas.append((p.bloco.trecho, lida.variante))
         avisar(f"{p.ficha.id}: {p.bloco.trecho} → {lida.variante}")
     return feitas
@@ -501,7 +554,9 @@ def pedir(
     return p
 
 
-def _partes_da_proposta(p: Proposta, arquivos: Arquivos) -> dict[str, str]:
+def _partes_da_proposta(p: Proposta, servicos: Servicos) -> dict[str, str]:
+    arquivos = servicos.arquivos
+    no_pedido = servicos.config.geral.variantes.trechos_na_proposta
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     banco = elementos.Banco(arquivos)
     historicos = banco.historicos()
@@ -515,7 +570,7 @@ def _partes_da_proposta(p: Proposta, arquivos: Arquivos) -> dict[str, str]:
     linhas = ["## Indicação do revisor", "", p.tipos or "(nenhuma)", ""]
     linhas += ["## Trechos já escritos", ""]
     for e in sorted(trechos, key=lambda e: e.id):
-        if len(vistos) >= TRECHOS_NA_PROPOSTA or elementos.normalizar(e.texto) in vistos:
+        if len(vistos) >= no_pedido or elementos.normalizar(e.texto) in vistos:
             continue
         vistos.add(elementos.normalizar(e.texto))
         linhas += [f"### {e.id} ({e.tipo})", "", e.texto, ""]
@@ -526,8 +581,9 @@ def _partes_da_proposta(p: Proposta, arquivos: Arquivos) -> dict[str, str]:
     }
 
 
-def _caminho_da_proposta(api: ApiClaude, arquivos: Arquivos, p: Proposta) -> str:
+def _caminho_da_proposta(api: ApiClaude, servicos: Servicos, p: Proposta) -> str:
     """O pedido desta vez: o último, se ainda não falhou duas vezes; senão um novo."""
+    arquivos = servicos.arquivos
     peca = f"variantes_{p.id}"
     feitos = sorted(
         (int(m.group(1)), c)
@@ -537,24 +593,24 @@ def _caminho_da_proposta(api: ApiClaude, arquivos: Arquivos, p: Proposta) -> str
     if feitos:
         numero, caminho = feitos[-1]
         t2 = caminho.replace("_t1.json", "_t2.json")
-        if not arquivos.existe(t2):
+        if not respondido(arquivos, t2):  # brief 043: sem resposta, é retomado
             return caminho
         versao = numero + 1
     else:
         versao = 1
-    partes = _partes_da_proposta(p, arquivos)
+    partes = _partes_da_proposta(p, servicos)
     return api.gravar_pedido(
         p.rodada, peca, versao, TAREFA_PROPOR, partes, RespostaPropostaVariantes
     )
 
 
 def _proposta_aceita(
-    codigo: str, existentes: set[str]
+    codigo: str, existentes: set[str], numeros: ConfigVariantes
 ) -> Callable[[RespostaPropostaVariantes], bool]:
     def aceita(r: RespostaPropostaVariantes) -> bool:
         novos = [v.id for v in r.variantes]
         return (
-            2 <= len(novos) <= 4
+            numeros.minimo_na_proposta <= len(novos) <= numeros.maximo_na_proposta
             and len(set(novos)) == len(novos)
             and all(_ID_VARIANTE.match(i) and i.startswith(f"{codigo}-") for i in novos)
             and not existentes & set(novos)
@@ -568,7 +624,7 @@ def propor_pendentes(
     confirmar: Callable[[int, int], bool] = lambda chamadas, custo: True,
     avisar: Callable[[str], None] = lambda linha: None,
 ) -> list[str] | None:
-    """`elementos --propor-variantes`: uma chamada por pedido ainda sem proposta.
+    """`elementos --propor-variantes`: uma pergunta por pedido ainda sem proposta.
 
     Devolve os ids com proposta nova; None se o responsável não confirmar.
     """
@@ -576,11 +632,13 @@ def propor_pendentes(
     pedidos = [p for p in estados(arquivos).values() if p.situacao == "pedida"]
     if not pedidos:
         return []
-    custo = sum(
-        _custo(servicos, TAREFA_PROPOR, "".join(_partes_da_proposta(p, arquivos).values()))
+    custo = atualizacao.TENTATIVAS * sum(
+        atualizacao.custo_previsto(
+            servicos, TAREFA_PROPOR, _partes_da_proposta(p, servicos), RespostaPropostaVariantes
+        )
         for p in pedidos
     )
-    if not confirmar(len(pedidos), custo):
+    if not confirmar(atualizacao.TENTATIVAS * len(pedidos), custo):
         return None
     api = servicos.api_claude
     if api is None:
@@ -588,13 +646,13 @@ def propor_pendentes(
     feitas: list[str] = []
     existentes = {v.id for lista in todas(arquivos).values() for v in lista}
     for p in pedidos:
-        caminho = _caminho_da_proposta(api, arquivos, p)
+        caminho = _caminho_da_proposta(api, servicos, p)
         lida, porque, nome = _pedir(
             api,
             arquivos,
             caminho,
             RespostaPropostaVariantes,
-            _proposta_aceita(p.codigo, existentes),
+            _proposta_aceita(p.codigo, existentes, servicos.config.geral.variantes),
         )
         if lida is None:
             avisar(f"{p.id} ({p.codigo}): sem proposta ({porque}); rode de novo para pedir outra")

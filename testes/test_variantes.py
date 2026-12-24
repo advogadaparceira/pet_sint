@@ -5,6 +5,7 @@ Tudo com cliente falso da API e pasta temporária; nenhum teste fala com a API.
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 from pathlib import Path
@@ -13,21 +14,28 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import elementos, revisao_trechos, variantes
+from fabrica import atualizacao, elementos, revisao_trechos, variantes
 from fabrica.comum.formatos import (
     AtualizacaoTrecho,
+    Correcao,
     EventoExemplo,
     Pedido,
     ResultadoProgramaBase,
     VariantesDoCaso,
 )
+from testes.test_api_claude import erro_rede
 from testes.test_base import (
+    CLASSIFICACAO_PADRAO,
     PETICAO_OK,
     RODADA,
     Ambiente,
+    _caso_do_pedido,
     _parte,
+    _variante_pedida,
     com_variante,
+    malformada,
     mensagem,
+    resposta_conferencia,
     resposta_redacao,
     texto,
 )
@@ -134,7 +142,7 @@ def test_pedido_de_redacao_traz_variante_pedida_e_fichas_com_variantes(amb: Ambi
     estrutura = _parte(pedido, "estrutura") or ""
     assert GERAIS in estrutura and ESPECIAIS in estrutura
     assert "Quando a petição pede ou prevê acordo" in estrutura
-    assert "<!-- elemento: C04 | variante:" in estrutura
+    assert "| variante:" not in estrutura  # brief 043: a ordem é da instrução
     instrucao = (amb.raiz / "instrucoes" / "base_redacao.md").read_text("utf-8")
     assert _parte(pedido, "instrucoes") == instrucao
     assert (
@@ -223,7 +231,7 @@ def test_banco_so_oferece_exemplos_da_mesma_variante(amb: Ambiente) -> None:
     assert c04 == [C04_B01]
     banco = elementos.Banco(amb.arquivos)
     mapa = elementos.mapa_do_tipo(elementos.ler_mapa(amb.arquivos), INICIAL)
-    escolhidos = banco.escolher(INICIAL, "x", mapa, {"C04": ESPECIAIS})
+    escolhidos = banco.escolher(INICIAL, "x", mapa, amb.numeros, {"C04": ESPECIAIS})
     assert [e.id for e in escolhidos["C04"]] == [f"C04_{RODADA}_B02_3"]
 
 
@@ -576,3 +584,333 @@ def test_segundo_pedido_de_tipos_com_outro_texto_e_recusado(amb: Ambiente) -> No
         assert len(variantes.ler_eventos(amb.arquivos)) == 1
     finally:
         pagina.fechar()
+
+
+# Brief 043 ----------------------------------------------------------------
+
+CLASSIFICAR = ["elementos", "--classificar-variantes", "--rodada", RODADA]
+PROPOR = ["elementos", "--propor-variantes"]
+
+
+def _cair(argumentos: dict[str, Any]) -> Any:
+    raise erro_rede()
+
+
+def _correcao_de_variante(amb: Ambiente, variante: str, **classificada: str) -> None:
+    """Uma correção de alcance `variante` da C04, gravada como a classificação gravaria."""
+    amb.arquivos.acrescentar_linha(
+        revisao_trechos.CORRECOES,
+        Correcao.model_validate(
+            {
+                "id": "K0001",
+                "data": datetime.date(2026, 12, 3),
+                "rodada": RODADA,
+                "trecho": C04_B01,
+                "caso": "B01",
+                "tipo_peca": INICIAL,
+                "codigo": "C04",
+                "motivo": "m",
+                "classificada": {**CLASSIFICACAO_PADRAO, "alcance": "variante", **classificada},
+                "rebaixada": "",
+                "variante": variante,
+            }
+        ),
+    )
+
+
+# A15
+
+
+def _responder_ao_revisor(argumentos: dict[str, Any]) -> Any:
+    """A conferência que passa, com a pergunta K0001 respondida só se foi pedida."""
+    dados = resposta_conferencia(_caso_do_pedido(argumentos))
+    if "correcao_K0001" in json.dumps(argumentos, ensure_ascii=False):
+        dados["itens"].append({"item": "correcao_K0001", "resposta": "passa", "trecho": "t"})
+    return mensagem(json.dumps(dados, ensure_ascii=False))
+
+
+@pytest.mark.parametrize(
+    ("tipo", "pedido", "marca"),
+    [
+        ("pergunta_ao_conferente", "base_conferencia", "- correcao_K0001: Só da especial."),
+        ("orientacao_ao_redator", "base_redacao", "- K0001: Só da especial."),
+    ],
+)
+def test_pergunta_e_orientacao_so_para_a_peticao_com_a_variante(
+    amb: Ambiente, tipo: str, pedido: str, marca: str
+) -> None:
+    amb.rodar(["B01"])
+    _correcao_de_variante(amb, ESPECIAIS, tipo=tipo, texto="Só da especial.")
+    amb.api.conferencias += [_responder_ao_revisor] * 2
+    amb.rodar(["B02", "B03"])
+    assert _pedidas(amb, "B02") == {"C04": ESPECIAIS} and _pedidas(amb, "B03") == {"C04": GERAIS}
+    com, sem = (
+        _parte(amb.pedido(f"{RODADA}_{caso}_v1_{pedido}_t1"), "estrutura") or ""
+        for caso in ("B02", "B03")
+    )
+    assert marca in com and marca not in sem
+    assert amb.desfecho("B02").situacao == amb.desfecho("B03").situacao == "aprovada"
+
+
+def test_regra_de_variante_usa_a_variante_que_vale_no_banco(amb: Ambiente) -> None:
+    amb.rodar(["B01"])  # o marcador diz geral; o responsável troca para a especial
+    variantes.trocar(RODADA, "B01", C04_B01, ESPECIAIS, amb.servicos)
+    _correcao_de_variante(
+        amb, ESPECIAIS, tipo="regra_do_programa", padrao_proibido="Por seu advogado"
+    )
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    assert revisao_trechos.a_refazer_abertas(amb.arquivos) == {(RODADA, "B01"): ["K0001"]}
+
+
+@pytest.mark.parametrize(
+    ("alcance", "tipo"),
+    [("variante", "regra_do_programa"), ("elemento", "orientacao_ao_redator")],
+)
+def test_regra_de_variante_so_e_comparada_com_aprovados_dela(
+    amb: Ambiente, alcance: str, tipo: str
+) -> None:
+    amb.rodar(["B01", "B02"])  # geral e especial, com o mesmo texto
+    [especial] = [e.id for e in elementos.Banco(amb.arquivos).exemplos() if e.variante == ESPECIAIS]
+    for caso, trecho, decisao in (("B01", C04_B01, "aprovo"), ("B02", especial, "reprovo")):
+        motivo = "Diga os poderes." if decisao == "reprovo" else ""
+        revisao_trechos.salvar_decisao(amb.arquivos, RODADA, caso, trecho, decisao, motivo, "")
+    regra = {
+        **CLASSIFICACAO_PADRAO,
+        "tipo": "regra_do_programa",
+        "alcance": alcance,
+        "padrao_proibido": "Por seu advogado",
+    }
+    amb.api.classificacoes.append(texto(regra))
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    [correcao] = revisao_trechos.ler_correcoes(amb.arquivos)
+    assert correcao.classificada.tipo == tipo
+
+
+# A20
+
+
+def _sem_variante_na_b01(amb: Ambiente, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as m:
+        m.setattr(variantes, "todas", lambda arquivos: {})
+        amb.api.redacoes.append(_redacao_sem_variante())
+        amb.rodar(["B01"])
+
+
+def test_segundo_pedido_de_classificacao_sem_resposta_e_retomado(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sem_variante_na_b01(amb, monkeypatch)
+    errada = texto({"variante": "C04-outra", "justificativa": "?"})
+    amb.api.variantes += [errada] + [_cair] * 4
+    assert _comando(amb, CLASSIFICAR) == 1
+    assert len(_pedidos(amb, "classificar_variante")) == 2
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert len(_pedidos(amb, "classificar_variante")) == 2  # o mesmo t2
+    assert _cobertura(amb)[("C04", GERAIS, INICIAL)] == 1
+
+
+def test_segundo_pedido_de_proposta_sem_resposta_e_retomado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    variantes.pedir("C11", "", RODADA, "B01", f"C11_{RODADA}_B01_4", amb.servicos)
+    amb.api.propostas += [_proposta(n=1)] + [_cair] * 4
+    assert _comando(amb, PROPOR) == 1
+    assert _comando(amb, PROPOR) == 0
+    assert len(_pedidos(amb, "propor_variantes")) == 2
+    assert variantes.estados(amb.arquivos)["V0001"].situacao == "pendente"
+
+
+def test_variante_que_deixou_de_existir_volta_a_sem_variante(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    c11 = f"C11_{RODADA}_B01_4"
+    variantes.pedir("C11", "", RODADA, "B01", c11, amb.servicos)
+    amb.api.propostas.append(_proposta())
+    assert _comando(amb, PROPOR) == 0
+    variantes.validar("V0001", "aprovar", "", amb.servicos)
+    amb.api.variantes.append(texto({"variante": "C11-simples", "justificativa": "."}))
+    assert _comando(amb, CLASSIFICAR) == 0
+    variantes.validar("V0001", "recusar", "", amb.servicos)
+    _, lista = atualizacao.blocos_atuais(amb.arquivos, RODADA, "B01", elementos.Banco(amb.arquivos))
+    assert next(b.variante for b in lista if b.trecho == c11) is None
+    pagina = Pagina(amb)
+    try:
+        trechos = pagina.get(f"/api/peticao?rodada={RODADA}&id=B01")["trechos"]
+        assert next(t["variante"] for t in trechos if t["trecho"] == c11) is None
+    finally:
+        pagina.fechar()
+    variantes.pedir("C11", "", RODADA, "B01", c11, amb.servicos)
+    assert _comando(amb, PROPOR) == 0  # C11-um e C11-dois
+    variantes.validar("V0002", "aprovar", "", amb.servicos)
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert elementos.Banco(amb.arquivos).variante_de(c11) == "C11-um"
+    assert len(_pedidos(amb, "classificar_variante")) == 2  # cada lista, um pedido
+
+
+# A17
+
+
+def _corrigida(argumentos: dict[str, Any]) -> Any:
+    certa = PETICAO_OK.replace("Lei 9.099/1995", "lei dos juizados")
+    dados = resposta_redacao(certa, variante=_variante_pedida(argumentos))
+    return mensagem(json.dumps(dados, ensure_ascii=False))
+
+
+def test_refazer_inclui_a_peticao_de_cobertura(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    assert _comando(amb, ["base", "--rodada", RODADA, "--cobrir-variantes"]) == 0
+    regra = {
+        **CLASSIFICACAO_PADRAO,
+        "tipo": "regra_do_programa",
+        "alcance": "todas",
+        "padrao_proibido": r"Lei 9\.099",
+    }
+    amb.api.classificacoes.append(texto(regra))
+    trecho = f"C11_{RODADA}_B01_4"
+    revisao_trechos.salvar_decisao(
+        amb.arquivos, RODADA, "B01", trecho, "reprovo", "Não cite a lei.", ""
+    )
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    cobertura = "B01-C04-especiais"
+    assert set(revisao_trechos.a_refazer_abertas(amb.arquivos)) == {
+        (RODADA, "B01"),
+        (RODADA, cobertura),
+    }
+    amb.api.redacoes += [_corrigida, _corrigida]
+    assert _comando(amb, ["base", "--rodada", "b02", "--refazer"]) == 0
+    assert revisao_trechos.a_refazer_abertas(amb.arquivos) == {}
+    lidas = amb.arquivos.ler_json(f"saida/base/b02/{cobertura}_variantes.json", VariantesDoCaso)
+    assert [v.variante for v in lidas.variantes_pedidas] == [ESPECIAIS]
+
+
+# A23
+
+
+def test_numeros_das_variantes_vem_do_config(tmp_path: Path) -> None:
+    amb = Ambiente(tmp_path, trechos_na_proposta=1, minimo_na_proposta=1)
+    amb.rodar(["B01", "B03"])
+    trecho = f"C11_{RODADA}_B01_4"
+    revisao_trechos.salvar_decisao(
+        amb.arquivos, RODADA, "B01", trecho, "reprovo", "", "Texto novo."
+    )
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    variantes.pedir("C11", "", RODADA, "B01", trecho, amb.servicos)
+    amb.api.propostas.append(_proposta(n=1))
+    assert _comando(amb, PROPOR) == 0
+    [pedido] = _pedidos(amb, "propor_variantes")  # uma variante só já serve
+    assert (_parte(pedido, "conteudo") or "").count("### C11_") == 1
+
+
+# A27
+
+
+def test_estimativas_das_variantes_contam_o_segundo_pedido(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sem_variante_na_b01(amb, monkeypatch)
+    previstos: list[int] = []
+
+    def confirmar(chamadas: int, custo: int) -> bool:
+        previstos.append(chamadas)
+        return True
+
+    amb.api.variantes.append(malformada())
+    enviados = len(amb.api.enviados)
+    variantes.classificar_rodada(RODADA, amb.servicos, confirmar)
+    assert len(amb.api.enviados) - enviados == previstos[0] == 2
+    variantes.pedir("C11", "", RODADA, "B01", f"C11_{RODADA}_B01_4", amb.servicos)
+    amb.api.propostas.append(malformada())
+    enviados = len(amb.api.enviados)
+    variantes.propor_pendentes(amb.servicos, confirmar)
+    assert len(amb.api.enviados) - enviados == previstos[1] == 2
+
+
+# Brief 043, parte e: `nenhuma_destas` -----------------------------------------------
+
+
+NENHUMA = {"variante": "nenhuma_destas", "justificativa": "Não diz que poderes tem."}
+
+
+def _cartao(amb: Ambiente) -> dict[str, Any]:
+    pagina = Pagina(amb)
+    try:
+        trechos = pagina.get(f"/api/peticao?rodada={RODADA}&id=B01")["trechos"]
+        [cartao] = [t for t in trechos if t["trecho"] == C04_B01]
+        assert "t.sem_variante_porque" in pagina.get("/")
+        return dict(cartao)
+    finally:
+        pagina.fechar()
+
+
+def test_nenhuma_destas_e_resposta_valida(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _sem_variante_na_b01(amb, monkeypatch)
+    amb.api.variantes.append(texto(NENHUMA))
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert "1 sem variante" in capsys.readouterr().out
+    assert len(_pedidos(amb, "classificar_variante")) == 1
+    [evento] = [e for e in _eventos(amb) if e.evento == "nenhuma_variante"]
+    assert (evento.exemplo, evento.motivo) == (C04_B01, NENHUMA["justificativa"])
+    assert evento.item == f"{ESPECIAIS}, {GERAIS}"
+    assert elementos.Banco(amb.arquivos).variante_de(C04_B01) is None
+    assert _cobertura(amb)[("C04", GERAIS, INICIAL)] == 0
+    assert not any("nenhuma" in v for _, v, _ in _cobertura(amb))
+    cartao = _cartao(amb)
+    assert cartao["variante"] is None
+    assert cartao["sem_variante_porque"] == NENHUMA["justificativa"]
+    instrucao = (amb.raiz / "instrucoes" / "classificar_variante.md").read_text("utf-8")
+    assert "nenhuma_destas" in instrucao
+
+
+def test_nenhuma_destas_so_volta_com_variante_nova(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sem_variante_na_b01(amb, monkeypatch)
+    amb.api.variantes.append(texto(NENHUMA))
+    assert _comando(amb, CLASSIFICAR) == 0
+    enviados = len(amb.api.enviados)
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert len(amb.api.enviados) == enviados
+    variantes.pedir("C04", "", RODADA, "B01", C04_B01, amb.servicos)
+    variantes.propor_pendentes(amb.servicos)
+    variantes.validar("V0001", "aprovar", "", amb.servicos)
+    nova = variantes.estados(amb.arquivos)["V0001"].variantes[0].id
+    amb.api.variantes.append(texto({"variante": nova, "justificativa": "Agora serve."}))
+    enviados = len(amb.api.enviados)
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert len(amb.api.enviados) == enviados + 1
+    assert elementos.Banco(amb.arquivos).variante_de(C04_B01) == nova
+    assert _cartao(amb)["sem_variante_porque"] == ""
+
+
+def test_escolha_do_responsavel_vale_depois_de_nenhuma_destas(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sem_variante_na_b01(amb, monkeypatch)
+    amb.api.variantes.append(texto(NENHUMA))
+    assert _comando(amb, CLASSIFICAR) == 0
+    variantes.trocar(RODADA, "B01", C04_B01, GERAIS, amb.servicos)
+    assert elementos.Banco(amb.arquivos).variante_de(C04_B01) == GERAIS
+    cartao = _cartao(amb)
+    assert (cartao["variante"], cartao["sem_variante_porque"]) == (GERAIS, "")
+    enviados = len(amb.api.enviados)
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert len(amb.api.enviados) == enviados
+
+
+def test_id_que_nao_existe_continua_recusado(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sem_variante_na_b01(amb, monkeypatch)
+    amb.api.variantes += [texto({"variante": "C04-outra", "justificativa": "?"}), texto(NENHUMA)]
+    assert _comando(amb, CLASSIFICAR) == 0
+    assert len(_pedidos(amb, "classificar_variante")) == 2
+    assert [e.evento for e in _eventos(amb) if "variante" in e.evento] == ["nenhuma_variante"]
+
+
+def test_marcador_com_nenhuma_destas_e_divergencia(amb: Ambiente) -> None:
+    amb.api.redacoes.append(texto(resposta_redacao(variante="nenhuma_destas")))
+    amb.rodar(["B01"])
+    programa = amb.arquivos.ler_json(
+        f"saida/base/{RODADA}/B01_v1_programa.json", ResultadoProgramaBase
+    )
+    assert any("nenhuma_destas" in d.extraido for d in programa.divergencias)

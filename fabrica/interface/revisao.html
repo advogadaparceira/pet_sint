@@ -411,7 +411,7 @@ function cartao(t, rodada, id, compacto) {
       el("div", { class: "quem" },
         el("span", { class: "pequeno" }, (compacto ? id + " · " : "") + "Trecho " + t.numero + " de " + t.total + " · elemento " + t.codigo),
         el("span", { class: "elemento" }, t.nome),
-        (t.variantes || []).length ? el("span", { class: "variante" }, el("strong", null, "Variante: "), t.variante_nome || "sem variante — escolha em “Trocar variante”") : null,
+        (t.variantes || []).length ? el("span", { class: "variante" }, el("strong", null, "Variante: "), t.variante_nome || "sem variante — escolha em “Trocar variante”" + (t.sem_variante_porque ? ". A IA respondeu que nenhuma serve: " + t.sem_variante_porque : "")) : null,
         compacto ? null : el("button", { type: "button", class: "ligacao", onclick: () => escolher(t.trecho) }, "Ver nas outras petições")),
       el("div", { class: "botoes" },
         // Só as ações possíveis aparecem; o lugar de cada botão fica sempre reservado,
@@ -790,24 +790,28 @@ async function aoAplicar() {
   try { e = await enviar("/api/estimar", { rodada: estado.rodada }); }
   catch (falha) { janela(el("h2", null, "Não dá para aplicar"), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
   const avisos = e.avisos.length ? el("div", { class: "alerta" }, e.avisos.map((a) => "• " + a).join("\n")) : null;
-  if (!e.decisoes) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
-  janela(el("h2", null, "Aplicar a revisão da rodada " + estado.rodada + "?"),
+  if (!e.decisoes && !e.retomar) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
+  // Brief 043: a aplicação parou antes do fim e não há decisão nova: só falta retomar.
+  const retomar = !e.decisoes && e.retomar;
+  janela(el("h2", null, (retomar ? "Retomar" : "Aplicar") + " a revisão da rodada " + estado.rodada + "?"),
+    retomar ? el("div", null, "A última aplicação parou antes do fim. O que já foi feito não é pedido de novo.") : null,
     el("ul", null,
       el("li", null, e.decisoes + " decisão(ões) nova(s)"),
       el("li", null, e.classificacoes + " correção(ões) a classificar pela IA"),
       el("li", null, e.versoes + " versão(ões) correta(s) a aplicar"),
       el("li", null, e.trechos + " trecho(s) para o agente olhar nas petições parecidas"),
-      el("li", null, "Custo estimado: US$ " + e.dolares.toFixed(2))),
+      el("li", null, "até " + e.chamadas + " envio(s) à API"),
+      el("li", null, "Custo estimado, no máximo: US$ " + e.dolares.toFixed(2))),
     e.aviso ? el("div", { class: "destaque" }, "Atenção: a estimativa passa de US$ " + e.limite_dolares.toFixed(2) + ".") : null,
     avisos,
-    el("div", { class: "pequeno" }, "A estimativa é pessimista: conta o teto de saída de cada pedido e uma conferência por trecho."),
+    el("div", { class: "pequeno" }, "A estimativa é o pior caso. Conta, com o teto de saída de cada pedido: para cada trecho, o primeiro e o segundo pedido ao agente e uma conferência; e a repetição de todo pedido cuja resposta venha fora do formato. A correção que a IA ainda não classificou conta o maior alcance possível: todos os trechos das outras petições. O gasto real costuma ser bem menor."),
     el("div", { class: "acoes" },
       el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
-      el("button", { type: "button", class: "principal", onclick: confirmar }, "Confirmar e aplicar")));
+      el("button", { type: "button", class: "principal", onclick: () => confirmar(e.codigo) }, retomar ? "Retomar" : "Confirmar e aplicar")));
 }
 
-async function confirmar() {
-  try { await enviar("/api/aplicar", { rodada: estado.rodada }); }
+async function confirmar(codigo) {
+  try { await enviar("/api/aplicar", { rodada: estado.rodada, codigo: codigo }); }
   catch (falha) { janela(el("h2", null, "Não deu para começar"), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
   document.getElementById("aplicar").disabled = true;
   acompanhar();
@@ -816,7 +820,7 @@ async function confirmar() {
 async function acompanhar() {
   const a = await pegar("/api/andamento");
   if (a.rodando) {
-    janela(el("h2", null, "Aplicando a revisão…"), el("div", { class: "pequeno" }, "Pode levar alguns minutos. Não feche o Terminal."), el("div", { class: "linhas" }, a.linhas.join("\n") || "começando"));
+    janela(el("h2", null, "Aplicando a revisão…"), el("div", { class: "pequeno" }, "Pode levar alguns minutos. Não feche o Terminal."), a.alerta ? el("div", { class: "destaque" }, a.alerta) : null, el("div", { class: "linhas" }, a.linhas.join("\n") || "começando"));
     setTimeout(acompanhar, 2000);
     return;
   }
@@ -824,6 +828,7 @@ async function acompanhar() {
   const r = a.resultado;
   janela(el("h2", null, a.erro ? "A aplicação parou" : "Revisão aplicada"),
     a.erro ? el("div", { class: "alerta" }, a.erro) : null,
+    a.alerta ? el("div", { class: "destaque" }, a.alerta) : null,
     r ? el("ul", null,
       el("li", null, r.aprovados + " trecho(s) aprovado(s) viram modelo"),
       r.desfeitos ? el("li", null, r.desfeitos + " decisão(ões) desfeita(s)") : null,

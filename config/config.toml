@@ -94,19 +94,19 @@ teto_saida_tokens = 6000   # brief 038, seção 5
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
 esperas_novas_tentativas_segundos = [30, 120, 480]   # §7.1: 30 s, 2 min, 8 min
-divisor_caracteres_por_token = 2.0       # brief 042, G1: menor valor dos pedidos gravados (2,11), menos 5%
+divisor_caracteres_por_token = 1.8       # brief 043, A27: menor valor dos pedidos gravados com o esquema da resposta (1,96), menos 5%
 
 [volume]
 pecas_por_tipo = 10   # PLANO §3; ARQUITETURA §2.1 e §5.1
 copias_opus_por_peca_boa = 4   # PLANO §3; ARQUITETURA §2.1 e §5.1
-copias_programa_por_peca_boa = 1   # PLANO §3; ARQUITETURA §2.1 e §5.1
+copias_programa_por_peca_boa = 1   # o código não lê esta chave; documenta a escolha: PLANO §3; ARQUITETURA §2.1 e §5.1
 fracao_copias_opus_sutis = 0.5   # PLANO §3; ARQUITETURA §2.1 e §5.1
 versoes_maximas = 3   # ARQUITETURA §5.3
 
 [plano_b]                                # ARQUITETURA §5.12.6
 normal_a_partir_de_pecas_boas = 20   # ARQUITETURA §5.12.6
-faixa_media_de = 14   # ARQUITETURA §5.12.6
-faixa_media_ate = 19   # ARQUITETURA §5.12.6
+faixa_media_de = 14   # o código não lê esta chave; documenta a escolha: ARQUITETURA §5.12.6
+faixa_media_ate = 19   # o código não lê esta chave; documenta a escolha: ARQUITETURA §5.12.6
 copias_opus_por_peca_boa_faixa_media = 6   # ARQUITETURA §5.12.6
 inconclusivo_abaixo_de = 14   # ARQUITETURA §5.12.6
 
@@ -143,8 +143,8 @@ fracao_sem_local_para_ressalva = 0.20   # ARQUITETURA §5.12.4
 [referencias_legais]
 ano_das_fichas = 2026   # ARQUITETURA §2.1
 salario_minimo_centavos = 162100   # ARQUITETURA §2.1
-salario_minimo_norma = "Decreto nº 12.797, de 23/12/2025"   # ARQUITETURA §2.1
-salario_minimo_data_conferencia = "2026-11-21"   # ARQUITETURA §2.1
+salario_minimo_norma = "Decreto nº 12.797, de 23/12/2025"   # o código não lê esta chave; documenta a escolha: ARQUITETURA §2.1
+salario_minimo_data_conferencia = "2026-11-21"   # o código não lê esta chave; documenta a escolha: ARQUITETURA §2.1
 alcada_em_salarios_minimos = 40          # alçada de R$ 64.840,00
 
 [ddds]
@@ -154,7 +154,7 @@ data_conferencia = "2026-11-21"   # PENDENTE: confirmar a data da conferência d
 [criterios]                              # ARQUITETURA §5.1, §5.7, §6
 taxa_minima = 0.80   # ARQUITETURA §5.1, §5.7 e §6
 limite_inferior_minimo = 0.65   # ARQUITETURA §5.1, §5.7 e §6
-confianca = 0.95   # ARQUITETURA §5.1, §5.7 e §6
+confianca = 0.95   # o código não lê esta chave; documenta a escolha: ARQUITETURA §5.1, §5.7 e §6
 pontos_dependencia_opus = 15   # ARQUITETURA §5.1, §5.7 e §6
 minimo_copias_julgamento = 5   # ARQUITETURA §5.1, §5.7 e §6
 fracao_maxima_pecas_boas_reprovadas = 0.10   # ARQUITETURA §5.1, §5.7 e §6
@@ -199,4 +199,24 @@ diferenca_maxima_arredondamento = 0.01   # ARQUITETURA, Anexo D
 
 [revisao]                                # brief 036: a página de revisão
 porta_inicial = 8765                     # a primeira porta livre a partir desta
+portas_tentadas = 50                     # brief 043, A23: quantas portas seguidas são tentadas
 aviso_estimativa_centavos = 500          # estimativa acima de US$ 5,00: aviso em destaque
+aprovados_no_pedido = 5                  # brief 035, seção 4: trechos aprovados do elemento no pedido
+
+[base]                                   # brief 043, A23: números que estavam no código
+versoes = 2                              # brief 032, decisão 3: refeita uma vez
+semente_do_sorteio = 32                  # brief 032: leitura opcional do responsável
+lidos_no_sorteio = 5                     # brief 032
+
+[banco]                                  # brief 043, A23
+oferecidos_por_codigo = 2                # brief 033: no máximo 2 exemplos por código
+erros_para_sair = 2                      # brief 033, decisão 10: com dois erros, deixa de ser oferecido
+
+[variantes]                              # brief 043, A23
+trechos_na_proposta = 10                 # brief 038: trechos já escritos que vão no pedido
+minimo_na_proposta = 2                   # brief 038: de duas a quatro variantes
+maximo_na_proposta = 4                   # brief 038
+
+[elementos]                              # brief 043, G8: o catálogo em uso
+catalogo = "dados/elementos/catalogo_v7.json"
+mapa = "dados/elementos/mapa_tipos.json"    # tem de ser da mesma versão do catálogo

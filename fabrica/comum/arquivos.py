@@ -6,7 +6,9 @@ sobrescreve. A única exceção é `saida/rodadas.json`, regravado por
 `regravar_rodadas`, com a cópia anterior guardada (ADR 001, item 4). O brief 027
 acrescenta a segunda: `saida/preparacao/`, que não guarda medida, é refeita pelo
 comando `preparar` (`limpar_preparacao`). Também do brief 027: a trava dos comandos
-(`travar_comandos`) e os arquivos ocultos do sistema, que nunca são listados.
+(`travar_comandos`) e os arquivos ocultos do sistema, que nunca são listados. O brief
+043 dá método próprio à terceira: `saida/elementos/complemento.json`, refeito dos eventos
+por `regravar_complemento`, com a cópia do anterior (ADR 003).
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from fabrica.comum.formatos import Rodadas
+from fabrica.comum.formatos import ComplementoCatalogo, Rodadas
 
 M = TypeVar("M", bound=BaseModel)
 
@@ -32,6 +34,8 @@ PASTAS_DE_LEITURA = ("saida", "dados", "instrucoes", "config")
 PASTA_DE_GRAVACAO = "saida"
 RODADAS = "saida/rodadas.json"
 RODADAS_ANTERIORES = "saida/registro/rodadas_anteriores"
+COMPLEMENTO = "saida/elementos/complemento.json"
+COMPLEMENTOS_ANTERIORES = "saida/elementos/.historico"
 MARCA_TEMPORARIO = ".tmp-"
 CAMINHOS_DO_CODIGO = ("fabrica", "dados", "instrucoes", "config", "pyproject.toml")
 PREPARACAO = "saida/preparacao"
@@ -121,6 +125,23 @@ class Arquivos:
             )
             self._gravar(copia, caminho.read_bytes())
         texto = rodadas.model_dump_json(indent=2) + "\n"
+        self._gravar(caminho, texto.encode("utf-8"), sobrescrever=True)
+
+    def regravar_complemento(self, complemento: ComplementoCatalogo) -> None:
+        """Brief 043 (ADR 003): refeito dos eventos; a cópia do anterior vai para
+        `saida/elementos/.historico/`."""
+        caminho = self._caminho(COMPLEMENTO, (PASTA_DE_GRAVACAO,))
+        if caminho.exists():
+            carimbo = self.relogio().astimezone().strftime("%Y-%m-%d_%H-%M-%S-%f")
+            copia = self._caminho(
+                f"{COMPLEMENTOS_ANTERIORES}/complemento_{carimbo}.json", (PASTA_DE_GRAVACAO,)
+            )
+            numero = 1
+            while copia.exists():
+                numero += 1
+                copia = copia.with_name(f"complemento_{carimbo}_{numero}.json")
+            self._gravar(copia, caminho.read_bytes())
+        texto = complemento.model_dump_json(indent=2) + "\n"
         self._gravar(caminho, texto.encode("utf-8"), sobrescrever=True)
 
     def acrescentar_linha(self, relativo: str, objeto: BaseModel) -> None:

@@ -9,6 +9,7 @@ da chave, qualquer que seja o valor atual.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 # Valores provisórios com que os testes foram escritos (brief 002).
 PROVISORIOS = {
@@ -30,6 +31,17 @@ def trocar(texto: str, **valores: str) -> str:
         if trocas != 1:
             raise AssertionError(f"config.toml de teste: chave {chave} achada {trocas} vezes")
     return texto
+
+
+def trocar_numero(pasta: Path, chave: str, valor: int) -> None:
+    """Brief 043: troca o número de uma chave, no arquivo da pasta que a tiver."""
+    for caminho in (pasta / "config.toml", pasta / "gasto.toml"):
+        padrao = re.compile(rf"^{re.escape(chave)} = .*$", re.MULTILINE)
+        texto, trocas = padrao.subn(f"{chave} = {valor}", caminho.read_text("utf-8"))
+        if trocas == 1:
+            caminho.write_text(texto, "utf-8")
+            return
+    raise AssertionError(f"config de teste: chave {chave} não achada")
 
 
 def provisorio(texto: str, **valores: str) -> str:

@@ -5,7 +5,10 @@ Tudo com cliente falso da API e pasta temporária; nenhum teste fala com a API.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +16,12 @@ import pytest
 
 from fabrica import __main__ as principal
 from fabrica import atualizacao, base, elementos, revisao_trechos
-from fabrica.comum.formatos import AtualizacaoTrecho, EventoExemplo, Pedido
+from fabrica.comum.arquivos import Arquivos
+from fabrica.comum.formatos import AtualizacaoTrecho, EventoExemplo, ExemploElemento, Pedido
+from testes.apoio_api import textos_do_envio
 from testes.test_api_claude import erro_rede
 from testes.test_base import (
+    ATUALIZACAO_PADRAO,
     CLASSIFICACAO_PADRAO,
     MARCA,
     PETICAO_OK,
@@ -23,8 +29,10 @@ from testes.test_base import (
     Ambiente,
     _parte,
     conferencia,
+    resposta_redacao,
     texto,
 )
+from testes.test_elementos import _com_base, _evento
 
 INICIAL = "peticao_inicial_jec"
 NOME_B03 = "B03_peticao_inicial_jec_voo_atrasado_cancelado.md"
@@ -141,7 +149,7 @@ def test_so_motivo_cria_regra_e_atualiza_parecidos(amb: Ambiente) -> None:
     assert novo is not None and novo.pai == C11_B03 and novo.texto == NOVO
     [trocado] = [e for e in _eventos(amb) if e.evento == "atualizado_por_correcao"]
     assert (trocado.exemplo, trocado.item, trocado.novo_exemplo) == (C11_B03, "K0001", C11_B03_R2)
-    assert not elementos.Banco(amb.arquivos).historico(C11_B03).oferecido
+    assert not elementos.Banco(amb.arquivos).historico(C11_B03).oferecido(2)
     [linha] = _log(amb)
     assert (linha.origem, linha.caso, linha.trecho, linha.situacao) == (
         "K0001",
@@ -178,7 +186,10 @@ def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
     assert banco.historico(C11_B01_R2).aprovado
     assert banco.historico(C11_B01).reprovado
     escolhidos = banco.escolher(
-        INICIAL, "outra", elementos.mapa_do_tipo(elementos.ler_mapa(amb.arquivos), INICIAL)
+        INICIAL,
+        "outra",
+        elementos.mapa_do_tipo(elementos.ler_mapa(amb.arquivos), INICIAL),
+        amb.numeros,
     )
     assert escolhidos["C11"][0].id == C11_B01_R2
     # O agente confere a versão em B03 (o cliente falso mantém).
@@ -468,3 +479,360 @@ def test_retomada_sem_mudanca_nao_pede_de_novo(amb: Ambiente) -> None:
     assert _aplicar(amb) == 0
     assert len(_enviados(amb, "trecho_novo")) == 1
     assert NOVO in atualizacao.versao_atual(amb.arquivos, RODADA, "B03").marcada
+
+
+# Brief 043 ----------------------------------------------------------------
+
+
+# A12: interrupção depois de cada gravação
+
+
+class Interrompido(BaseException):
+    """O computador desligou: nada trata esta exceção."""
+
+
+OUTRA = "[NOME DA PARTE AUTORA] soube da inscrição por carta."
+
+
+def _interromper(monkeypatch: pytest.MonkeyPatch, depois_de: int) -> None:
+    """Derruba o programa logo depois da gravação de número `depois_de`."""
+    feitas = {"n": 0}
+
+    def contar(original: Callable[..., Any]) -> Callable[..., Any]:
+        def gravar(*argumentos: Any, **opcoes: Any) -> Any:
+            devolvido = original(*argumentos, **opcoes)
+            feitas["n"] += 1
+            if feitas["n"] == depois_de:
+                raise Interrompido
+            return devolvido
+
+        return gravar
+
+    monkeypatch.setattr(Arquivos, "_gravar", contar(Arquivos._gravar))
+    monkeypatch.setattr(Arquivos, "acrescentar_linha", contar(Arquivos.acrescentar_linha))
+    monkeypatch.setattr(revisao_trechos, "_gravar", contar(revisao_trechos._gravar))
+
+
+class _Sempre(list[Any]):
+    """Fila que responde sempre igual: a resposta perdida na queda é pedida de novo."""
+
+    def pop(self, indice: Any = 0) -> Any:
+        return self[0]
+
+
+def _responder_atualizacao(argumentos: dict[str, Any]) -> Any:
+    pela_correcao = any("### Motivo do revisor" in t for t in textos_do_envio(argumentos))
+    resposta = _atualiza() if pela_correcao else texto(ATUALIZACAO_PADRAO)
+    return resposta(argumentos)
+
+
+def _preparada(amb: Ambiente) -> None:
+    """B01 com um trecho reprovado (motivo e versão correta); B03 com um aprovado. O
+    agente troca o trecho de B03 pela correção e o mantém pela versão correta."""
+    amb.rodar(["B01", "B03"])
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", VERSAO)})
+    _decidir(amb, "B03", {1: ("aprovo", "", "")})
+
+
+def _copia(amb: Ambiente, destino: Path) -> Ambiente:
+    nova = Ambiente(destino)
+    for pasta in ("saida", "peticoes_para_aprovar"):
+        shutil.copytree(amb.raiz / pasta, nova.raiz / pasta)
+    nova.api.atualizacoes = _Sempre([_responder_atualizacao])
+    return nova
+
+
+def _sem_datas(linha: Any) -> str:
+    dados = linha.model_dump(mode="json")
+    for campo in ("quando", "data", "criado_em"):
+        dados.pop(campo, None)
+    return json.dumps(dados, ensure_ascii=False, sort_keys=True)
+
+
+def _fotografia(amb: Ambiente) -> dict[str, Any]:
+    """O que fica no disco no fim, sem as datas e as cópias do histórico."""
+    pasta = _pasta(amb)
+    return {
+        "formularios": {
+            str(c.relative_to(pasta)): c.read_text("utf-8")
+            for c in sorted(pasta.rglob("*.md"))
+            if ".historico" not in c.parts
+        },
+        "versoes": {c.name: c.read_text("utf-8") for c in sorted(_versoes(amb).glob("*.md"))},
+        "origens": [_sem_datas(o) for o in atualizacao.todas_as_origens(amb.arquivos)],
+        "eventos": sorted(_sem_datas(e) for e in _eventos(amb)),
+        "exemplos": [_sem_datas(e) for e in elementos.Banco(amb.arquivos).exemplos()],
+        "olhados": sorted(_sem_datas(a) for a in _log(amb)),
+        "correcoes": [_sem_datas(c) for c in revisao_trechos.ler_correcoes(amb.arquivos)],
+    }
+
+
+def _textos_iguais_aos_da_peticao(amb: Ambiente) -> None:
+    banco = elementos.Banco(amb.arquivos)
+    for o in atualizacao.todas_as_origens(amb.arquivos):
+        marcada = (_versoes(amb) / f"{o.caso}_r{o.numero}_marcada.md").read_text("utf-8")
+        parte = elementos.ler_marcadores(revisao_trechos._sem_marca(marcada))[o.parte - 1]
+        exemplo = banco.exemplo(o.trecho_novo)
+        assert exemplo is not None and exemplo.texto == parte.texto == o.texto_novo
+
+
+def _oferecidos(amb: Ambiente) -> list[ExemploElemento]:
+    banco = elementos.Banco(amb.arquivos)
+    return [e for e in banco.exemplos() if banco.historico(e.id).oferecido(2)]
+
+
+def _contar_gravacoes(amb: Ambiente) -> int:
+    contadas = {"n": 0}
+    with pytest.MonkeyPatch.context() as m:
+        for onde, nome in (
+            (Arquivos, "_gravar"),
+            (Arquivos, "acrescentar_linha"),
+            (revisao_trechos, "_gravar"),
+        ):
+            original = getattr(onde, nome)
+
+            def contar(*a: Any, _original: Any = original, **k: Any) -> Any:
+                contadas["n"] += 1
+                return _original(*a, **k)
+
+            m.setattr(onde, nome, contar)
+        revisao_trechos.aplicar(RODADA, amb.servicos)
+    return contadas["n"]
+
+
+def test_interrupcao_em_cada_gravacao_e_retomada(amb: Ambiente, tmp_path: Path) -> None:
+    _preparada(amb)
+    inteira = _copia(amb, tmp_path / "inteira")
+    total = _contar_gravacoes(inteira)
+    esperada = _fotografia(inteira)
+    assert (_versoes(inteira) / "B01_r2.md").is_file() and total > 20
+    assert NOVO in (_versoes(inteira) / "B03_r2.md").read_text("utf-8")
+    for n in range(1, total + 1):
+        outra = _copia(amb, tmp_path / f"queda{n}")
+        with pytest.MonkeyPatch.context() as m:
+            _interromper(m, n)
+            with pytest.raises(Interrompido):
+                revisao_trechos.aplicar(RODADA, outra.servicos)
+        revisao_trechos.aplicar(RODADA, outra.servicos)
+        assert _fotografia(outra) == esperada, f"queda depois da gravação {n} de {total}"
+        _textos_iguais_aos_da_peticao(outra)
+
+
+def test_versao_correta_mudada_antes_da_retomada(amb: Ambiente, tmp_path: Path) -> None:
+    amb.rodar(["B01", "B03"])
+    _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
+    total = _contar_gravacoes(_copia(amb, tmp_path / "inteira"))
+    for n in range(1, total + 1):
+        outra = _copia(amb, tmp_path / f"queda{n}")
+        with pytest.MonkeyPatch.context() as m:
+            _interromper(m, n)
+            with pytest.raises(Interrompido):
+                revisao_trechos.aplicar(RODADA, outra.servicos)
+        _decidir(outra, "B01", {4: ("reprovo", "", OUTRA)})
+        revisao_trechos.aplicar(RODADA, outra.servicos)
+        marcada = atualizacao.versao_atual(outra.arquivos, RODADA, "B01").marcada
+        assert OUTRA in marcada and VERSAO not in marcada, f"queda depois da gravação {n}"
+        _textos_iguais_aos_da_peticao(outra)
+        textos = [e.texto for e in _oferecidos(outra)]
+        assert OUTRA in textos and VERSAO not in textos
+        assert OUTRA in _formulario(outra, "B01") and VERSAO not in _formulario(outra, "B01")
+
+
+def test_versao_pela_metade_com_outro_conteudo_usa_o_numero_seguinte(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    amb.arquivos.gravar_texto(f"saida/base/{RODADA}/versoes/B01_r2.md", "outro conteúdo\n")
+    _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
+    assert _aplicar(amb) == 0
+    assert (_versoes(amb) / "B01_r2.md").read_text("utf-8") == "outro conteúdo\n"
+    assert atualizacao.versao_atual(amb.arquivos, RODADA, "B01").numero == 3
+    assert VERSAO in _formulario(amb, "B01")
+
+
+def test_pasta_atrasada_e_acertada_no_comeco(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    velho = _formulario(amb, "B01")
+    _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
+    assert _aplicar(amb) == 0
+    (_pasta(amb) / "B01_revisao.md").write_text(velho, "utf-8")
+    assert _aplicar(amb) == 0
+    lidas, _ = revisao_trechos.ler_formulario(_formulario(amb, "B01"), "B01_revisao.md")
+    assert C11_B01_R2 in [d.trecho for d in lidas]
+
+
+# A21
+
+
+def test_trecho_que_o_agente_nao_atualizou_volta_a_revisar(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    _decidir(amb, "B03", {4: ("aprovo", "Conferi a data.", "")})
+    assert _aplicar(amb) == 0
+    amb.api.atualizacoes.append(_atualiza())
+    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "fatos sem a data"}))
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
+    assert _aplicar(amb) == 0
+    lidas, erros = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
+    assert erros == []
+    quarto = lidas[3]
+    assert (quarto.trecho, quarto.decisao, quarto.motivo) == (C11_B03, None, "Conferi a data.")
+    nota = next(li for li in _formulario(amb, "B03").split("\n") if "K0001" in li)
+    assert "não conseguiu atualizar" in nota and "coerencia: fatos sem a data" in nota
+    assert not elementos.Banco(amb.arquivos).historico(C11_B03).aprovado
+    # Nada fica por aplicar, e a aprovação seguinte do responsável vale.
+    assert revisao_trechos.novidades_da_rodada(RODADA, amb.arquivos).decisoes == []
+    _decidir(amb, "B03", {4: ("aprovo", "Conferi a data.", "")})
+    assert _aplicar(amb) == 0
+    assert elementos.Banco(amb.arquivos).historico(C11_B03).aprovado
+    assert _aplicar(amb) == 0
+    lidas, _ = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
+    assert lidas[3].decisao == "aprovo"
+
+
+def test_reprovacao_do_responsavel_continua_quando_o_agente_falha(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    _decidir(amb, "B03", {4: ("reprovo", "Falta a data.", "")})
+    amb.api.atualizacoes.append(texto(ATUALIZACAO_PADRAO))
+    assert _aplicar(amb) == 0
+    amb.api.atualizacoes.append(_atualiza())
+    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "fatos sem a data"}))
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
+    assert _aplicar(amb) == 0
+    lidas, _ = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
+    assert lidas[3].decisao == "reprovo"
+    assert elementos.Banco(amb.arquivos).historico(C11_B03).reprovado
+
+
+# A26
+
+
+def _regra_da_lei() -> dict[str, str]:
+    return {
+        **CLASSIFICACAO_PADRAO,
+        "tipo": "regra_do_programa",
+        "alcance": "todas",
+        "texto": "Não cite a Lei 9.099/1995 nos fatos.",
+        "padrao_proibido": r"Lei 9\.099",
+    }
+
+
+@pytest.mark.parametrize("segunda_certa", [False, True])
+def test_texto_novo_com_o_erro_da_propria_correcao_e_pedido_de_novo(
+    amb: Ambiente, segunda_certa: bool
+) -> None:
+    amb.rodar(["B01", "B03"])
+    ainda = "A inscrição em [DATA] contraria a Lei 9.099/1995."
+    amb.api.classificacoes.append(texto(_regra_da_lei()))
+    amb.api.atualizacoes += [_atualiza(ainda), _atualiza(NOVO if segunda_certa else ainda)]
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.", "")})
+    assert _aplicar(amb) == 0
+    pedidos = {p.versao: p for p in _pedidos(amb, "atualizar_trecho")}
+    assert sorted(pedidos, key=str) == [1, 2]
+    assert "K0001" in (_parte(pedidos[2], "motivo") or "")
+    assert "Lei 9.099" in (_parte(pedidos[2], "motivo") or "")
+    [linha] = _log(amb)
+    assert linha.situacao == ("atualizado" if segunda_certa else "a_revisar")
+    assert (_versoes(amb) / "B03_r2.md").exists() == segunda_certa
+
+
+# Brief 043, parte b (T1): o C11 da B01 usado sem mudança pela B03 ------------------
+
+
+def _compartilhado(amb: Ambiente, aprovado: bool = True) -> None:
+    """B01 e B03 guardam o mesmo exemplo; o agente troca o trecho só na B03."""
+    amb.rodar(["B01", "B02"])
+    da_b03 = _com_base(PETICAO_OK, "C11", C11_B01)
+    amb.api.redacoes.append(texto(resposta_redacao(peticao=da_b03)))
+    amb.rodar(["B03"])
+    blocos = atualizacao.blocos_atuais(amb.arquivos, RODADA, "B03", elementos.Banco(amb.arquivos))
+    assert C11_B01 in [b.trecho for b in blocos[1]]
+    if aprovado:
+        _decidir(amb, "B01", {4: ("aprovo", "", "")})
+        assert _aplicar(amb) == 0
+    amb.api.atualizacoes += [texto(ATUALIZACAO_PADRAO), _atualiza()]  # B01 mantém, B03 troca
+    _decidir(amb, "B02", {4: ("reprovo", "Os fatos estão vagos.", "")})
+    assert _aplicar(amb) == 0
+    assert [(a.caso, a.situacao) for a in _log(amb)] == [("B01", "mantido"), ("B03", "atualizado")]
+    trocados = [e for e in _eventos(amb) if e.evento == "atualizado_por_correcao"]
+    assert [(e.exemplo, e.caso) for e in trocados] == [(C11_B01, "B03")]
+
+
+def _oferecido(amb: Ambiente) -> bool:
+    mapa = elementos.mapa_do_tipo(elementos.ler_mapa(amb.arquivos), INICIAL)
+    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "M", mapa, amb.numeros)
+    return C11_B01 in [e.id for e in escolhidos.get("C11", [])]
+
+
+def test_aprovado_e_trocado_so_na_outra_continua_oferecido(amb: Ambiente) -> None:
+    _compartilhado(amb)
+    assert _oferecido(amb)
+    amb.rodar(["B04"])
+    conteudo = _parte(amb.pedido(f"{RODADA}_B04_v1_base_redacao_t1"), "conteudo") or ""
+    assert f"#### {C11_B01} — modelo aprovado pelo responsável" in conteudo
+
+
+def test_trocado_tambem_na_de_origem_sai(amb: Ambiente) -> None:
+    _compartilhado(amb)
+    amb.rodar(["B04"])
+    amb.api.atualizacoes += [_atualiza("Outro texto novo.")] * 3
+    _decidir(amb, "B04", {4: ("reprovo", "Falta o valor.", "")})
+    assert _aplicar(amb) == 0
+    assert [
+        e.caso
+        for e in _eventos(amb)
+        if (e.exemplo, e.evento) == (C11_B01, "atualizado_por_correcao")
+    ] == ["B03", "B01"]
+    assert elementos.Banco(amb.arquivos).historico(C11_B01).aprovado
+    assert not _oferecido(amb)
+
+
+def test_compartilhado_reprovado_pelo_responsavel_sai(amb: Ambiente) -> None:
+    _compartilhado(amb)
+    _decidir(amb, "B01", {4: ("reprovo", "Pensei melhor.", "")})
+    assert _aplicar(amb) == 0
+    assert not _oferecido(amb)
+
+
+def test_compartilhado_com_erro_de_correcao_sai(amb: Ambiente) -> None:
+    _compartilhado(amb)
+    _evento(elementos.Banco(amb.arquivos), C11_B01, "erro_apontado")
+    assert _oferecido(amb)  # erro da conferência: o aprovado não conta o limite
+    linha = _eventos(amb)[-1].model_copy(update={"item": "K0001"})
+    elementos.Banco(amb.arquivos).registrar(linha)
+    assert not _oferecido(amb)
+
+
+def test_compartilhado_nao_aprovado_sai_na_primeira_troca(amb: Ambiente) -> None:
+    _compartilhado(amb, aprovado=False)
+    assert not _oferecido(amb)
+
+
+def test_compartilhado_com_a_de_origem_reprovada_inteira_sai(amb: Ambiente) -> None:
+    _compartilhado(amb)
+    # Só o uso conta: a petição reprovada inteira não segura o trecho no banco.
+    nota = amb.pasta() / "aprovadas" / "B01_reprovada_pelo_responsavel.md"
+    nota.write_text("# B01\n\n- Motivo: tese errada\n", "utf-8")
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).reprovado
+    assert not _oferecido(amb)
+    nota.unlink()
+    base.reprovar(RODADA, "B01", "A tese está errada.", amb.servicos)
+    assert not _oferecido(amb)
+
+
+# Brief 043, parte d (G5) -----------------------------------------------------------
+
+
+def test_cada_caminho_grava_a_origem_do_exemplo(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    banco = elementos.Banco(amb.arquivos)
+    assert {e.origem for e in banco.exemplos()} == {"ia_forte"}  # a conferência
+    amb.api.atualizacoes.append(_atualiza())
+    _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
+    assert _aplicar(amb) == 0
+    novos = {e.id: e.origem for e in banco.exemplos() if "r2_" in e.id}
+    assert novos == {C11_B01_R2: "pessoa", C11_B03_R2: "ia_forte"}
+    # A retomada, que refaz o exemplo a partir da versão, grava a mesma origem.
+    for id_, origem in novos.items():
+        caminho = amb.raiz / banco.caminho(id_)
+        caminho.unlink()
+        atualizacao.completar(amb.servicos)
+        lido = banco.exemplo(id_)
+        assert lido is not None and lido.origem == origem

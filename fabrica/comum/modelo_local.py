@@ -42,6 +42,7 @@ CAMINHO_CONVERSA = "/api/chat"
 # Brief 030: o digest do modelo é conferido na lista de modelos do Ollama.
 ENDERECO_TAGS = "localhost"
 CAMINHO_TAGS = "/api/tags"
+CAMINHO_PS = "/api/ps"  # brief 043: os modelos que estão na memória
 RESPOSTAS = "saida/respostas"
 PORTEIRO_CABE = 0
 PORTEIRO_ESPERE = 1
@@ -66,7 +67,8 @@ def _executar_processo(comando: Sequence[str], tempo_limite: float) -> str:
 
 
 def _consultar_tags(url: str) -> dict[str, Any]:
-    """GET na lista de modelos do Ollama local, só leitura, sem proxy (brief 030)."""
+    """GET no Ollama local, só leitura, sem proxy: a lista de modelos (brief 030) e a dos
+    que estão na memória (brief 043)."""
     abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with abridor.open(url, timeout=TEMPO_LIMITE_TAGS_SEGUNDOS) as resposta:
         dados: dict[str, Any] = json.loads(resposta.read().decode("utf-8"))
@@ -135,8 +137,9 @@ class ModeloLocal:
         self._relogio = relogio
         self._dormir = dormir
         self._tags = tags
-        # Brief 030: o porteiro e o digest são conferidos uma vez por comando da fábrica.
-        self._porteiro: ResultadoPorteiro | None = None
+        # Brief 043: o "não cabe" que esgotou a espera vale até o fim do comando da fábrica.
+        # Brief 030: o digest é conferido uma vez por comando.
+        self._nao_cabe: ResultadoPorteiro | None = None
         self._modelo_conferido: bool | None = None
 
     @property
@@ -150,8 +153,8 @@ class ModeloLocal:
     # --- porteiro -----------------------------------------------------------
 
     def nova_consulta(self) -> None:
-        """Esquece a consulta do comando anterior: o próximo uso consulta de novo."""
-        self._porteiro = None
+        """Esquece o que o comando anterior soube do porteiro e do digest."""
+        self._nao_cabe = None
         self._modelo_conferido = None
 
     def _comando_porteiro(self, modelo: str) -> list[str]:
@@ -199,10 +202,24 @@ class ModeloLocal:
     def consultar_porteiro(
         self, modelo: str, rodada: str | None = None, peca: str | None = None
     ) -> ResultadoPorteiro:
-        """Uma consulta por comando: o resultado fica guardado até `nova_consulta`."""
-        if self._porteiro is None:
-            self._porteiro = self._consultar(modelo, rodada, peca)
-        return self._porteiro
+        """Pergunta ao porteiro, salvo depois de um "não cabe" que esgotou a espera: ele
+        vale até `nova_consulta` (brief 043)."""
+        return self._nao_cabe or self._consultar(modelo, rodada, peca)
+
+    def _na_memoria(self, modelo: str) -> bool:
+        """Brief 043: o modelo está carregado no Ollama desta porta? Leitura com erro ou
+        ilegível vale como não: quem responde é o porteiro."""
+        try:
+            lido = self._tags(f"http://{ENDERECO_TAGS}:{self._local.porta}{CAMINHO_PS}")
+            return any(modelo in (m.get("name"), m.get("model")) for m in lido["models"])
+        except Exception:
+            return False
+
+    def _liberado(self, modelo: str, rodada: str | None, peca: str | None) -> ResultadoPorteiro:
+        """Brief 043: uma consulta ao porteiro por carga do modelo, e não por conferência."""
+        if self._na_memoria(modelo):
+            return ResultadoPorteiro("rodou", None)
+        return self.consultar_porteiro(modelo, rodada, peca)
 
     def _consultar(self, modelo: str, rodada: str | None, peca: str | None) -> ResultadoPorteiro:
         intervalo = self._local.porteiro_intervalo_segundos
@@ -216,7 +233,10 @@ class ModeloLocal:
                 continue
             if codigo == PORTEIRO_FALHA:
                 self._ocorrencia("porteiro", f"porteiro respondeu 3: {razao}", rodada, peca)
-            return ResultadoPorteiro("indisponivel", "porteiro")
+            resultado = ResultadoPorteiro("indisponivel", "porteiro")
+            if codigo == PORTEIRO_ESPERE:
+                self._nao_cabe = resultado
+            return resultado
         raise AssertionError("inalcançável")
 
     def _confere_o_digest(self, rodada: str | None, peca: str | None) -> bool:
@@ -276,7 +296,9 @@ class ModeloLocal:
         etiqueta = self._local.etiqueta_completa
         if not self.disponivel_na_configuracao() or etiqueta is None:
             return Resultado("indisponivel", "falha", None, None, fracao, 0.0, None)
-        porteiro = self.consultar_porteiro(etiqueta, pedido.rodada, pedido.peca)
+        if self._modelo_conferido is False:  # nenhum pedido sairá: não há o que perguntar
+            return Resultado("indisponivel", "falha", None, None, fracao, 0.0, None)
+        porteiro = self._liberado(etiqueta, pedido.rodada, pedido.peca)
         if porteiro.resultado == "indisponivel":
             return Resultado("indisponivel", porteiro.causa, None, None, fracao, 0.0, None)
         if not self._confere_o_digest(pedido.rodada, pedido.peca):

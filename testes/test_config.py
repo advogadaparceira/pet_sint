@@ -184,3 +184,18 @@ def test_arquivo_que_nao_e_toml_para(raiz: Path) -> None:
     with pytest.raises(ErroConfiguracao, match="gasto.toml"):
         carregar_e_chamar(Arquivos(raiz), cliente)
     assert cliente.chamadas == 0
+
+
+def test_chave_que_o_codigo_nao_le_esta_marcada() -> None:
+    """Brief 043, A41: ficam porque documentam escolhas declaradas, com o aviso ao lado."""
+    linhas = (RAIZ / "config/config.toml").read_text("utf-8").splitlines()
+    for chave in (
+        "copias_programa_por_peca_boa",
+        "faixa_media_de",
+        "faixa_media_ate",
+        "salario_minimo_norma",
+        "salario_minimo_data_conferencia",
+        "confianca",
+    ):
+        [linha] = [li for li in linhas if li.startswith(f"{chave} = ")]
+        assert "o código não lê esta chave" in linha

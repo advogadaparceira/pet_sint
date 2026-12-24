@@ -13,10 +13,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from fabrica import __main__ as principal
 from fabrica import base, elementos, estruturas
-from fabrica.comum.arquivos import Arquivos
+from fabrica.comum.arquivos import Arquivos, ErroArquivo
 from fabrica.comum.formatos import (
     Acrescimo,
     CatalogoElementos,
@@ -45,6 +46,8 @@ REFERENCIA = RAIZ / "docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.
 CODIGO = re.compile(r"\b[CDEGHIJK]\d{2}\b")
 TIPOS = ("peticao_inicial_jec", "embargos_declaracao", "manifestacao_ar_negativo")
 C11_B01 = f"C11_{RODADA}_B01_4"  # a quarta parte de PETICAO_OK é a dos fatos
+
+DATA = datetime.date(2026, 12, 24)
 
 
 @pytest.fixture
@@ -124,18 +127,35 @@ def test_importacao_recusa_catalogo_incompleto(tmp_path: Path) -> None:
         origem.write_text(texto_, "utf-8")
         destino = tmp_path / f"saida_{numero}" / "catalogo_v7.json"
         with pytest.raises(elementos.ErroCatalogo):
-            elementos.importar(origem, destino)
+            elementos.importar(origem, destino, DATA, "Responsável")
         assert not destino.exists()
     destino = tmp_path / "ok" / "catalogo_v7.json"
-    elementos.importar(REFERENCIA, destino)
-    assert CatalogoElementos.model_validate_json(destino.read_text("utf-8")) == _catalogo()
+    elementos.importar(REFERENCIA, destino, DATA, "Responsável")
+    importado = CatalogoElementos.model_validate_json(destino.read_text("utf-8"))
+    assert importado.elementos == _catalogo().elementos
+    assert (importado.data, importado.dono) == (DATA, "Responsável")
 
 
 def test_comando_elementos_importa(amb: Ambiente) -> None:
-    (amb.raiz / "dados/elementos/catalogo_v7.json").unlink()
-    assert principal.executar(["elementos", "--importar", str(REFERENCIA)], amb.servicos) == 0
-    gravado = (amb.raiz / "dados/elementos/catalogo_v7.json").read_text("utf-8")
-    assert CatalogoElementos.model_validate_json(gravado) == _catalogo()
+    caminho = amb.raiz / "dados/elementos/catalogo_v7.json"
+    # O catálogo já aprovado não tem data nem dono, e continua sendo lido (brief 043, G8).
+    gravado = CatalogoElementos.model_validate_json(caminho.read_text("utf-8"))
+    assert (gravado.data, gravado.dono) == (None, None)
+    caminho.unlink()
+    importar = ["elementos", "--importar", str(REFERENCIA)]
+    for faltando in (
+        [],
+        ["--data", "2026-12-24"],
+        ["--dono", "Responsável"],
+        ["--data", "24/12/2026", "--dono", "Responsável"],
+        ["--data", "2026-12-24", "--dono", " "],
+    ):
+        assert principal.executar([*importar, *faltando], amb.servicos) == 2
+        assert not caminho.exists()
+    completo = [*importar, "--data", "2026-12-24", "--dono", "Responsável"]
+    assert principal.executar(completo, amb.servicos) == 0
+    importado = CatalogoElementos.model_validate_json(caminho.read_text("utf-8"))
+    assert importado == gravado.model_copy(update={"data": DATA, "dono": "Responsável"})
     assert principal.executar(["elementos"], amb.servicos) == 2
 
 
@@ -186,7 +206,7 @@ def test_fichas_em_markdown_do_tipo(tipo: str) -> None:
     for codigo in esperados:
         assert f"### {codigo} — " in texto_
     if mapa.peca_inteira:
-        assert "## Elementos que valem para a peça inteira (não marcar)" in texto_
+        assert "## Elementos que valem para a peça inteira" in texto_
 
 
 # 6 a 9 ------------------------------------------------------------------------
@@ -392,7 +412,12 @@ def test_reprovada_e_descartada_nao_entram_no_banco(amb: Ambiente) -> None:
 # 17 a 20 ----------------------------------------------------------------------
 
 
-def _exemplo(id_: str, materia: str = "M", tipo: str = "peticao_inicial_jec") -> ExemploElemento:
+def _exemplo(
+    id_: str,
+    materia: str = "M",
+    tipo: str = "peticao_inicial_jec",
+    origem: str | None = "ia_forte",
+) -> ExemploElemento:
     codigo, rodada, caso, _ = id_.rsplit("_", 3)
     return ExemploElemento(
         id=id_,
@@ -409,6 +434,7 @@ def _exemplo(id_: str, materia: str = "M", tipo: str = "peticao_inicial_jec") ->
         pai=None,
         versao_catalogo="7",
         criado_em=datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC),
+        origem=origem,  # type: ignore[arg-type]
     )
 
 
@@ -446,14 +472,18 @@ def test_escolha_ordem_e_limite(amb: Ambiente) -> None:
     _evento(banco, "C11_b01_B04_1", "erro_apontado", 1)
     _evento(banco, "C11_b01_B05_1", "erro_apontado", 2)
     _evento(banco, "C12_b01_B07_1", "reprovado_pelo_responsavel", 1)
-    escolhidos = banco.escolher("peticao_inicial_jec", "M", _mapa("peticao_inicial_jec"))
+    escolhidos = banco.escolher(
+        "peticao_inicial_jec", "M", _mapa("peticao_inicial_jec"), amb.numeros
+    )
     assert {c: [e.id for e in lista] for c, lista in escolhidos.items()} == {
         "C11": ["C11_b01_B03_1", "C11_b01_B02_1"]
     }
     # sem a matéria: mais usos; empate nos usos, menos erros; depois o id.
     banco.gravar_exemplo(_exemplo("C11_b01_B08_1", "outra"))
     _evento(banco, "C11_b01_B08_1", "usado", 3)
-    escolhidos = banco.escolher("peticao_inicial_jec", "nenhuma", _mapa("peticao_inicial_jec"))
+    escolhidos = banco.escolher(
+        "peticao_inicial_jec", "nenhuma", _mapa("peticao_inicial_jec"), amb.numeros
+    )
     assert [e.id for e in escolhidos["C11"]] == ["C11_b01_B02_1", "C11_b01_B08_1"]
     texto_ = elementos.banco_em_markdown(escolhidos, banco, _catalogo())
     assert texto_.startswith("## Exemplos do banco")
@@ -526,7 +556,9 @@ def test_reprovar_retira_do_banco(amb: Ambiente) -> None:
         for e in _eventos(amb)
         if e.exemplo in reprovados and e.evento == "reprovado_pelo_responsavel"
     )
-    escolhidos = banco.escolher("peticao_inicial_jec", "", _mapa("peticao_inicial_jec"))
+    escolhidos = banco.escolher(
+        "peticao_inicial_jec", "", _mapa("peticao_inicial_jec"), amb.numeros
+    )
     oferecidos = {e.id for lista in escolhidos.values() for e in lista}
     assert not oferecidos & reprovados
     assert f"C12_{RODADA}_B01_5" in oferecidos
@@ -586,3 +618,64 @@ def test_marcacao_invalida_refaz_com_motivo(amb: Ambiente) -> None:
     v1 = json.loads((amb.pasta() / "B01_v1_oferecidos.json").read_text("utf-8"))
     v2 = json.loads((amb.pasta() / "B01_v2_oferecidos.json").read_text("utf-8"))
     assert v1 == v2
+
+
+# Brief 043, A23 -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("numeros", "esperados"),
+    [
+        ({}, ["C11_b01_B01_1", "C11_b01_B02_1"]),
+        ({"oferecidos_por_codigo": 1}, ["C11_b01_B01_1"]),
+        ({"erros_para_sair": 1}, ["C11_b01_B01_1", "C11_b01_B03_1"]),
+    ],
+)
+def test_numeros_do_banco_vem_do_config(
+    tmp_path: Path, numeros: dict[str, int], esperados: list[str]
+) -> None:
+    amb = Ambiente(tmp_path, **numeros)
+    banco = elementos.Banco(amb.arquivos)
+    for n in (1, 2, 3):
+        banco.gravar_exemplo(_exemplo(f"C11_b01_B0{n}_1"))
+    _evento(banco, "C11_b01_B01_1", "usado", 2)
+    _evento(banco, "C11_b01_B02_1", "usado", 1)
+    _evento(banco, "C11_b01_B02_1", "erro_apontado", 1)
+    escolhidos = banco.escolher(
+        "peticao_inicial_jec", "M", _mapa("peticao_inicial_jec"), amb.numeros
+    )
+    assert [e.id for e in escolhidos["C11"]] == esperados
+
+
+# Brief 043, parte d (G5): a origem do exemplo --------------------------------------
+
+
+def test_exemplo_novo_sem_origem_e_recusado(amb: Ambiente) -> None:
+    banco = elementos.Banco(amb.arquivos)
+    with pytest.raises(ErroArquivo, match="origem"):
+        banco.gravar_exemplo(_exemplo("C11_b01_B01_1", origem=None))
+    assert banco.exemplos() == []
+    with pytest.raises(ValidationError):
+        _exemplo("C11_b01_B01_1", origem="programa")
+
+
+def test_escolha_nao_muda_com_a_origem(tmp_path: Path) -> None:
+    listas = []
+    for n, origem in enumerate(("ia_forte", "pessoa", None)):
+        amb = Ambiente(tmp_path / str(n), oferecidos_por_codigo=3)
+        banco = elementos.Banco(amb.arquivos)
+        for k in (3, 1, 2):
+            exemplo = _exemplo(f"C11_b01_B0{k}_1", origem=origem if k == 3 else "ia_forte")
+            if exemplo.origem is None:  # como os gravados antes do brief: sem o campo
+                dados = exemplo.model_dump(mode="json", exclude={"origem"})
+                caminho = amb.raiz / banco.caminho(exemplo.id)
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text(json.dumps(dados), "utf-8")
+            else:
+                banco.gravar_exemplo(exemplo)
+        _evento(banco, "C11_b01_B03_1", "usado", 2)
+        lido = banco.exemplo("C11_b01_B03_1")
+        assert lido is not None and lido.origem == origem
+        tipo = "peticao_inicial_jec"
+        listas.append([e.id for e in banco.escolher(tipo, "M", _mapa(tipo), amb.numeros)["C11"]])
+    assert listas[0] == listas[1] == listas[2] == [f"C11_b01_B0{k}_1" for k in (3, 1, 2)]

@@ -2,7 +2,8 @@
 
 1. `gravar_pedido` monta o `Pedido` com modelo, esforço e teto da tarefa e o grava
    em `saida/pedidos/`. Não envia nada. É o que as etapas chamam.
-2. `coletar`, chamado só por `estado.py`, conta os tokens, pede autorização ao
+2. `coletar`, chamado por `estado.py` e, fora da esteira, pelos módulos da base de
+   petições-modelo (ARQUITETURA §7.1), conta os tokens, pede autorização ao
    gasto, envia, faz as novas tentativas, grava a resposta como chegou e registra
    a chamada.
 

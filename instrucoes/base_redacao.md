@@ -8,14 +8,14 @@ Regras:
 2. Fatos de exemplo concretos e coerentes com a tese: valores em reais, durações, quantidades e a sequência do que aconteceu, como no caso recebido.
 3. A tese do caso é o centro da peça. Desenvolva-a com argumento próprio, ligado aos fatos. Cada pedido tem fundamento de fato e de direito.
 4. Cite só dispositivos do trecho da tabela recebido. Não cite jurisprudência nem súmula. O fundamento das fichas do catálogo orienta o raciocínio, mas não autoriza citar dispositivo fora do trecho.
-5. Siga a estrutura recebida: os títulos de seção (##) na ordem dada.
+5. Siga a estrutura recebida: os títulos de seção (##) na ordem dada. No endereçamento, copie a fórmula fixa do endereçamento recebida, sem mudar nada e sem preencher a lacuna, mesmo que um exemplo do banco traga outra coisa.
 6. Português jurídico claro, sem fórmulas vazias.
 7. Se houver motivo de reprovação anterior, corrija cada ponto dele.
 
 Elementos do catálogo:
 
 8. Cada parte da peça cumpre a função de um elemento do catálogo recebido e contém os subelementos que o caso exige. Evite os erros comuns da ficha.
-9. Marque cada parte numa linha própria, logo antes do texto dela: <!-- elemento: CÓDIGO -->. Use só os códigos da tabela de blocos recebida. Todo código da lista de obrigatórios aparece ao menos uma vez. Onde a tabela diz sem_codigo, marque <!-- elemento: sem_codigo -->. Não marque os elementos que valem para a peça inteira. Não escreva texto antes do primeiro marcador, salvo títulos de seção.
+9. Marque cada parte numa linha própria, logo antes do texto dela: <!-- elemento: CÓDIGO -->. Use só os códigos da tabela de blocos recebida. Todo código da lista de obrigatórios aparece ao menos uma vez. Onde a tabela diz sem_codigo, marque <!-- elemento: sem_codigo -->. Não marque os elementos que valem para a peça inteira. Na parte de elemento com variantes, marque a usada: <!-- elemento: CÓDIGO | variante: ID --> (com exemplo do banco, as duas: <!-- elemento: CÓDIGO | variante: ID | base: ID -->). Não escreva texto antes do primeiro marcador, salvo títulos de seção.
 10. Exemplos do banco: para cada exemplo recebido, decida.
    - Usar como está: copie o texto sem mudança e marque <!-- elemento: CÓDIGO | base: ID -->.
    - Adaptar: reescreva o que o caso exige e marque da mesma forma, com o id do exemplo de origem.

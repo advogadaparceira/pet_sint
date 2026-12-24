@@ -8,29 +8,36 @@ As rotas `/api/...` respondem JSON e só servem à página. Toda decisão é gra
 hora no formulário `<id>_revisao.md` da pasta de aprovação, o mesmo do caminho pelo
 Terminal; o servidor não guarda estado próprio, fora o andamento da aplicação em
 curso. Escrita só dentro de `peticoes_para_aprovar/` ou `saida/`.
+
+Brief 043: o pedido de gravação só é atendido se vier da própria página (`Host` e
+`Origin` deste servidor, corpo `application/json`), e a revisão só é aplicada com o
+código da última estimativa, enquanto as decisões forem as que ela leu.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import secrets
 import threading
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from fabrica import atualizacao, elementos, revisao_trechos, sugestao_elemento, variantes
+from fabrica.comum.arquivos import ErroArquivo
 from fabrica.comum.formatos import AtualizacaoTrecho, FichaEscolha
-from fabrica.estado import Servicos
+from fabrica.estado import Servicos, passou_do_alerta
 
 __all__ = ["criar", "dentro_das_pastas", "rodar"]
 
 HOST = "127.0.0.1"
-PORTAS_TENTADAS = 50
+NOMES_DO_SERVIDOR = (HOST, "localhost")
+ALERTA = "O gasto passou do alerta do gasto.toml."
 PAGINA = Path(__file__).resolve().parent / "revisao.html"
 PASTAS_DE_ESCRITA = (revisao_trechos.PASTA_APROVACAO, "saida")
 _FORMULARIO = re.compile(r"^(B\d{2}(?:-[CDEGHIJK]\d{2}-[a-z0-9]+)?)_revisao\.md$")  # 038
@@ -56,6 +63,19 @@ class ErroTrechoMudou(ErroPedido):
     mudou = True
 
 
+class ErroOrigem(Exception):
+    """Pedido que não veio da página deste servidor: responde 403 (brief 043)."""
+
+
+@dataclass(frozen=True)
+class _Estimada:
+    """A estimativa que a página mostrou: o código dela e o que ela leu."""
+
+    codigo: str
+    rodada: str
+    assinatura: str
+
+
 @dataclass
 class _Estado:
     servicos: Servicos
@@ -65,6 +85,7 @@ class _Estado:
     linhas: list[str] = field(default_factory=list)
     erro: str | None = None
     resultado: dict[str, Any] | None = None
+    estimada: _Estimada | None = None  # brief 043
 
 
 # ---------------------------------------------------------------------------
@@ -99,13 +120,15 @@ def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
         numero, total, trecho, titulo = atual
         fim = next((i for i, li in enumerate(corpo) if li.startswith("Decisão:")), len(corpo))
         d = lidos.get(trecho)
+        # Brief 043: a nota do agente não é texto do trecho; a página a mostra à parte.
+        texto_do_trecho = [li for li in corpo[:fim] if d is None or not d.nota or li != d.nota]
         trechos.append(
             _Trecho(
                 numero=numero,
                 total=total,
                 trecho=trecho,
                 titulo=titulo,
-                texto="\n".join(corpo[:fim]).strip("\n"),
+                texto="\n".join(texto_do_trecho).strip("\n"),
                 decisao=d.decisao if d else None,
                 motivo=d.motivo if d else "",
                 versao=d.versao if d else "",
@@ -251,6 +274,7 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     pendentes = {a.trecho: a for a in _pendentes(estado) if (a.rodada, a.caso) == (rodada, caso)}
     banco = elementos.Banco(arquivos)
     todas = variantes.todas(arquivos)  # brief 038
+    nenhuma = banco.nenhuma_variante()  # brief 043
     trechos = []
     for t in _trechos_do_formulario(caminho):
         o = origens.get(t.trecho)
@@ -270,7 +294,7 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
             }
         p = pendentes.get(t.trecho)
         codigo = banco.codigo_de(t.trecho)
-        variante = banco.variante_de(t.trecho) if codigo in todas else None
+        variante = variantes.que_existe(todas, codigo, banco.variante_de(t.trecho))
         trechos.append(
             {
                 "numero": t.numero,
@@ -280,6 +304,10 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 # Brief 038: a variante do trecho e as do elemento, para "Trocar variante".
                 "variante": variante,
                 "variante_nome": variantes.nome_da_variante(arquivos, variante),
+                # Brief 043: a justificativa da classificação que não achou variante.
+                "sem_variante_porque": (
+                    nenhuma[t.trecho].motivo if variante is None and t.trecho in nenhuma else ""
+                ),
                 "variantes": [{"id": v.id, "nome": v.nome} for v in todas.get(codigo, [])],
                 "nome": t.titulo.replace(f" — {revisao_trechos.ATUALIZADO}", ""),
                 "texto": t.texto,
@@ -329,7 +357,9 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                             "versao": t.versao,
                             "erro": t.erro,
                             "igual": t.trecho == trecho,
-                            "variante": banco.variante_de(t.trecho) if do_elemento else None,
+                            "variante": variantes.que_existe(
+                                {codigo: do_elemento}, codigo, banco.variante_de(t.trecho)
+                            ),
                         }
                     )
     return {
@@ -488,6 +518,7 @@ def _api_andamento(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
             "linhas": list(estado.linhas),
             "erro": estado.erro,
             "resultado": estado.resultado,
+            "alerta": ALERTA if passou_do_alerta(estado.servicos) else "",  # brief 043
         }
 
 
@@ -534,15 +565,24 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
 
 def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     rodada = _validar_rodada(_texto(corpo, "rodada"))
+    arquivos = estado.servicos.arquivos
     try:
-        e = revisao_trechos.estimar(rodada, estado.servicos)
+        novidades = revisao_trechos.novidades_da_rodada(rodada, arquivos)
+        e = revisao_trechos.estimar(rodada, estado.servicos, novidades)
+        assinatura = revisao_trechos.assinatura(rodada, arquivos, novidades)
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
+    codigo = secrets.token_hex(8)
+    with estado.trava:
+        estado.estimada = _Estimada(codigo, rodada, assinatura)
     return {
+        "codigo": codigo,
+        "retomar": e.retomar,
         "decisoes": e.decisoes,
         "classificacoes": e.classificacoes,
         "versoes": e.versoes,
         "trechos": e.trechos,
+        "chamadas": e.chamadas,  # brief 043
         "dolares": round(e.dolares, 2),
         "aviso": e.aviso,
         "limite_dolares": e.limite_centavos / 100,
@@ -569,8 +609,26 @@ def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
     }
 
 
+def _conferir_estimativa(estado: _Estado, rodada: str, codigo: str) -> None:
+    """Brief 043: só se aplica o que foi estimado e mostrado; o código vale uma vez."""
+    estimada = estado.estimada
+    if estimada is None or not codigo or (estimada.codigo, estimada.rodada) != (codigo, rodada):
+        raise ErroPedido("falta a estimativa: clique de novo em Aplicar revisão")
+    try:
+        agora = revisao_trechos.assinatura(rodada, estado.servicos.arquivos)
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    estado.estimada = None
+    if agora != estimada.assinatura:
+        raise ErroPedido(
+            "as decisões mudaram depois da estimativa: nada foi aplicado; clique de novo em "
+            "Aplicar revisão para ver a estimativa nova"
+        )
+
+
 def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     rodada = _validar_rodada(_texto(corpo, "rodada"))
+    _conferir_estimativa(estado, rodada, _texto(corpo, "codigo"))
     estado.rodando, estado.linhas, estado.erro, estado.resultado = True, [], None, None
 
     def anotar(linha: str) -> None:
@@ -585,7 +643,7 @@ def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
             resultado = _resumo(feito)
         except revisao_trechos.Parada as parada:
             erro = (
-                f"parou ({parada.situacao}): clique de novo em Aplicar revisão para retomar; "
+                f"parou ({parada.situacao}): clique em Aplicar revisão e em Retomar; "
                 "o que já foi feito não é pedido de novo"
             )
         except Exception as falha:  # a página mostra a falha em vez de travar
@@ -650,6 +708,35 @@ def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
             corpo = json.dumps(dados, ensure_ascii=False).encode("utf-8")
             self._responder(status, corpo, "application/json; charset=utf-8")
 
+        def _atender(self, acao: Callable[[], dict[str, Any]]) -> None:
+            """Todo erro vira resposta com a frase; a conexão nunca cai (brief 043)."""
+            try:
+                status, dados = 200, acao()
+            except ErroOrigem as erro:
+                status, dados = 403, {"erro": str(erro)}
+            except (ErroPedido, ValueError) as erro:
+                status = 400
+                dados = {"erro": str(erro), "mudou": getattr(erro, "mudou", False)}
+            except ErroArquivo as erro:
+                status, dados = 500, {"erro": f"arquivo com erro: {erro}"}
+            except Exception as erro:
+                status, dados = 500, {"erro": f"{type(erro).__name__}: {erro}"}
+            self._json(status, dados)
+
+        def _conferir_origem(self) -> None:
+            """Brief 043: outro site aberto no navegador não grava nem gasta."""
+            assert isinstance(self.server, HTTPServer)
+            porta = self.server.server_port
+            nossos = [f"{nome}:{porta}" for nome in NOMES_DO_SERVIDOR]
+            if self.headers.get("Host") not in nossos:
+                raise ErroOrigem("pedido recusado: o endereço não é o desta página")
+            origem = self.headers.get("Origin")
+            if origem is not None and origem not in [f"http://{n}" for n in nossos]:
+                raise ErroOrigem("pedido recusado: veio de outra página")
+            tipo = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if tipo != "application/json":
+                raise ErroOrigem("pedido recusado: o corpo tem de ser application/json")
+
         def do_GET(self) -> None:  # noqa: N802 - nome da biblioteca padrão
             partes = urlsplit(self.path)
             if partes.path in ("/", "/index.html"):
@@ -661,24 +748,23 @@ def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
                 self._json(404, {"erro": "rota desconhecida"})
                 return
             q = {k: v[0] for k, v in parse_qs(partes.query).items()}
-            try:
-                self._json(200, rota(estado, q))
-            except ErroPedido as erro:
-                self._json(400, {"erro": str(erro)})
+            self._atender(lambda: rota(estado, q))
 
         def do_POST(self) -> None:  # noqa: N802 - nome da biblioteca padrão
             caminho = urlsplit(self.path).path
             if caminho not in ROTAS_POST:
                 self._json(404, {"erro": "rota desconhecida"})
                 return
-            tamanho = int(self.headers.get("Content-Length") or 0)
-            try:
+
+            def gravar() -> dict[str, Any]:
+                self._conferir_origem()
+                tamanho = int(self.headers.get("Content-Length") or 0)
                 corpo = json.loads(self.rfile.read(tamanho).decode("utf-8") or "{}")
                 if not isinstance(corpo, dict):
                     raise ErroPedido("o corpo do pedido é um objeto JSON")
-                self._json(200, _atender_post(estado, caminho, corpo))
-            except (ErroPedido, ValueError) as erro:
-                self._json(400, {"erro": str(erro), "mudou": getattr(erro, "mudou", False)})
+                return _atender_post(estado, caminho, corpo)
+
+            self._atender(gravar)
 
     return Manipulador
 
@@ -688,7 +774,8 @@ def criar(servicos: Servicos, rodada: str | None, porta_inicial: int) -> Threadi
     if rodada is not None:
         revisao_trechos._rodada(rodada)
     manipulador = _manipulador(_Estado(servicos=servicos, rodada=rodada))
-    for porta in range(porta_inicial, porta_inicial + PORTAS_TENTADAS):
+    tentadas = servicos.config.geral.revisao.portas_tentadas
+    for porta in range(porta_inicial, porta_inicial + tentadas):
         try:
             http = ThreadingHTTPServer((HOST, porta), manipulador)
         except OSError:
@@ -696,7 +783,7 @@ def criar(servicos: Servicos, rodada: str | None, porta_inicial: int) -> Threadi
         http.daemon_threads = True
         return http
     raise revisao_trechos.ErroRevisao(
-        f"nenhuma porta livre de {porta_inicial} a {porta_inicial + PORTAS_TENTADAS - 1}"
+        f"nenhuma porta livre de {porta_inicial} a {porta_inicial + tentadas - 1}"
     )
 
 

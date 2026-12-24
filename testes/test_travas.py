@@ -31,6 +31,7 @@ from fabrica.comum.formatos import (
     Ficha,
     Matriz,
     Perfil,
+    RespostaAtualizacao,
     TabelaNormas,
     Trava,
     Travas,
@@ -1465,7 +1466,9 @@ def test_cada_divisor_muda_so_a_sua_conta() -> None:
         servicos: Any = types.SimpleNamespace(
             config=nova, gasto=ControleGasto(nova, Registro(arquivos))
         )
-        custo = atualizacao.custo_previsto(servicos, "atualizar_trecho", "a" * 9_001)
+        custo = atualizacao.custo_previsto(
+            servicos, "atualizar_trecho", {"conteudo": "a" * 9_001}, RespostaAtualizacao
+        )
         assert type(custo) is int
         trecho = fichas.carregar_contexto(arquivos, nova).trechos["peticao_inicial_jec"]
         janela = ModeloLocal(nova, arquivos, Registro(arquivos)).estimar_tokens("a" * 9_001, 0)

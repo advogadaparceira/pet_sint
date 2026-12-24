@@ -1,9 +1,11 @@
 """Catálogo de elementos, mapa dos tipos, marcadores e banco de exemplos (brief 033).
 
-Só o comando `base` usa este módulo; a esteira continua como está.
+Usado pelos comandos que rodam fora da esteira: `base`, `revisao`, `elementos` e a página
+de revisão. A esteira das rodadas não o usa.
 
 - O catálogo v7 vem da seção 6 do documento em `docs/referencias/` e é gravado uma
   vez em `dados/elementos/catalogo_v7.json` (`python -m fabrica elementos --importar`).
+  O catálogo e o mapa em uso são os da seção `[elementos]` do `config.toml` (brief 043).
 - O mapa `dados/elementos/mapa_tipos.json` diz que códigos cada bloco da estrutura
   aceita, os obrigatórios e os que valem para a peça inteira.
 - O redator marca cada parte da peça com `<!-- elemento: CÓDIGO -->`, numa linha
@@ -17,23 +19,29 @@ Só o comando `base` usa este módulo; a esteira continua como está.
 
 from __future__ import annotations
 
+import datetime
 import os
 import re
 import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
-from fabrica.comum.arquivos import Arquivos
+from pydantic import BaseModel
+
+from fabrica.comum import config
+from fabrica.comum.arquivos import RODADAS, Arquivos, ErroArquivo
 from fabrica.comum.formatos import (
     CatalogoElementos,
     ComplementoCatalogo,
+    ConfigBanco,
+    ConfigElementos,
     ElementoCatalogo,
     EventoExemplo,
     ExemploElemento,
     MapaTipo,
     MapaTipos,
+    Rodadas,
     VarianteElemento,
 )
 
@@ -58,6 +66,9 @@ __all__ = [
 
 CATALOGO = "dados/elementos/catalogo_v7.json"
 MAPA = "dados/elementos/mapa_tipos.json"
+# Brief 043, G8: o catálogo consolidado e o mapa dele; o config.toml diz qual está em uso.
+CATALOGO_CONSOLIDADO = "dados/elementos/catalogo_v{versao}.json"
+MAPA_CONSOLIDADO = "dados/elementos/mapa_tipos_v{versao}.json"
 # Brief 037: liberações e elementos novos aprovados pelo responsável. O catálogo v7 e o
 # mapa não mudam; quem lê os dois pelas funções abaixo recebe também o complemento.
 COMPLEMENTO = "saida/elementos/complemento.json"
@@ -65,9 +76,7 @@ BANCO = "saida/banco_exemplos"
 EXEMPLOS = f"{BANCO}/exemplos"
 EVENTOS = f"{BANCO}/eventos.jsonl"
 SEM_CODIGO = "sem_codigo"
-VERSAO: Literal["7"] = "7"
-OFERECIDOS_POR_CODIGO = 2  # brief 033: no máximo 2 por código
-ERROS_PARA_SAIR = 2  # decisão 10: com dois erros apontados, deixa de ser oferecido
+VERSAO_IMPORTADA = "7"  # a do documento que `elementos --importar` lê
 MODELO_APROVADO = "modelo aprovado pelo responsável"  # brief 035
 _ID_CORRECAO = re.compile(r"^K\d{4}$")
 # Brief 041: os eventos que mudam o estado de um trecho, por grupo. Em cada grupo vale o
@@ -79,6 +88,7 @@ _GRUPO_DO_EVENTO = {
     "decisao_desfeita": DECISAO,
     "variante_atribuida": "variante",
     "variante_corrigida_pelo_responsavel": "variante",
+    "nenhuma_variante": "variante",  # brief 043
     "elemento_atribuido": "elemento",
     "atribuicao_desfeita": "elemento",
 }
@@ -168,7 +178,7 @@ def ler_catalogo(texto_md: str) -> CatalogoElementos:
                 ficha["conferir"] = True
     _fechar(ficha, lidas)
     _conferir_totais(lidas)
-    return CatalogoElementos(versao=VERSAO, elementos=lidas)
+    return CatalogoElementos(versao=VERSAO_IMPORTADA, elementos=lidas)
 
 
 def _conferir_totais(lidas: Sequence[ElementoCatalogo]) -> None:
@@ -186,23 +196,84 @@ def _conferir_totais(lidas: Sequence[ElementoCatalogo]) -> None:
         raise ErroCatalogo(f"totais por peso diferentes do esperado: {pesos}")
 
 
-def importar(origem: Path, destino: Path) -> CatalogoElementos:
-    """Lê o catálogo `.md` e grava o `.json`; erro antes de gravar qualquer coisa.
+def importar(origem: Path, destino: Path, data: datetime.date, dono: str) -> CatalogoElementos:
+    """Lê o catálogo `.md` e grava o `.json`, com a data e o dono (brief 043); erro antes
+    de gravar qualquer coisa.
 
     Fora de `saida/`, por isso não passa por `Arquivos`: grava num temporário e troca
     o nome, e nunca sobrescreve.
     """
     catalogo = ler_catalogo(origem.read_text(encoding="utf-8"))
+    catalogo = catalogo.model_copy(update={"data": data, "dono": dono})
     if destino.exists():
         raise ErroCatalogo(f"{destino.name} já existe; nunca se sobrescreve")
+    _gravar_novo(destino, catalogo)
+    return catalogo
+
+
+def _gravar_novo(destino: Path, objeto: BaseModel) -> None:
     destino.parent.mkdir(parents=True, exist_ok=True)
     temporario = destino.with_name(f"{destino.name}.tmp-{secrets.token_hex(6)}")
     with temporario.open("x", encoding="utf-8") as saida:
-        saida.write(catalogo.model_dump_json(indent=2) + "\n")
+        saida.write(objeto.model_dump_json(indent=2) + "\n")
         saida.flush()
         os.fsync(saida.fileno())
     os.replace(temporario, destino)
-    return catalogo
+
+
+@dataclass(frozen=True)
+class Consolidado:
+    catalogo: str
+    mapa: str
+    elementos: int
+    novos: int
+
+
+def consolidar(arquivos: Arquivos, versao: str, data: datetime.date, dono: str) -> Consolidado:
+    """`elementos --consolidar`: o catálogo em uso mais os elementos novos aprovados, e o
+    mapa com as liberações, em arquivos novos (brief 043, G8). Sem API.
+
+    O mapa é gravado antes: sem o catálogo ao lado, a execução seguinte o aceita igual.
+    """
+    if not re.fullmatch(r"[1-9]\d*", versao):
+        raise ErroCatalogo(f"versão {versao!r}: um número inteiro, como 8")
+    abertas = [
+        r.id
+        for r in (arquivos.ler_json(RODADAS, Rodadas).rodadas if arquivos.existe(RODADAS) else [])
+        if r.estado in ("aberta", "parada")
+    ]
+    if abertas:
+        raise ErroCatalogo(
+            f"a rodada {', '.join(abertas)} está em andamento, com `dados/` congelado"
+        )
+    em_uso = _em_uso(arquivos)
+    lido = arquivos.ler_json(em_uso.catalogo, CatalogoElementos)
+    somado = ler_catalogo_gravado(arquivos)
+    catalogo = CatalogoElementos(versao=versao, data=data, dono=dono, elementos=somado.elementos)
+    mapa = ler_mapa(arquivos).model_copy(update={"versao_catalogo": versao})
+    destinos = (
+        CATALOGO_CONSOLIDADO.format(versao=versao),
+        MAPA_CONSOLIDADO.format(versao=versao),
+    )
+    caminho_do_catalogo, caminho_do_mapa = (arquivos.raiz / d for d in destinos)
+    if caminho_do_catalogo.exists():
+        raise ErroCatalogo(f"{destinos[0]} já existe; nunca se sobrescreve")
+    if not caminho_do_mapa.exists():
+        _gravar_novo(caminho_do_mapa, mapa)
+    elif arquivos.ler_json(destinos[1], MapaTipos) != mapa:
+        raise ErroCatalogo(f"{destinos[1]} já existe; nunca se sobrescreve")
+    _gravar_novo(caminho_do_catalogo, catalogo)
+    return Consolidado(
+        *destinos,
+        elementos=len(catalogo.elementos),
+        novos=len(catalogo.elementos) - len(lido.elementos),
+    )
+
+
+def _em_uso(arquivos: Arquivos) -> ConfigElementos:
+    """O catálogo e o mapa que o config.toml indica. Lido aqui porque quem lê o catálogo
+    recebe só `arquivos`; durante um comando o config.toml não muda."""
+    return config.carregar(arquivos).geral.elementos
 
 
 def _complemento(arquivos: Arquivos) -> ComplementoCatalogo | None:
@@ -212,8 +283,9 @@ def _complemento(arquivos: Arquivos) -> ComplementoCatalogo | None:
 
 
 def ler_catalogo_gravado(arquivos: Arquivos) -> CatalogoElementos:
-    """O catálogo v7 mais os elementos novos aprovados (brief 037)."""
-    catalogo = arquivos.ler_json(CATALOGO, CatalogoElementos)
+    """O catálogo em uso mais os elementos novos aprovados (brief 037); o já consolidado
+    não entra de novo (brief 043)."""
+    catalogo = arquivos.ler_json(_em_uso(arquivos).catalogo, CatalogoElementos)
     complemento = _complemento(arquivos)
     if complemento is None or not complemento.elementos_novos:
         return catalogo
@@ -224,7 +296,14 @@ def ler_catalogo_gravado(arquivos: Arquivos) -> CatalogoElementos:
 
 def ler_mapa(arquivos: Arquivos) -> MapaTipos:
     """O mapa dos tipos mais as liberações aprovadas (brief 037)."""
-    mapa = arquivos.ler_json(MAPA, MapaTipos)
+    em_uso = _em_uso(arquivos)
+    mapa = arquivos.ler_json(em_uso.mapa, MapaTipos)
+    versao = arquivos.ler_json(em_uso.catalogo, CatalogoElementos).versao
+    if mapa.versao_catalogo != versao:
+        raise ErroCatalogo(
+            f"{em_uso.mapa} é da versão {mapa.versao_catalogo} e {em_uso.catalogo}, da versão "
+            f"{versao}: confira a seção [elementos] do config.toml"
+        )
     complemento = _complemento(arquivos)
     if complemento is None or not complemento.liberacoes:
         return mapa
@@ -285,7 +364,7 @@ def variantes_em_markdown(codigo: str, lista: Sequence[VarianteElemento]) -> lis
     if not lista:
         return []
     linhas = [
-        f"Variantes de {codigo} (marque a usada: <!-- elemento: {codigo} | variante: ID -->):",
+        f"Variantes de {codigo}:",
         "",
     ]
     for v in lista:
@@ -305,7 +384,7 @@ def fichas_em_markdown(
     variantes = variantes or {}
     por_codigo = {e.codigo: e for e in catalogo.elementos}
     linhas = [
-        f"## Elementos do catálogo (versão {VERSAO})",
+        f"## Elementos do catálogo (versão {catalogo.versao})",
         "",
         "| Bloco | Códigos |",
         "| --- | --- |",
@@ -318,7 +397,7 @@ def fichas_em_markdown(
         linhas += _ficha_markdown(por_codigo[codigo])
         linhas += variantes_em_markdown(codigo, variantes.get(codigo, []))
     if mapa_tipo.peca_inteira:
-        linhas += ["## Elementos que valem para a peça inteira (não marcar)", ""]
+        linhas += ["## Elementos que valem para a peça inteira", ""]
         for codigo in mapa_tipo.peca_inteira:
             linhas += _ficha_markdown(por_codigo[codigo])
     return "\n".join(linhas)
@@ -402,7 +481,7 @@ def sem_marcadores(peticao: str) -> str:
     """O texto sem as linhas de marcador; as demais linhas ficam idênticas."""
     return "".join(
         linha
-        for linha in peticao.splitlines(keepends=True)
+        for linha in re.findall(r"[^\n]*\n|[^\n]+", peticao)  # brief 043: só `\n` quebra linha
         if not _MARCADOR.match(linha.rstrip("\r\n"))
     )
 
@@ -489,19 +568,22 @@ class Historico:
     reprovado: bool
     aprovado: bool = False  # brief 035: trecho aprovado pelo responsável
     violou_correcao: bool = False  # brief 035: erro achado pela regra de uma correção
-    substituido: bool = False  # brief 036: trocado pelo agente por um trecho novo
+    # Brief 036: trocado pelo agente por um trecho novo; brief 043: o aprovado, só quando
+    # nenhuma petição aprovada o usa mais.
+    substituido: bool = False
+    # Brief 043: endereçamento diferente da fórmula do tipo; sai mesmo aprovado e em uso.
+    fora_da_formula: bool = False
 
     @property
     def retirado(self) -> bool:
-        """Reprovado, com erro de correção ou substituído: saiu do banco."""
-        return self.reprovado or self.violou_correcao or self.substituido
+        """Reprovado, com erro de correção, substituído ou fora da fórmula: saiu do banco."""
+        return self.reprovado or self.violou_correcao or self.substituido or self.fora_da_formula
 
-    @property
-    def oferecido(self) -> bool:
-        """O retirado sai; aprovado não conta o limite de erros."""
+    def oferecido(self, erros_para_sair: int) -> bool:
+        """O retirado sai; aprovado não conta o limite de erros (`[banco]` do config)."""
         if self.retirado:
             return False
-        return self.aprovado or self.erros_apontados < ERROS_PARA_SAIR
+        return self.aprovado or self.erros_apontados < erros_para_sair
 
 
 def _chave(evento: EventoExemplo) -> tuple[object, ...]:
@@ -534,6 +616,18 @@ class Banco:
                 atribuidos.pop(e.exemplo, None)
         return atribuidos
 
+    def atribuicao(self, exemplo: str) -> EventoExemplo | None:
+        """Brief 043: o último evento de atribuição ou de desfazer a atribuição do trecho."""
+        return next(
+            (
+                e
+                for e in reversed(self.eventos())
+                if e.exemplo == exemplo
+                and e.evento in ("elemento_atribuido", "atribuicao_desfeita")
+            ),
+            None,
+        )
+
     def codigo_de(self, exemplo: str | ExemploElemento) -> str:
         """O código que vale para o exemplo: o atribuído, se houver; senão o dele."""
         id_ = exemplo if isinstance(exemplo, str) else exemplo.id
@@ -542,12 +636,22 @@ class Banco:
 
     def variantes(self) -> dict[str, str]:
         """Brief 038: exemplo → a variante dada pela classificação ou pelo responsável
-        (o último evento vale)."""
+        (o último evento vale; brief 043: `nenhuma_variante` tira a que havia)."""
         dadas: dict[str, str] = {}
         for e in self.eventos():
             if e.evento in ("variante_atribuida", "variante_corrigida_pelo_responsavel") and e.item:
                 dadas[e.exemplo] = e.item
+            elif e.evento == "nenhuma_variante":
+                dadas.pop(e.exemplo, None)
         return dadas
+
+    def nenhuma_variante(self) -> dict[str, EventoExemplo]:
+        """Brief 043: exemplo → o evento da classificação que não achou variante, se nada
+        a mudou depois. O `item` traz as variantes oferecidas."""
+        ultimos = {
+            e.exemplo: e for e in self.eventos() if _GRUPO_DO_EVENTO.get(e.evento) == "variante"
+        }
+        return {x: e for x, e in ultimos.items() if e.evento == "nenhuma_variante"}
 
     def variante_de(self, exemplo: str | ExemploElemento) -> str | None:
         """A variante que vale para o exemplo: a dos eventos; senão a do marcador."""
@@ -569,6 +673,8 @@ class Banco:
 
     def gravar_exemplo(self, exemplo: ExemploElemento) -> bool:
         """Grava uma vez; se já existe, não grava de novo (retomada)."""
+        if exemplo.origem is None:  # brief 043, G5
+            raise ErroArquivo(f"{exemplo.id}: exemplo novo sem origem (ia_forte ou pessoa)")
         caminho = self.caminho(exemplo.id)
         if self.arquivos.existe(caminho):
             return False
@@ -611,7 +717,11 @@ class Banco:
 
     def historicos(self) -> dict[str, Historico]:
         """O histórico de cada exemplo. Brief 041: de cada petição vale a última decisão
-        do responsável; na divergência entre petições, a reprovação tira o trecho."""
+        do responsável; na divergência entre petições, a reprovação tira o trecho.
+
+        Brief 043 (T1): o trecho aprovado pelo responsável só sai por troca quando nenhuma
+        petição aprovada o usa mais. A regra é da leitura: os eventos não mudam, e ela
+        vale também para as trocas já feitas."""
         contagem: dict[str, dict[str, int]] = {}
         violados: set[str] = set()
         ultimas: dict[str, set[str]] = {}
@@ -622,16 +732,27 @@ class Banco:
             por_evento[e.evento] = por_evento.get(e.evento, 0) + 1
             if e.evento == "erro_apontado" and _ID_CORRECAO.match(e.item or ""):
                 violados.add(e.exemplo)
+        aprovados = {
+            exemplo
+            for exemplo, eventos in ultimas.items()
+            if "aprovado_pelo_responsavel" in eventos
+            and "reprovado_pelo_responsavel" not in eventos
+        }
+        trocados = {x for x, c in contagem.items() if c.get("atualizado_por_correcao", 0) > 0}
+        if trocados & aprovados:
+            from fabrica import atualizacao  # aqui: aquele módulo importa este
+
+            trocados -= aprovados & atualizacao.em_uso(self.arquivos, self)
         return {
             exemplo: Historico(
                 usos_aceitos=c.get("usado", 0) + c.get("adaptado", 0),
                 recusas=c.get("recusado", 0),
                 erros_apontados=c.get("erro_apontado", 0),
                 reprovado="reprovado_pelo_responsavel" in ultimas.get(exemplo, ()),
-                aprovado="aprovado_pelo_responsavel" in ultimas.get(exemplo, ())
-                and "reprovado_pelo_responsavel" not in ultimas.get(exemplo, ()),
+                aprovado=exemplo in aprovados,
                 violou_correcao=exemplo in violados,
-                substituido=c.get("atualizado_por_correcao", 0) > 0,
+                substituido=exemplo in trocados,
+                fora_da_formula=c.get("fora_da_formula", 0) > 0,
             )
             for exemplo, c in contagem.items()
         }
@@ -644,9 +765,11 @@ class Banco:
         tipo: str,
         materia: str,
         mapa_tipo: MapaTipo,
+        numeros: ConfigBanco,
         variantes_pedidas: Mapping[str, str] | None = None,
     ) -> dict[str, list[ExemploElemento]]:
-        """Até 2 exemplos por código da união dos blocos do tipo (sem `sem_codigo`).
+        """Até `oferecidos_por_codigo` exemplos por código da união dos blocos do tipo (sem
+        `sem_codigo`).
 
         Brief 035: o aprovado pelo responsável vem antes de todos os outros. Brief 038:
         do código com variante pedida, só exemplos da mesma variante.
@@ -664,7 +787,7 @@ class Banco:
                 for e in exemplos
                 if e.tipo == tipo
                 and atribuidos.get(e.id, e.codigo) == codigo
-                and historicos.get(e.id, vazio).oferecido
+                and historicos.get(e.id, vazio).oferecido(numeros.erros_para_sair)
                 and (codigo not in pedidas or dadas.get(e.id, e.variante) == pedidas[codigo])
             ]
             candidatos.sort(
@@ -677,7 +800,7 @@ class Banco:
                 )
             )
             if candidatos:
-                escolhidos[codigo] = candidatos[:OFERECIDOS_POR_CODIGO]
+                escolhidos[codigo] = candidatos[: numeros.oferecidos_por_codigo]
         return escolhidos
 
 

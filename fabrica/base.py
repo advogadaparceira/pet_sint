@@ -23,6 +23,7 @@ o caso com desfecho gravado não é pedido de novo.
 
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import re
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ValidationError
 from fabrica import (
     atualizacao,
     elementos,
+    enderecamento,
     estruturas,
     revisao_trechos,
     sugestao_elemento,
@@ -51,9 +53,11 @@ from fabrica.comum.formatos import (
     CasosCobertura,
     CatalogoElementos,
     CatalogoTipos,
+    ConfigBase,
     Correcao,
     DesfechoBase,
     Divergencia,
+    Enderecamentos,
     EventoBanco,
     EventoExemplo,
     ExemploElemento,
@@ -63,6 +67,7 @@ from fabrica.comum.formatos import (
     MapaTipo,
     MapaTipos,
     OferecidosBase,
+    Pedido,
     Perfil,
     RecusaExemplo,
     RecusasIgnoradasBase,
@@ -107,11 +112,10 @@ INSTRUCAO_REDACAO = "instrucoes/base_redacao.md"
 INSTRUCAO_CONFERENCIA = "instrucoes/base_conferencia.md"
 TAREFA_REDACAO = "base_redacao"
 TAREFA_CONFERENCIA = "base_conferencia"
+PERGUNTAS_DE_CITACAO = "# Perguntas de citação"
+_ITEM_PEDIDO = re.compile(r"^- (\w+)(?::|$)")
 MARCA = regras.MARCA
 RODADA = re.compile(r"^b\d{2}$")
-VERSOES = 2  # brief 032, decisão 3: refeita uma vez
-SEMENTE_DO_SORTEIO = 32  # brief 032: leitura opcional do responsável
-LIDOS_NO_SORTEIO = 5
 MILIONESIMOS_POR_DOLAR = 100 * 1_000_000  # custo em milionésimos de centavo
 
 ITENS: tuple[ItemConferenciaBase, ...] = (
@@ -167,21 +171,30 @@ class Execucao:
     pasta_de_aprovacao: str | None = None  # brief 035
     sugestoes: list[str] = field(default_factory=list)  # brief 037
     sem_sugestao: list[tuple[str, str]] = field(default_factory=list)  # trecho, porquê
+    # Brief 043: variantes sem exemplo que a cobertura já montada da rodada não inclui.
+    fora_da_cobertura: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class _Contexto:
     rodada: str
     servicos: Servicos
-    api: ApiClaude
+    api_ou_nada: ApiClaude | None  # None: só para a estimativa, que não envia nada
     tabela: TabelaNormas
     termos: TermosInequivocos
     campos: CamposPadrao
+    enderecamentos: Enderecamentos  # brief 043
     catalogo: CatalogoTipos
     catalogo_elementos: CatalogoElementos
     mapa: MapaTipos
     banco: elementos.Banco
     correcoes: list[Correcao]  # brief 035: as do revisor, lidas no começo do comando
+
+    @property
+    def api(self) -> ApiClaude:
+        if self.api_ou_nada is None:
+            raise ErroBase("sem a chave da API (variável ANTHROPIC_API_KEY)")
+        return self.api_ou_nada
 
     def mapa_do_tipo(self, tipo: str) -> MapaTipo:
         return elementos.mapa_do_tipo(self.mapa, tipo)
@@ -234,11 +247,19 @@ def caso_por_id(arquivos: Arquivos, caso: str) -> CasoBase:
     achado = next((c for c in ler_casos(arquivos) if c.id == caso), None)
     if achado is not None:
         return achado
+    de_cobertura = _de_cobertura(arquivos, caso)
+    if de_cobertura is not None:
+        return de_cobertura.caso
+    raise ErroBase(f"caso desconhecido: {caso}")
+
+
+def _de_cobertura(arquivos: Arquivos, caso: str) -> CasoCobertura | None:
+    """O id do caso de cobertura diz o caso copiado e a variante, em qualquer rodada."""
     for caminho in arquivos.listar(PASTA, f"*/{COBERTURA}"):
         for c in arquivos.ler_json(caminho, CasosCobertura).casos:
             if c.caso.id == caso:
-                return c.caso
-    raise ErroBase(f"caso desconhecido: {caso}")
+                return c
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -277,7 +298,13 @@ def _programa(
         )
     ]
     regras_ = _regras(
-        peticao, caso.tipo, ctx.tabela, ctx.termos, ctx.mapa_do_tipo(caso.tipo), ctx.correcoes
+        peticao,
+        caso.tipo,
+        ctx.tabela,
+        ctx.termos,
+        ctx.enderecamentos,
+        ctx.mapa_do_tipo(caso.tipo),
+        ctx.correcoes,
     )
     return ResultadoProgramaBase(
         divergencias=divergencias + regras_.divergencias, perguntas=regras_.perguntas
@@ -289,8 +316,10 @@ def _regras(
     tipo: str,
     tabela: TabelaNormas,
     termos_: TermosInequivocos,
+    enderecamentos: Enderecamentos,
     mapa_tipo: MapaTipo,
     correcoes: Sequence[Correcao],
+    valem: Mapping[int, revisao_trechos.Bloco] | None = None,
 ) -> ResultadoProgramaBase:
     peticao = elementos.sem_marcadores(marcada)
     divergencias = campos_fora(peticao)
@@ -300,25 +329,42 @@ def _regras(
     termos = regras.termos_inequivocos(peticao, termos_)
     if termos.resposta == "nao_passa":
         divergencias += termos.divergencias
+    # Brief 043: o endereçamento é a fórmula do tipo.
+    divergencias += [
+        Divergencia(
+            regra="endereçamento",
+            extraido=achado,
+            ficha=f"use a fórmula fixa: {enderecamento.formula_do_tipo(tipo, enderecamentos)}",
+        )
+        for achado in enderecamento.fora_da_formula(marcada, tipo, enderecamentos, valem)
+    ]
     # Brief 035: as regras do programa criadas pelas correções do revisor.
     divergencias += [
         Divergencia(regra=f"correção {c.id}", extraido=achado, ficha=c.classificada.texto)
-        for c, achado in revisao_trechos.violacoes(marcada, tipo, mapa_tipo, correcoes)
+        for c, achado in revisao_trechos.violacoes(marcada, tipo, mapa_tipo, correcoes, valem)
     ]
     return ResultadoProgramaBase(divergencias=divergencias, perguntas=list(conferidas.perguntas))
 
 
-def regras_do_programa(marcada: str, tipo: str, servicos: Servicos) -> ResultadoProgramaBase:
+def regras_do_programa(
+    marcada: str,
+    tipo: str,
+    servicos: Servicos,
+    valem: Mapping[int, revisao_trechos.Bloco] | None = None,
+) -> ResultadoProgramaBase:
     """As regras do brief 032 e as das correções, sem a conferência da marcação e sem
-    API. Brief 036: rodam sobre a petição com um trecho trocado."""
+    API. Brief 036: rodam sobre a petição com um trecho trocado. `valem` (brief 043):
+    parte → o bloco com o elemento e a variante que valem pelo banco."""
     arquivos = servicos.arquivos
     return _regras(
         marcada,
         tipo,
         arquivos.ler_json(TABELA, TabelaNormas),
         arquivos.ler_json(TERMOS, TermosInequivocos),
+        enderecamento.ler(arquivos),
         elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), tipo),
         revisao_trechos.ler_correcoes(arquivos),
+        valem,
     )
 
 
@@ -332,15 +378,14 @@ def itens_da_conferencia(caso: CasoBase) -> list[ItemConferenciaBase]:
     return [i for i in ITENS if i != "pecas_anteriores" or caso.peca_anterior is not None]
 
 
-def _perguntas_do_revisor(caso: CasoBase, ctx: _Contexto) -> list[tuple[str, str]]:
-    """Brief 035: (item `correcao_<id>`, pergunta) das perguntas ao conferente do alcance."""
+def _perguntas_do_revisor(
+    caso: CasoBase, ctx: _Contexto, da_peticao: revisao_trechos.VariantesDaPeticao
+) -> list[tuple[str, str]]:
+    """Brief 035: (item `correcao_<id>`, pergunta) das perguntas ao conferente do alcance;
+    brief 043: a de variante, só se a petição tem a variante."""
     return revisao_trechos.perguntas_do_alcance(
-        ctx.correcoes, caso.tipo, ctx.mapa_do_tipo(caso.tipo)
+        ctx.correcoes, caso.tipo, ctx.mapa_do_tipo(caso.tipo), da_peticao
     )
-
-
-def _itens(caso: CasoBase, ctx: _Contexto) -> list[str]:
-    return [*itens_da_conferencia(caso), *(i for i, _ in _perguntas_do_revisor(caso, ctx))]
 
 
 def _estrutura_markdown(caso: CasoBase, ctx: _Contexto) -> str:
@@ -391,11 +436,8 @@ def _variantes_do_caso(caso: CasoBase, ctx: _Contexto) -> list[VariantePedida]:
     caminho = f"{ctx.pasta}/{caso.id}_variantes.json"
     if arquivos.existe(caminho):
         return arquivos.ler_json(caminho, VariantesDoCaso).variantes_pedidas
-    forcadas = {
-        c.codigo: c.variante
-        for c in casos_de_cobertura(arquivos, ctx.rodada)
-        if c.caso.id == caso.id
-    }
+    cobre = _de_cobertura(arquivos, caso.id)  # brief 043: de qualquer rodada (`--refazer`)
+    forcadas = {cobre.codigo: cobre.variante} if cobre is not None else {}
     pedidas = variantes.escolher(arquivos, caso.tipo, ctx.mapa_do_tipo(caso.tipo), forcadas)
     arquivos.gravar_json(caminho, VariantesDoCaso(variantes_pedidas=pedidas))
     return pedidas
@@ -450,6 +492,7 @@ def _oferecidos(
                 caso.tipo,
                 caso.materia,
                 ctx.mapa_do_tipo(caso.tipo),
+                ctx.servicos.config.geral.banco,
                 {p.codigo: p.variante for p in pedidas},  # brief 038
             )
             ids = [e.id for lista in escolhidos.values() for e in lista]
@@ -480,14 +523,15 @@ def _ficha_da_redacao(caso: CasoBase, pedidas: Sequence[VariantePedida]) -> str:
     return json.dumps(dados, ensure_ascii=False, indent=2)
 
 
-def _estrutura_conferencia(caso: CasoBase, perguntas: Sequence[str], ctx: _Contexto) -> str:
+def _estrutura_conferencia(
+    caso: CasoBase, perguntas: Sequence[str], do_revisor: Sequence[tuple[str, str]]
+) -> str:
     linhas = ["# Itens", ""]
     linhas += [f"- {i}" for i in itens_da_conferencia(caso)]
-    do_revisor = _perguntas_do_revisor(caso, ctx)
     if do_revisor:
-        linhas += ["", "# Perguntas do revisor (cada uma é um item)", ""]
+        linhas += ["", "# Perguntas do revisor", ""]
         linhas += [f"- {item}: {pergunta}" for item, pergunta in do_revisor]
-    linhas += ["", "# Perguntas de citação", ""]
+    linhas += ["", PERGUNTAS_DE_CITACAO, ""]
     linhas += [f"- {p}" for p in perguntas] or ["(nenhuma)"]
     return "\n".join(linhas) + "\n"
 
@@ -619,30 +663,116 @@ def _motivo(programa: ResultadoProgramaBase, conferida: RespostaConferenciaBase)
     return "\n".join(linhas) + "\n"
 
 
-def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> DesfechoBase:
-    """`motivo`: brief 035, as correções violadas, no primeiro pedido da petição refeita."""
+def _itens_do_pedido(ctx: _Contexto, caminho: str) -> list[str]:
+    """Brief 043: os itens que o pedido gravado pediu, com as perguntas do revisor."""
+    partes = ctx.servicos.arquivos.ler_json(caminho, Pedido).partes
+    estrutura = next(p.texto for p in partes if p.nome == "estrutura")
+    antes = estrutura.split(f"\n{PERGUNTAS_DE_CITACAO}\n", 1)[0].split("\n")
+    return [achado.group(1) for linha in antes if (achado := _ITEM_PEDIDO.match(linha))]
+
+
+def _gravar_conferencia(
+    ctx: _Contexto,
+    peca: str,
+    versao: int,
+    partes: Mapping[str, str],
+    do_revisor: Sequence[tuple[str, str]],
+) -> str:
+    """O pedido de conferência a enviar. Brief 043: se o gravado ainda não teve resposta e
+    falta nele uma pergunta do revisor que vale para a petição, um pedido novo, com outro
+    nome (`_n2`, `_n3`...), toma o lugar dele. O que já teve resposta não muda."""
     arquivos = ctx.servicos.arquivos
-    peca = f"{ctx.rodada}_{caso.id}"
-    instrucao = arquivos.ler_texto(INSTRUCAO_REDACAO)
-    fichas = _fichas(caso, ctx)
-    estrutura = _estrutura_markdown(caso, ctx) + "\n" + _lista_de_campos(ctx.campos) + "\n" + fichas
+    itens = {i for i, _ in do_revisor}
+    for serie in itertools.count(1):
+        desta = f"{peca}{_sufixo(serie)}"
+        caminho = f"{PEDIDOS}/{nome_do_pedido(desta, versao, TAREFA_CONFERENCIA, 1)}.json"
+        gravado = arquivos.existe(caminho)
+        if not gravado or _respondido(ctx, caminho) or itens <= {*_itens_do_pedido(ctx, caminho)}:
+            return ctx.api.gravar_pedido(
+                ctx.rodada, desta, versao, TAREFA_CONFERENCIA, partes, RespostaConferenciaBase
+            )
+    raise AssertionError("inalcançável")
+
+
+def _partes_da_conferencia(
+    caso: CasoBase,
+    resposta: RespostaBase,
+    perguntas: Sequence[str],
+    do_revisor: Sequence[tuple[str, str]],
+    ctx: _Contexto,
+) -> dict[str, str]:
+    return {
+        "instrucoes": ctx.servicos.arquivos.ler_texto(INSTRUCAO_CONFERENCIA),
+        "estrutura": _estrutura_conferencia(caso, perguntas, do_revisor)
+        + "\n"
+        + enderecamento.em_markdown(caso.tipo, ctx.enderecamentos)
+        + "\n"
+        + _fichas(caso, ctx),
+        "trecho": _trecho(caso, ctx),
+        "ficha": _ficha(caso),
+        "conteudo": resposta.model_dump_json(indent=2),
+    }
+
+
+def _conferir(
+    ctx: _Contexto,
+    caso: CasoBase,
+    peca: str,
+    versao: int,
+    resposta: RespostaBase,
+    programa: ResultadoProgramaBase,
+    da_peticao: revisao_trechos.VariantesDaPeticao,
+) -> RespostaConferenciaBase | _Descarte:
+    """A conferência de uma petição escrita, com o t2 da resposta fora do formato."""
+    do_revisor = _perguntas_do_revisor(caso, ctx, da_peticao)
+    pedido = _gravar_conferencia(
+        ctx,
+        peca,
+        versao,
+        _partes_da_conferencia(caso, resposta, programa.perguntas, do_revisor, ctx),
+        do_revisor,
+    )
+    # A resposta é conferida contra o que o pedido gravado pediu, e não contra as
+    # correções de agora (brief 043).
+    completa = _completa(_itens_do_pedido(ctx, pedido), len(programa.perguntas))
+    return _pedir(ctx, pedido, RespostaConferenciaBase, completa)
+
+
+def _partes_da_redacao(
+    caso: CasoBase, pedidas: Sequence[VariantePedida], ctx: _Contexto
+) -> dict[str, str]:
+    """O pedido de redação, sem os exemplos do banco e sem o motivo."""
+    estrutura = _estrutura_markdown(caso, ctx) + "\n" + _lista_de_campos(ctx.campos)
+    estrutura += "\n" + enderecamento.em_markdown(caso.tipo, ctx.enderecamentos)
+    estrutura += "\n" + _fichas(caso, ctx)
     orientacoes = revisao_trechos.orientacoes_em_markdown(
         revisao_trechos.do_alcance(
-            ctx.correcoes, caso.tipo, ctx.mapa_do_tipo(caso.tipo), "orientacao_ao_redator"
+            ctx.correcoes,
+            caso.tipo,
+            ctx.mapa_do_tipo(caso.tipo),
+            "orientacao_ao_redator",
+            {p.codigo: {p.variante} for p in pedidas},  # brief 043
         )
     )
     if orientacoes:
         estrutura += "\n" + orientacoes
-    trecho = _trecho(caso, ctx)
-    ficha = _ficha(caso)
+    return {
+        "instrucoes": ctx.servicos.arquivos.ler_texto(INSTRUCAO_REDACAO),
+        "estrutura": estrutura,
+        "trecho": _trecho(caso, ctx),
+        "ficha": _ficha_da_redacao(caso, pedidas),
+    }
+
+
+def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> DesfechoBase:
+    """`motivo`: brief 035, as correções violadas, no primeiro pedido da petição refeita."""
+    arquivos = ctx.servicos.arquivos
+    peca = f"{ctx.rodada}_{caso.id}"
     pedidas = _variantes_do_caso(caso, ctx)  # brief 038
-    for versao in range(1, VERSOES + 1):
-        partes = {
-            "instrucoes": instrucao,
-            "estrutura": estrutura,
-            "trecho": trecho,
-            "ficha": _ficha_da_redacao(caso, pedidas),
-        }
+    da_redacao = _partes_da_redacao(caso, pedidas, ctx)
+    versoes = ctx.servicos.config.geral.base.versoes
+    for versao in range(1, versoes + 1):
+        partes = dict(da_redacao)
         if motivo is not None:
             partes["motivo"] = motivo
         redigida, oferecidos = _redigir(caso, versao, ctx, pedidas, partes)
@@ -656,26 +786,10 @@ def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> Desfecho
             programa = _programa(redigida.peticao, caso, oferecidos, ctx)
             arquivos.gravar_json(caminho_programa, programa)
 
-        pedido = ctx.api.gravar_pedido(
-            ctx.rodada,
-            peca,
-            versao,
-            TAREFA_CONFERENCIA,
-            {
-                "instrucoes": arquivos.ler_texto(INSTRUCAO_CONFERENCIA),
-                "estrutura": _estrutura_conferencia(caso, programa.perguntas, ctx) + "\n" + fichas,
-                "trecho": trecho,
-                "ficha": ficha,
-                "conteudo": redigida.model_dump_json(indent=2),
-            },
-            RespostaConferenciaBase,
+        da_peticao = revisao_trechos.variantes_da_peticao(
+            elementos.ler_marcadores(redigida.peticao)
         )
-        conferida = _pedir(
-            ctx,
-            pedido,
-            RespostaConferenciaBase,
-            _completa(_itens(caso, ctx), len(programa.perguntas)),
-        )
+        conferida = _conferir(ctx, caso, peca, versao, redigida, programa, da_peticao)
         if isinstance(conferida, _Descarte):
             return _descarte(caso, versao, conferida)
 
@@ -692,7 +806,7 @@ def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> Desfecho
             )
         _erros_apontados(caso, versao, redigida, oferecidos, conferida, ctx)
         motivo = _motivo(programa, conferida)
-    return _descarte(caso, VERSOES, _Descarte("conteúdo", motivo or ""))
+    return _descarte(caso, versoes, _Descarte("conteúdo", motivo or ""))
 
 
 @dataclass(frozen=True)
@@ -710,31 +824,13 @@ def conferir_peticao(
     versao: int,
     resposta: RespostaBase,
     programa: ResultadoProgramaBase,
+    da_peticao: revisao_trechos.VariantesDaPeticao,
 ) -> Conferida:
     """A tarefa `base_conferencia` sobre uma petição pronta, como no `_caso`.
 
     Recusa ou resposta fora do formato duas vezes: não aprovada, com o porquê.
     """
-    arquivos = ctx.servicos.arquivos
-    pedido = ctx.api.gravar_pedido(
-        ctx.rodada,
-        peca,
-        versao,
-        TAREFA_CONFERENCIA,
-        {
-            "instrucoes": arquivos.ler_texto(INSTRUCAO_CONFERENCIA),
-            "estrutura": _estrutura_conferencia(caso, programa.perguntas, ctx)
-            + "\n"
-            + _fichas(caso, ctx),
-            "trecho": _trecho(caso, ctx),
-            "ficha": _ficha(caso),
-            "conteudo": resposta.model_dump_json(indent=2),
-        },
-        RespostaConferenciaBase,
-    )
-    conferida = _pedir(
-        ctx, pedido, RespostaConferenciaBase, _completa(_itens(caso, ctx), len(programa.perguntas))
-    )
+    conferida = _conferir(ctx, caso, peca, versao, resposta, programa, da_peticao)
     if isinstance(conferida, _Descarte):
         return Conferida(aprovada=False, motivo=f"conferência sem resposta: {conferida.motivo}")
     sem_programa = ResultadoProgramaBase(divergencias=[], perguntas=programa.perguntas)
@@ -786,7 +882,7 @@ def _gravar_aprovada(caso: CasoBase, versao: int, redigida: RespostaBase, ctx: _
                 versao_aprovada=versao,
                 rodada=ctx.rodada,
                 elementos=_codigos_presentes(redigida.peticao),
-                versao_catalogo=elementos.VERSAO,
+                versao_catalogo=ctx.catalogo_elementos.versao,
             ),
         )
 
@@ -887,9 +983,10 @@ def _atualizar_banco(
             caso=caso.id,
             versao_aprovada=versao,
             pai=base_.id if base_ is not None else None,
-            versao_catalogo=elementos.VERSAO,
+            versao_catalogo=ctx.catalogo_elementos.versao,
             criado_em=ctx.servicos.relogio(),
             variante=parte.variante,  # brief 038
+            origem="ia_forte",  # brief 043
         )
         ctx.banco.gravar_exemplo(novo)
         _evento(ctx, caso, versao, novo.id, "criado")
@@ -915,11 +1012,11 @@ def _atualizar_banco(
 # ---------------------------------------------------------------------------
 
 
-def sortear(aprovados: Sequence[str]) -> list[str]:
-    """Os casos aprovados para leitura opcional, com a semente fixa 32."""
-    gerador = random.Random(SEMENTE_DO_SORTEIO)
+def sortear(aprovados: Sequence[str], numeros: ConfigBase) -> list[str]:
+    """Os casos aprovados para leitura opcional, com a semente fixa do config."""
+    gerador = random.Random(numeros.semente_do_sorteio)
     ordenados = sorted(aprovados)
-    return sorted(gerador.sample(ordenados, min(LIDOS_NO_SORTEIO, len(ordenados))))
+    return sorted(gerador.sample(ordenados, min(numeros.lidos_no_sorteio, len(ordenados))))
 
 
 def _linha(caso: CasoBase, desfecho: DesfechoBase | None) -> str:
@@ -942,6 +1039,7 @@ def _relatorio(ctx: _Contexto, casos: Sequence[CasoBase], execucao: Execucao | N
         c.custo_milionesimos for c in ctx.servicos.registro.chamadas() if c.rodada == ctx.rodada
     )
     aprovados = [i for i, d in desfechos.items() if d.situacao == "aprovada"]
+    numeros = ctx.servicos.config.geral.base
     linhas = [
         f"# Base de petições-modelo — rodada {ctx.rodada}",
         "",
@@ -955,12 +1053,13 @@ def _relatorio(ctx: _Contexto, casos: Sequence[CasoBase], execucao: Execucao | N
         "",
         *(_linha(c, desfechos.get(c.id)) for c in casos),
         "",
-        f"## Leitura opcional (sorteio com a semente {SEMENTE_DO_SORTEIO})",
+        f"## Leitura opcional (sorteio com a semente {numeros.semente_do_sorteio})",
         "",
-        *(f"- {i}: `aprovadas/{i}.md`" for i in sortear(aprovados)),
+        *(f"- {i}: `aprovadas/{i}.md`" for i in sortear(aprovados, numeros)),
         "",
         *_secao_banco(ctx, casos),
         *variantes.cobertura_em_markdown(variantes.cobertura(arquivos)),  # brief 038
+        *_secao_trocas(ctx, desfechos),
         *_secao_reprovadas(ctx, casos),
         *_secao_sugestoes(execucao),
     ]
@@ -1017,20 +1116,53 @@ def _secao_sugestoes(execucao: Execucao | None) -> list[str]:
     return [*linhas, ""]
 
 
+def _redacao_respondida(caso: str, versao: int, ctx: _Contexto) -> RespostaBase | None:
+    """A última resposta de redação da versão que veio no formato."""
+    arquivos = ctx.servicos.arquivos
+    lida: RespostaBase | None = None
+    for serie in itertools.count(1):
+        peca = f"{ctx.rodada}_{caso}{_sufixo(serie)}"
+        nomes = [nome_do_pedido(peca, versao, TAREFA_REDACAO, t) for t in (1, 2)]
+        for nome in nomes:
+            if arquivos.existe(f"{RESPOSTAS}/{nome}.json"):
+                try:
+                    lida = RespostaBase.model_validate_json(_conteudo(ctx, nome))
+                except ValidationError:
+                    continue
+        if not arquivos.existe(f"{PEDIDOS}/{nomes[0]}.json"):
+            return lida
+    raise AssertionError("inalcançável")
+
+
+def _secao_trocas(ctx: _Contexto, desfechos: Mapping[str, DesfechoBase]) -> list[str]:
+    """Brief 043, A35: onde o redator usou outra variante que não a pedida, e por quê."""
+    linhas = ["## Trocas de variante", ""]
+    for id_, desfecho in desfechos.items():
+        if desfecho.versao is None:
+            continue
+        redigida = _redacao_respondida(id_, desfecho.versao, ctx)
+        for t in redigida.trocas_de_variante if redigida else []:
+            linhas.append(
+                f"- {id_}, {t.codigo}: pedida {t.pedida}, usada {t.usada}: {_numa_linha(t.motivo)}"
+            )
+    if len(linhas) == 2:
+        linhas.append("- nenhuma")
+    return [*linhas, ""]
+
+
+def _numa_linha(texto: str) -> str:
+    return " ".join(texto.split())
+
+
 def _secao_reprovadas(ctx: _Contexto, casos: Sequence[CasoBase]) -> list[str]:
     linhas = ["## Reprovadas pelo responsável", ""]
     for caso in casos:
         caminho = _nota_de_reprovacao(ctx.pasta, caso.id)
         if ctx.servicos.arquivos.existe(caminho):
             texto = ctx.servicos.arquivos.ler_texto(caminho)
-            motivo = next(
-                (
-                    linha[len(PREFIXO_MOTIVO) :]
-                    for linha in texto.splitlines()
-                    if linha.startswith(PREFIXO_MOTIVO)
-                ),
-                "",
-            )
+            # Brief 043: o motivo inteiro, também com mais de uma linha.
+            motivo = texto.split(PREFIXO_MOTIVO, 1)[-1].rsplit(f"\n{PREFIXO_EXEMPLOS}", 1)[0]
+            motivo = motivo.replace("\n", "\n  ")
             linhas.append(f"- {caso.id}: {motivo}")
     if len(linhas) == 2:
         linhas.append("- nenhuma")
@@ -1042,6 +1174,7 @@ def _secao_reprovadas(ctx: _Contexto, casos: Sequence[CasoBase]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 PREFIXO_MOTIVO = "- Motivo: "
+PREFIXO_EXEMPLOS = "- Exemplos retirados do banco: "
 
 
 def _nota_de_reprovacao(pasta: str, caso: str) -> str:
@@ -1101,7 +1234,7 @@ def reprovar(rodada: str, caso_id: str, motivo: str, servicos: Servicos) -> Repr
         f"# {caso_id} reprovada pelo responsável\n\n"
         f"- Data: {agora.date().isoformat()}\n"
         f"{PREFIXO_MOTIVO}{motivo.strip()}\n"
-        f"- Exemplos retirados do banco: {', '.join(alvo) or 'nenhum'}\n",
+        f"{PREFIXO_EXEMPLOS}{', '.join(alvo) or 'nenhum'}\n",
     )
     return Reprovacao(nota=nota, exemplos=alvo, nova=True)
 
@@ -1116,17 +1249,18 @@ def contexto(rodada: str, servicos: Servicos) -> _Contexto:
     return _contexto(rodada, servicos)
 
 
-def _contexto(rodada: str, servicos: Servicos) -> _Contexto:
-    if servicos.api_claude is None:
+def _contexto(rodada: str, servicos: Servicos, estimativa: bool = False) -> _Contexto:
+    if servicos.api_claude is None and not estimativa:
         raise ErroBase("sem a chave da API (variável ANTHROPIC_API_KEY)")
     arquivos = servicos.arquivos
     return _Contexto(
         rodada=rodada,
         servicos=servicos,
-        api=servicos.api_claude,
+        api_ou_nada=servicos.api_claude,
         tabela=arquivos.ler_json(TABELA, TabelaNormas),
         termos=arquivos.ler_json(TERMOS, TermosInequivocos),
         campos=ler_campos(arquivos),
+        enderecamentos=enderecamento.ler(arquivos),
         catalogo=arquivos.ler_json(CATALOGO, CatalogoTipos),
         catalogo_elementos=elementos.ler_catalogo_gravado(arquivos),
         mapa=elementos.ler_mapa(arquivos),
@@ -1232,31 +1366,73 @@ def montar_cobertura(arquivos: Arquivos) -> list[CasoCobertura]:
     return novos
 
 
-def _custo_de_cobertura(casos: Sequence[CasoCobertura], servicos: Servicos) -> int:
-    """Custo pessimista: as duas versões, com a redação e a conferência, pelo teto."""
-    arquivos = servicos.arquivos
-    catalogo = elementos.ler_catalogo_gravado(arquivos)
-    mapa = elementos.ler_mapa(arquivos)
-    todas = variantes.todas(arquivos)
-    custo = 0
+def custo_de_conferir(caso: CasoBase, resposta: RespostaBase, servicos: Servicos) -> int:
+    """Brief 043: o custo pessimista de um envio da conferência de uma petição escrita,
+    com todas as perguntas do revisor que podem valer para ela."""
+    ctx = _contexto("estimativa", servicos, estimativa=True)
+    return _custo_de_conferir(caso, resposta, ctx)
+
+
+def _custo_de_conferir(caso: CasoBase, resposta: RespostaBase, ctx: _Contexto) -> int:
+    do_revisor = revisao_trechos.perguntas_do_alcance(
+        ctx.correcoes, caso.tipo, ctx.mapa_do_tipo(caso.tipo)
+    )
+    partes = _partes_da_conferencia(caso, resposta, [], do_revisor, ctx)
+    return atualizacao.custo_previsto(
+        ctx.servicos, TAREFA_CONFERENCIA, partes, RespostaConferenciaBase
+    )
+
+
+def _estimar_cobertura(casos: Sequence[CasoCobertura], servicos: Servicos) -> tuple[int, int]:
+    """(envios, custo pessimista): as versões todas, cada pedido com o segundo, e a
+    sugestão de elemento da petição aprovada. A petição ainda não escrita conta o tamanho
+    da maior aprovada do mesmo tipo (brief 043)."""
+    ctx = _contexto("estimativa", servicos, estimativa=True)
+    versoes = servicos.config.geral.base.versoes
+    chamadas = custo = 0
     for c in casos:
-        fichas = elementos.fichas_em_markdown(
-            elementos.mapa_do_tipo(mapa, c.caso.tipo), catalogo, todas
+        caso = c.caso
+        do_tipo = [
+            (atualizacao.versao_atual(servicos.arquivos, r, f.id).marcada, f)
+            for r, f in atualizacao.peticoes(servicos.arquivos)
+            if f.tipo == caso.tipo
+        ]
+        maior, ficha = max(do_tipo, key=lambda par: len(par[0]))
+        mapa_tipo = ctx.mapa_do_tipo(caso.tipo)
+        exemplos = ctx.banco.escolher(
+            caso.tipo, caso.materia, mapa_tipo, servicos.config.geral.banco
         )
-        caso = c.caso.model_dump_json(indent=2)
-        redacao = arquivos.ler_texto(INSTRUCAO_REDACAO) + fichas + caso
-        conferencia = arquivos.ler_texto(INSTRUCAO_CONFERENCIA) + fichas + caso
-        custo += VERSOES * (
-            atualizacao.custo_previsto(servicos, TAREFA_REDACAO, redacao)
-            + atualizacao.custo_previsto(servicos, TAREFA_CONFERENCIA, conferencia)
+        redacao = {
+            **_partes_da_redacao(caso, [], ctx),
+            "conteudo": elementos.banco_em_markdown(exemplos, ctx.banco, ctx.catalogo_elementos),
+        }
+        custo += (
+            versoes
+            * atualizacao.TENTATIVAS
+            * (
+                atualizacao.custo_previsto(servicos, TAREFA_REDACAO, redacao, RespostaBase)
+                + _custo_de_conferir(caso, atualizacao.para_conferir(maior, ficha), ctx)
+            )
         )
-    return custo
+        custo += sugestao_elemento.custo_de_sugerir(ficha, maior, servicos)
+        chamadas += (2 * versoes + 1) * atualizacao.TENTATIVAS
+    return chamadas, custo
+
+
+def _fora_da_cobertura(casos: Sequence[CasoCobertura], arquivos: Arquivos) -> list[str]:
+    """Brief 043, A33: o que falta cobrir e a cobertura já montada da rodada não tem."""
+    montados = {(c.codigo, c.variante, c.caso.tipo) for c in casos}
+    return [
+        f"{c.variante} em {c.caso.tipo}"
+        for c in montar_cobertura(arquivos)
+        if (c.codigo, c.variante, c.caso.tipo) not in montados
+    ]
 
 
 def cobrir_variantes(
     rodada: str,
     servicos: Servicos,
-    confirmar: Callable[[int, int], bool] = lambda casos, custo: True,
+    confirmar: Callable[[int, int], bool] = lambda chamadas, custo: True,
     avisar: Callable[[str], None] = lambda linha: None,
 ) -> Execucao | None:
     """`base --rodada bNN --cobrir-variantes`: monta e roda os casos de cobertura.
@@ -1273,16 +1449,31 @@ def cobrir_variantes(
     pendentes = [
         c for c in casos if not arquivos.existe(f"{PASTA}/{rodada}/{c.caso.id}_desfecho.json")
     ]
+    fora = _fora_da_cobertura(casos, arquivos) if gravados else []
     if not pendentes:
-        return Execucao()
-    if not confirmar(len(pendentes), _custo_de_cobertura(pendentes, servicos)):
+        return Execucao(fora_da_cobertura=fora)
+    avisar(f"{len(pendentes)} caso(s) de cobertura a rodar")
+    if not confirmar(*_estimar_cobertura(pendentes, servicos)):
         return None
     if not gravados:
         arquivos.gravar_json(caminho, CasosCobertura(casos=casos))
     for c in pendentes:
         avisar(f"{c.caso.id}: cobre {c.variante} em {c.caso.tipo}")
     todos = [*ler_casos(arquivos), *(c.caso for c in casos)]
-    return _rodar_casos(_contexto(rodada, servicos), [c.caso for c in pendentes], {}, avisar, todos)
+    execucao = _rodar_casos(
+        _contexto(rodada, servicos), [c.caso for c in pendentes], {}, avisar, todos
+    )
+    execucao.fora_da_cobertura = fora
+    return execucao
+
+
+def _pedida_por_refazer(arquivos: Arquivos, rodada: str, caso: str) -> bool:
+    """O primeiro pedido de redação do caso leva as correções a cumprir no `motivo`."""
+    nome = nome_do_pedido(f"{rodada}_{caso}", 1, TAREFA_REDACAO, 1)
+    caminho = f"{PEDIDOS}/{nome}.json"
+    return arquivos.existe(caminho) and any(
+        p.nome == "motivo" for p in arquivos.ler_json(caminho, Pedido).partes
+    )
 
 
 def refazer(
@@ -1291,7 +1482,9 @@ def refazer(
     """Refaz, numa rodada nova, as petições da lista "a refazer" (brief 035, seção 6).
 
     Cada uma recebe no `motivo` do primeiro pedido as correções que violou. A lista só
-    baixa quando a nova for aprovada.
+    baixa quando a nova for aprovada. Brief 043: entram também os casos de cobertura; e a
+    rodada em que o caso já foi rodado por outro comando, ou já foi refeito e descartado,
+    é recusada, porque nada seria pedido de novo.
     """
     if not RODADA.match(rodada):
         raise ErroBase(f"rodada {rodada!r}: começa com b e tem dois dígitos (b01, b02...)")
@@ -1305,8 +1498,22 @@ def refazer(
         lista = violadas.setdefault(caso_id, [])
         lista += [i for i in ids if i not in lista]
     casos = [c for c in ler_casos(arquivos) if c.id in violadas]
+    casos += [caso_por_id(arquivos, i) for i in violadas if i not in {c.id for c in casos}]
     if not casos:
         return Execucao()
+    feitos = [c for c in casos if arquivos.existe(f"{PASTA}/{rodada}/{c.id}_desfecho.json")]
+    de_outro_comando = [c.id for c in feitos if not _pedida_por_refazer(arquivos, rodada, c.id)]
+    aprovadas = [
+        c.id
+        for c in feitos
+        if arquivos.ler_json(f"{PASTA}/{rodada}/{c.id}_desfecho.json", DesfechoBase).situacao
+        == "aprovada"
+    ]
+    if de_outro_comando or (len(feitos) == len(casos) and not aprovadas):
+        raise ErroBase(
+            f"a rodada {rodada} já rodou {', '.join(de_outro_comando or [c.id for c in feitos])}; "
+            "use uma rodada nova"
+        )
     ctx = _contexto(rodada, servicos)
     motivos = {
         c.id: revisao_trechos.motivo_de_refazer(violadas[c.id], ctx.correcoes) for c in casos
