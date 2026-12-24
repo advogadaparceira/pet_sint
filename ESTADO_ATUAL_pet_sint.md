@@ -21,7 +21,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Página de revisão e atualização por trecho: `revisar` | `fabrica/interface/`, `fabrica/atualizacao.py`, `fabrica/pendencia.py`, `fabrica/revisao_fabrica.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; uma aplicação feita na `b01`; desde o brief 044, os números contam só o que falta o responsável ler; desde o 046, abre também o ensaio e a rodada | versões `B01_r2` e `B11_r2`; dos trechos olhados pelo agente, 1 atualizado e 1 a revisar (2026-12-24, 4h25) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033; o brief 043 permite consolidar os elementos novos numa versão nova, escolhida no `config.toml` | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 627 eventos, dos quais 212 exemplos criados (2026-12-24, 4h25) |
-| Gate | `scripts/verificar.sh` | Em uso | 1878 testes passando no Mac (2026-12-24, brief 045) |
+| Gate | `scripts/verificar.sh` | Em uso | 1883 testes passando no Mac (2026-12-24, brief 045) |
 | Medição do modelo local, só para o responsável rodar | `scripts/medir_modelo_local.py`, `scripts/medicao_039/`; resultados em `saida/medicoes/` (fora do git) | Rodada pelo responsável em 2026-12-24, completa | 14 de 14 chamadas; resultado na seção 2 do relatório do 039 |
 | Uso do modelo local pela fila do porteiro | `fabrica/comum/modelo_local.py`, `fabrica/comum/porteiro_cliente.py` (cópia da versão 0.4.0) | Construído no brief 045; ainda sem prova com o modelo de verdade | — |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
@@ -112,6 +112,7 @@ Decisões do responsável de 2026-12-24, aplicadas pelo brief 045:
 3. **Porteiro ausente, com falha ou sem resposta: a fábrica não usa o modelo local** (decisão de 2026-11-28, mantida).
 4. **Ninguém espera na tela pelo modelo local.** A espera na fila é de 15 minutos; o programa de medição não espera.
 5. **O arquivo do porteiro é copiado sem edição** e é o quarto que fala com o mundo de fora.
+6. **Uma leitura do formal por tipo de peça.** O elemento formal só sai da conta quando há um aprovado dele no tipo; o endereçamento igual à fórmula fixa sai sempre. Substitui, do 044, o formal sempre dispensado.
 
 Decisões do responsável de 2026-12-24, aplicadas pelo brief 046:
 
@@ -274,7 +275,7 @@ Pendências de Sidarta Borges abertas pelos briefs 032 a 046:
 - **Revisar o `e02` na página** (`uv run python -m fabrica revisar --rodada e02`) e aplicar.
 - **Provar a fila do porteiro na máquina,** pelo roteiro de `docs/docs/pendencias_para_o_computador.md`, sem gastar API; depois, abrir o ensaio novo, que serve aos briefs 042 a 046.
 - **Rodar `uv run python -m fabrica base --trocar-enderecamento`**, sem custo de API, depois da integração e com a página de revisão fechada. Ele tira do banco também o endereçamento da B01 já aprovado, que é o da vara cível.
-- **Terminar a revisão da `b01`** pela página: 76 trechos a revisar, em 20 petições (2026-12-24, 4h34).
+- **Terminar a revisão da `b01`** pela página: 56 trechos a revisar (2026-12-24, com a regra nova do formal, que acrescentou 12: 6 na B11 e 6 na B17).
 
 Pendências de Sidarta Borges, como estavam em `docs/PLAN.md`:
 

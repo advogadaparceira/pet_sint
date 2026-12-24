@@ -2,6 +2,8 @@
 
 Data: 2026-12-24. Ramo `correcoes-antes-do-ensaio`, na cópia `~/github/pet_sint_043`, sobre o brief entregue em `38f944d`.
 
+**Duas entregas.** A primeira (`c4a8a19`, código; `499f09d`, documentos) trouxe as partes a até h, itens 1 a 3. A segunda traz o item 4 da parte h, pedido pelo responsável depois dela: seção 6.
+
 ## 1. O que mudou
 
 - **Nenhum envio ao modelo local sem a vez (partes a e b).** A fábrica pede a vez ao porteiro pelo arquivo `porteiro_cliente.py`, copiado sem mudar um byte (versão 0.4.0, 9.391 bytes, a impressão digital do brief). Conferir sem a vez é erro de programa. Vez recusada, por qualquer razão, não envia nada e vale até o fim do comando. Porteiro com falha conta como recusa.
@@ -38,6 +40,31 @@ Para o Project acrescentar ao arquivo de divergências:
 2. Provar a fila na máquina, pelo roteiro "Prova da fila do porteiro" de `docs/docs/pendencias_para_o_computador.md`. Não gasta API.
 3. Abrir o ensaio novo, que serve aos briefs 042 a 046.
 
+## 6. Segunda entrega: uma leitura do formal por tipo de peça
+
+O elemento formal (C01 a C10) deixou de ser dispensado sempre:
+
+- endereçamento igual à fórmula fixa: fora da conta, "Fórmula fixa definida pelo responsável";
+- formal com um aprovado no mesmo tipo: fora da conta, "Formal: modelo já aprovado na B01";
+- formal sem aprovado no tipo: a revisar, todos os do elemento na petição de menor id; nas outras, "Formal: basta revisar o da B11".
+
+**Conferência com os dados reais.** A contagem rodou, só de leitura, sobre uma cópia de `saida/` e de `peticoes_para_aprovar/` de `~/github/pet_sint`, em pasta temporária já apagada:
+
+| Rodada | Antes | Depois | Onde |
+|---|---|---|---|
+| `b01` | 44 | 56 | 6 na B11 e 6 na B17, como o pedido previa |
+| `e01` | 16 | 18 | o endereçamento dos embargos e o da manifestação |
+| `e02` | 9 | 9 | — |
+
+Os dois do `e01` são de antes de o programa escrever o endereçamento, e nenhum é igual à fórmula. O pedido só falava da `b01`.
+
+**O que o pedido não dizia e como ficou:**
+
+1. **"Igual à fórmula"** usa a mesma comparação do "igual a um aprovado": sem maiúsculas, acentos, espaços repetidos e marcas do Markdown.
+2. **Petição da fábrica:** a fórmula é a do rito da ficha, porque a dos embargos muda com ele. É a mesma que o programa escreve.
+3. **A petição indicada para ler** nunca é uma em que o elemento já saiu da conta. Entre as rodadas, vale o menor id; por isso, a petição da fábrica pode apontar para uma petição-modelo, como "Formal: basta revisar o da B17 (b01)".
+4. **Modelo formal reprovado:** se era o único aprovado do tipo, o elemento volta a contar noutra petição, também depois de o agente atualizá-lo.
+
 ## RELATÓRIO FINAL
 
 - Brief executado: 045, "O modelo local entra na fila do porteiro, e dois acertos da página", versão 2.
@@ -51,7 +78,7 @@ Para o Project acrescentar ao arquivo de divergências:
   - `fabrica/__main__.py`: o aviso de falta da vez no fim do `avancar`;
   - `fabrica/comum/formatos.py` e `config/config.toml`: saem as quatro chaves;
   - `fabrica/comum/arquivos.py`: `limpar_preparacao` guarda as validações das rodadas;
-  - `fabrica/pendencia.py`: o rótulo do trecho adaptado;
+  - `fabrica/pendencia.py`: o rótulo do trecho adaptado; na segunda entrega, as três regras do formal;
   - `fabrica/interface/revisao.html`: a frase do quadro da cobertura;
   - `scripts/medir_modelo_local.py`: a medição dentro da vez;
   - `testes/conftest.py`: barra as três funções do arquivo do porteiro que falam com o mundo;
@@ -61,7 +88,9 @@ Para o Project acrescentar ao arquivo de divergências:
   - `testes/test_correcoes_antes_do_ensaio.py`: sai a parte do tempo limite do porteiro;
   - `testes/test_estado.py`, `test_integracao.py`, `test_conferencia_etapas.py`, `test_cerca.py`: usam a fila falsa; na integração, todo envio confere que a vez está aberta;
   - `testes/test_medicao_modelo_local.py`: os testes da vez na medição;
-  - `testes/test_pendencia.py`: o rótulo novo;
+  - `testes/test_pendencia.py`: o rótulo novo; na segunda entrega, cinco testes novos do formal e dois adaptados;
+  - na segunda entrega, `testes/test_revisao_fabrica.py`, `test_interface.py` e `test_revisao_trechos.py`: o rótulo da fórmula e os números com o formal;
+  - na segunda entrega, `docs/briefs/brief_045_modelo_local_na_fila_do_porteiro_2026-12-24.md`: o item 4 da parte h e os testes 21 a 24;
   - `AGENTS_pet_sint.md`: os cinco pontos da parte g;
   - `docs/ARQUITETURA.md` (versão 22), `docs/PLANO.md`, `LEIA-ME.md`, `ESTADO_ATUAL_pet_sint.md` (versão 13), `CONTEXT_pet_sint.md`, `docs/roteiros/roteiro_ensaio_2026-11-21.md` e `docs/docs/pendencias_para_o_computador.md`.
 - Arquivos preservados literalmente na área afetada: `fabrica/teste_conferentes.py`, `fabrica/erros_plantados.py`, `fabrica/conferencia/local.py`, `pyproject.toml` (o `ruff` e o `mypy` aceitaram o arquivo copiado), `config/gasto.toml`, `dados/` e `instrucoes/`.
@@ -81,56 +110,51 @@ pytest testes, em 7 grupos paralelos:
 307 passed in 50.62s
 ```
 
-  Total: 1878 testes. O `scripts/entregar.sh 045` roda o gate inteiro outra vez antes dos commits.
+  Total da primeira entrega: 1878 testes. Na segunda, também na cópia só com os arquivos do git:
 
-  **Ordem dos testes.** Os de aceite e os adaptados foram escritos antes do código e vistos falhando (45 falhas e 14 erros nos dois arquivos do modelo local, já com o arquivo do porteiro copiado). Nenhum mudou depois do código.
+```
+ruff check              All checks passed!
+mypy fabrica            Success: no issues found in 47 source files
+pytest testes, em 10 grupos paralelos:
+7 passed in 32.26s
+24 passed in 78.40s (0:01:18)
+41 passed in 34.53s
+99 passed in 28.90s
+87 passed in 35.63s
+159 passed in 28.89s
+197 passed in 28.89s
+303 passed in 32.49s
+533 passed in 32.78s
+433 passed in 28.89s
+```
+
+  Total: 1883 testes. O `scripts/entregar.sh 045` roda o gate inteiro outra vez antes dos commits.
+
+  **Ordem dos testes.** Os de aceite e os adaptados foram escritos antes do código e vistos falhando (45 falhas e 14 erros nos dois arquivos do modelo local, já com o arquivo do porteiro copiado). Nenhum mudou depois do código, na primeira entrega. Na segunda, os testes novos e os adaptados também vieram antes e foram vistos falhando (10 falhas); depois do código, mudaram os números esperados de três testes que contavam o formal como dispensado sem citar o rótulo: dois de `test_revisao_trechos.py` (de 5 e 4 para 8 e 7) e um de `test_interface.py` (de 1 para 2).
 
   **O que não foi testado:** a fila de verdade, o Ollama e a retirada do modelo da memória. É a prova da seção 5, item 2. A página não foi aberta num navegador; a frase da cobertura foi conferida com o JavaScript da própria página.
 - Comandos executados: as quatro ferramentas do gate; a comparação da seção 2, com falsos e em pasta temporária; `scripts/entregar.sh --documentos` (o brief) e `scripts/entregar.sh 045`. Nenhum comando da fábrica, do porteiro, da medição, da API ou do modelo local.
-- Lista de arquivos para `git add` e texto do commit:
+- Lista de arquivos para `git add` e texto do commit: (da segunda entrega; a da primeira está nos commits `c4a8a19` e `499f09d`)
 
 ```
-AGENTS_pet_sint.md
 CONTEXT_pet_sint.md
 ESTADO_ATUAL_pet_sint.md
-LEIA-ME.md
-config/config.toml
 docs/ARQUITETURA.md
-docs/PLANO.md
+docs/briefs/brief_045_modelo_local_na_fila_do_porteiro_2026-12-24.md
 docs/docs/doc_045_modelo_local_na_fila_do_porteiro_2026-12-24.md
-docs/docs/pendencias_para_o_computador.md
-docs/roteiros/roteiro_ensaio_2026-11-21.md
-fabrica/__main__.py
-fabrica/comum/arquivos.py
-fabrica/comum/formatos.py
-fabrica/comum/modelo_local.py
-fabrica/comum/porteiro_cliente.py
-fabrica/estado.py
-fabrica/interface/revisao.html
 fabrica/pendencia.py
-scripts/medir_modelo_local.py
-testes/apoio_config.py
-testes/conftest.py
-testes/test_adaptacao_aos_padroes.py
-testes/test_cerca.py
-testes/test_conferencia_etapas.py
-testes/test_correcoes_antes_do_ensaio.py
-testes/test_estado.py
-testes/test_integracao.py
-testes/test_medicao_modelo_local.py
-testes/test_modelo_local.py
+testes/test_interface.py
 testes/test_pendencia.py
-testes/test_vez_do_modelo_local.py
+testes/test_revisao_fabrica.py
+testes/test_revisao_trechos.py
 
-Brief 045: o modelo local entra na fila do porteiro
+Brief 045: uma leitura do formal por tipo de peça
 
-A fábrica pede a vez ao porteiro antes de usar o modelo local, pelo arquivo
-pronto dele, e devolve ao terminar; sem a vez, nada é enviado. O avancar leva
-todas as peças até a conferência local e faz todas num lote, com uma vez só.
-Quando a vez não vem, o aviso sai na hora e no fim do comando. A medição do
-modelo local segue a mesma regra. Do 046: rótulo próprio para o trecho
-adaptado de um aprovado, preparar guarda as validações da rodada, e o quadro
-da cobertura não mostra comando no ensaio.
+O elemento formal só sai da conta do que está a revisar quando já há um
+aprovado dele no mesmo tipo de peça. Sem aprovado, ficam a revisar os da
+petição de menor id, e as outras apontam para ela. O endereçamento igual à
+fórmula fixa sai sempre. Item 4 da parte h, pedido pelo responsável depois da
+primeira entrega.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ```

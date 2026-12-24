@@ -5,7 +5,7 @@ Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e gr
 > Cada afirmação deste documento tem de ser verdadeira hoje. Afirmação superada é corrigida ou removida, nunca deixada como atual.
 > Fonte: "arquitetura mvp peticoes sinteticas v10 2026-11-21.md". Onde este documento acrescenta algo à v10, o acréscimo vem marcado como **acréscimo do método**: são as peças do método de trabalho (gate, script de entrega, trava, testes que faltavam) e uma correção de ordem (seção 1.4).
 > Rótulos de tipo de peça: sempre os exatos da "Lista consolidada pecas processuais 2026 11 21.md".
-> **Versão 22 (2026-12-24, brief 045):** o modelo local só é usado com a vez do porteiro, pedida uma vez por lote pelo arquivo `porteiro_cliente.py` (7.2); as conferências locais são feitas em lote, e o `avancar` trabalha em voltas (5.12.4 e 8); a fábrica passa a tirar da memória o próprio modelo, quando o porteiro manda; rótulo próprio para o trecho adaptado de um aprovado (7.8, item 7); `preparar` guarda as validações da rodada (7.3).
+> **Versão 22 (2026-12-24, brief 045):** o modelo local só é usado com a vez do porteiro, pedida uma vez por lote pelo arquivo `porteiro_cliente.py` (7.2); as conferências locais são feitas em lote, e o `avancar` trabalha em voltas (5.12.4 e 8); a fábrica passa a tirar da memória o próprio modelo, quando o porteiro manda; rótulo próprio para o trecho adaptado de um aprovado e uma leitura do formal por tipo de peça (7.8, item 7); `preparar` guarda as validações da rodada (7.3).
 >
 > **Versão 21 (2026-12-24, brief 046):** a página de revisão abre também as petições do ensaio e da rodada, e é por ela que o responsável responde (`fabrica/revisao_fabrica.py`; 5.9 e 7.8, item 8); a fábrica escreve com as correções e os modelos que ele aprovou (5.5); o programa escreve o endereçamento (5.5 e Anexo D); a ficha confere a conta das cobranças mensais (5.4); a página abre em "A revisar" (7.8, item 6).
 >
@@ -1049,14 +1049,17 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 | 1 | Com decisão do responsável | Não | "Aprovado" ou "Reprovado" |
 | 2 | Com erro de preenchimento, ou que o agente não conseguiu atualizar | Sim | "A revisar" |
 | 3 | Igual a um aprovado do mesmo elemento, em petição de qualquer tipo e rodada | Não | "Já validado na B01" |
-| 4 | Formal | Não | "Formal: não precisa revisar" |
-| 5 | Repetido, com um aprovado do mesmo elemento no mesmo tipo de peça | Não | "Adaptado do modelo aprovado na B01", se foi feito a partir dele (`pai`, por quantos passos forem) e o texto é outro (brief 045); senão, "Repetido: modelo já aprovado na B01" |
-| 6 | Repetido, sem aprovado no tipo | Só o da petição de menor id | "A revisar"; nos outros, "Repetido: basta revisar o da B11" |
-| 7 | Próprio do caso | Sim | "A revisar" |
+| 4 | Endereçamento (C01) igual à fórmula de `dados/base/enderecamentos.json` (brief 045) | Não | "Fórmula fixa definida pelo responsável" |
+| 5 | Formal, com um aprovado do mesmo elemento no mesmo tipo de peça (brief 045) | Não | "Formal: modelo já aprovado na B01" |
+| 6 | Formal, sem aprovado no tipo (brief 045) | Todos os do elemento na petição de menor id | "A revisar"; nas outras petições, "Formal: basta revisar o da B11" |
+| 7 | Repetido, com um aprovado do mesmo elemento no mesmo tipo de peça | Não | "Adaptado do modelo aprovado na B01", se foi feito a partir dele (`pai`, por quantos passos forem) e o texto é outro (brief 045); senão, "Repetido: modelo já aprovado na B01" |
+| 8 | Repetido, sem aprovado no tipo | Só o da petição de menor id | "A revisar"; nos outros, "Repetido: basta revisar o da B11" |
+| 9 | Próprio do caso | Sim | "A revisar" |
 
    - **Igual** não considera maiúsculas, acentos, espaços repetidos nem marcas do Markdown; a lacuna `___` conta como texto. Trecho sem elemento não entra na linha 3.
    - **Aprovado** é o que tem `aprovo` no formulário, mesmo antes de aplicar, ou, se o trecho não está mais no formulário, aprovação ainda válida no banco. O que está escrito no formulário vale sobre o banco, também a decisão desfeita. Trecho reprovado em alguma petição não serve de modelo.
-   - **Linha 6:** o escolhido é o de menor id entre os que as linhas 1 e 3 não tiraram da conta.
+   - **Linha 4:** a fórmula é a do tipo da petição; na petição da fábrica, a do rito da ficha. "Igual" é o mesmo da linha 3.
+   - **Linhas 6 e 8:** o escolhido é o de menor id entre os que as linhas 1, 3 e 4 não tiraram da conta. Vale entre as rodadas: a petição da fábrica pode apontar para uma petição-modelo.
    - A petição de outra rodada aparece com a rodada: "Já validado na B01 (b01)". A petição reprovada inteira (`base --reprovar`) não tem nada a revisar, e o rótulo dos trechos dela sem decisão é "Petição reprovada inteira".
    - Os números são refeitos, para todas as petições, depois de cada decisão, da validação de uma sugestão e no fim da aplicação.
    - Petições da fábrica (item 8): valem as mesmas linhas, junto com as aprovações das petições-modelo do mesmo tipo. Os cartões gerais e os das amostras ficam a revisar até a decisão, salvo "É o erro do gabarito?" quando o erro não existe. Petição respondida não tem nada a revisar.

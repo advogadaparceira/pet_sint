@@ -1,6 +1,7 @@
 # Brief 045 — O modelo local entra na fila do porteiro, e dois acertos da página
 
 - Situação: versão 2, de 24/12/2026. Substitui a versão 1, do mesmo dia. **Só se executa com a ordem do responsável.**
+- Acréscimo de 24/12/2026, a pedido do responsável, depois da primeira entrega (`c4a8a19` e `499f09d`): o item 4 da parte h e os testes 21 a 24. Sai numa segunda entrega por `scripts/entregar.sh 045`.
 - Fase: correções antes do ensaio novo, depois do 046.
 - Objetivo: a fábrica pede a vez ao porteiro antes de usar o modelo local, pelo arquivo pronto `porteiro_cliente.py`, e devolve ao terminar. Nenhum caminho do código carrega o modelo sem a vez. Junto vão três acertos pequenos do 046 (parte h).
 - Quem executa: o Claude Code, **no Mac**, na cópia `~/github/pet_sint_043`, ramo `correcoes-antes-do-ensaio`, sobre `0cd9891`.
@@ -186,6 +187,12 @@ Demais documentos, no que citam a consulta ao porteiro:
 1. **Rótulo do trecho adaptado.** Hoje o trecho do grupo `repetido` feito a partir de um aprovado mostra "Já validado na B01" mesmo com texto diferente, e o responsável não leu esse texto. Na `b01` são 27 trechos (valor da causa, provas e inversão do ônus da prova, da B02 à B10). Passa a mostrar `Adaptado do modelo aprovado na B01`, com a rodada entre parênteses quando for outra. "Já validado na …" fica só para o texto igual ao aprovado. O trecho adaptado continua fora da conta, e só com o botão Reprovar.
 2. **`preparar` não apaga as validações da rodada.** `limpar_preparacao` preserva os arquivos `<rodada>_validacoes.json` que estão direto em `saida/preparacao/`, e apaga o resto como hoje.
 3. **Quadro "Cobertura das variantes".** Nas rodadas da fábrica (`eNN` e `rNN`), a frase com o comando `base --rodada … --cobrir-variantes` não aparece, porque esse comando só aceita `bNN`; fica só `N combinação(ões) sem exemplo.` Na `bNN`, nada muda.
+4. **Uma leitura do formal por tipo de peça** (pedido do responsável de 24/12/2026). Em `fabrica/pendencia.py`, o grupo formal deixa de ser dispensado sempre:
+   - a) endereçamento (C01) igual à fórmula de `dados/base/enderecamentos.json`: fora da conta, rótulo "Fórmula fixa definida pelo responsável";
+   - b) formal com um aprovado do mesmo elemento no mesmo tipo: fora da conta, rótulo "Formal: modelo já aprovado na B01";
+   - c) formal sem aprovado no tipo: ficam a revisar todos os trechos desse elemento na petição de menor id que ainda os tenha sem decisão e diferentes de um aprovado; nas outras petições, rótulo "Formal: basta revisar o da B11".
+
+   As regras de decisão, erro e texto igual a um aprovado continuam antes destas. Na `b01` de 24/12/2026, isso acrescenta 12 trechos a revisar: 6 na B11 e 6 na B17. Atualizam-se a tabela da ARQUITETURA 7.8 e os testes que esperam "Formal: não precisa revisar".
 
 ## Testes de aceite
 
@@ -208,9 +215,13 @@ Todos com a vez falsa, o Ollama falso e pasta temporária.
 15. Nenhum pedido enviado ao Ollama leva `keep_alive`, e nenhum comando `porteiro cabe` é montado em lugar nenhum do código.
 16. Medição: sem a vez, nada é enviado e nenhuma pasta é criada; com `deve_devolver()` sim depois da quinta chamada, para, grava o resumo com cinco chamadas e sai com o código 3.
 17. O `config.toml` real carrega sem as quatro chaves, e uma chave retirada posta de volta é recusada.
-18. Trecho repetido com `pai` aprovado e texto diferente: "Adaptado do modelo aprovado na B01"; com texto igual: "Já validado na B01"; de outra rodada, com a rodada. Nos três, fora da conta. O número a revisar de uma mesa de teste não muda com este brief.
+18. Trecho repetido com `pai` aprovado e texto diferente: "Adaptado do modelo aprovado na B01"; com texto igual: "Já validado na B01"; de outra rodada, com a rodada. Nos três, fora da conta. O número a revisar de uma mesa de teste não muda com o item 1.
 19. `preparar` com `e02_validacoes.json` em `saida/preparacao/`: o arquivo continua idêntico, byte a byte, e os outros são refeitos.
 20. O quadro da cobertura numa rodada `eNN` não traz comando; na `bNN`, traz o de hoje.
+21. Endereçamento igual à fórmula do tipo: fora da conta, com o rótulo do item 4a, com ou sem aprovado no tipo. Com a fórmula de outro tipo, ou outro texto, valem b e c. Na petição da fábrica, a fórmula é a do rito da ficha.
+22. Formal com aprovado no tipo: fora da conta, com o rótulo do item 4b; o aprovado em outro tipo não serve.
+23. Formal sem aprovado no tipo: todos os trechos do elemento na petição de menor id ficam a revisar, e as outras apontam para ela. Reprovados todos, passa à seguinte. A petição em que ele é igual à fórmula ou a um aprovado de outro tipo não é a escolhida.
+24. Decisão, erro de preenchimento, trecho que o agente não atualizou e texto igual a um aprovado continuam na frente.
 
 ## Prova na máquina, pelo responsável
 
