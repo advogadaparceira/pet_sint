@@ -25,7 +25,7 @@ from fabrica import revisao_trechos
 from fabrica.interface import servidor
 from testes.test_api_claude import erro_rede
 from testes.test_base import RODADA, Ambiente, texto
-from testes.test_pendencia import EMBARGOS, Mesa
+from testes.test_pendencia import EMBARGOS, INICIAL, Mesa
 
 C11_B01 = f"C11_{RODADA}_B01_4"
 
@@ -805,7 +805,8 @@ def test_aprovar_um_trecho_baixa_o_numero_nas_nove(mesa: Mesa, da_mesa: Pagina) 
 
 
 def test_numeros_mudam_depois_de_aplicar(amb: Ambiente) -> None:
-    """O formal atualizado pelo agente não conta; o próprio atualizado conta."""
+    """Reprovado o único modelo do formal no tipo, o da outra petição conta (brief 045), e
+    continua a contar depois de atualizado pelo agente, como o próprio do caso."""
     amb.rodar(["B01", "B03"])
     pagina = Pagina(amb)
     try:
@@ -818,33 +819,35 @@ def test_numeros_mudam_depois_de_aplicar(amb: Ambiente) -> None:
                 trecho=f"{codigo}_{RODADA}_B01_{numero}", motivo=f"Falta algo em {codigo}."
             )
             assert pagina.post("/api/decisao", corpo)[0] == 200
-        assert _numeros(pagina) == {"B01": 0, "B03": 1}
+        assert _numeros(pagina) == {"B01": 0, "B03": 2}
         for novo in ("[NOME DA PARTE AUTORA], pessoa física.", "Fatos novos, com a data."):
             amb.api.atualizacoes.append(
                 texto({"decisao": "atualiza", "trecho_novo": novo, "justificativa": "Faltava."})
             )
         assert pagina.aplicar()[0] == 200
         assert pagina.esperar()["resultado"]["atualizados"] == 2
-        assert _numeros(pagina) == {"B01": 0, "B03": 1}
+        assert _numeros(pagina) == {"B01": 0, "B03": 2}
         trechos = pagina.get(f"/api/peticao?rodada={RODADA}&id=B03")["trechos"]
         mudados = {t["codigo"]: t for t in trechos if t["atualizado"]}
-        assert {c: t["pendente"] for c, t in mudados.items()} == {"C03": False, "C11": True}
-        c11 = mudados["C11"]["trecho"]
-        assert _no_filtro(pagina, "B03") == [c11]
+        assert {c: t["pendente"] for c, t in mudados.items()} == {"C03": True, "C11": True}
+        c03, c11 = mudados["C03"]["trecho"], mudados["C11"]["trecho"]
+        assert _no_filtro(pagina, "B03") == [c03, c11]
         leia_me = amb.raiz / "peticoes_para_aprovar" / RODADA / "LEIA-ME.md"
         linhas = [li for li in leia_me.read_text("utf-8").split("\n") if "; a revisar: " in li]
-        assert [li.rsplit(": ", 1)[1] for li in linhas] == ["0", "1"]
-        assert pagina.post("/api/decisao", _decisao(id="B03", trecho=c11, decisao="aprovo"))[0] == (
-            200
-        )
+        assert [li.rsplit(": ", 1)[1] for li in linhas] == ["0", "2"]
+        for trecho in (c03, c11):
+            corpo = _decisao(id="B03", trecho=trecho, decisao="aprovo")
+            assert pagina.post("/api/decisao", corpo)[0] == 200
         assert _numeros(pagina) == {"B01": 0, "B03": 0}
     finally:
         pagina.fechar()
 
 
 def _mesa_variada(mesa: Mesa) -> None:
-    mesa.peticao("B01", ("C01", "Ao juízo."), ("C11", "Fatos um."), ("C15", "Provas um."))
-    mesa.peticao("B02", ("C01", "Ao juízo."), ("C11", "Fatos dois."), ("C15", "Provas dois."))
+    mesa.peticao("B01", ("C01", mesa.formula(INICIAL)), ("C11", "Fatos um."), ("C15", "Provas um."))
+    mesa.peticao(
+        "B02", ("C01", mesa.formula(INICIAL)), ("C11", "Fatos dois."), ("C15", "Provas dois.")
+    )
     mesa.peticao("B11", ("H02", "Prazo um."), ("H12", "Vício um."), tipo=EMBARGOS)
     mesa.peticao("B12", ("H02", "Prazo dois."), ("sem_codigo", "Solto."), tipo=EMBARGOS)
 

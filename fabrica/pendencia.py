@@ -14,15 +14,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from fabrica import atualizacao, elementos, revisao_fabrica, revisao_trechos
+from fabrica import atualizacao, elementos, enderecamento, revisao_fabrica, revisao_trechos
 from fabrica.comum.arquivos import Arquivos
-from fabrica.comum.formatos import AtualizacaoTrecho, GruposDeLeitura
+from fabrica.comum.formatos import AtualizacaoTrecho, Enderecamentos, GruposDeLeitura
 
 __all__ = ["GRUPOS", "Chave", "Situacao", "a_revisar", "igualar", "situacoes"]
 
 GRUPOS = "dados/elementos/grupos_de_leitura.json"
 A_REVISAR = "A revisar"
-FORMAL = "Formal: não precisa revisar"
+FORMULA = "Fórmula fixa definida pelo responsável"  # brief 045
 PETICAO_REPROVADA = "Petição reprovada inteira"
 _ROTULO_DA_DECISAO = {"aprovo": "Aprovado", "reprovo": "Reprovado"}
 
@@ -50,6 +50,7 @@ class _Trecho:
     decisao: str | None
     com_problema: bool  # erro de preenchimento, ou o agente não conseguiu atualizar
     reprovada_inteira: bool
+    na_formula: bool  # brief 045: endereçamento igual à fórmula fixa
     dispensa: str = ""  # brief 046: por que o trecho da fábrica não é mais perguntado
 
     @property
@@ -100,10 +101,12 @@ def _ler_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[_Trecho]:
         for a in arquivos.ler_linhas(atualizacao.ATUALIZACOES, AtualizacaoTrecho)
         if a.situacao == "a_revisar"
     }
+    fixos = enderecamento.ler(arquivos)
+    formulas: dict[str, str] = {tipo: igualar(f) for tipo, f in fixos.formulas.items()}
     trechos: list[_Trecho] = []
     pastas = sorted(p for p in raiz.iterdir() if p.is_dir())
     for pasta in (p for p in pastas if revisao_fabrica.da_fabrica(p.name)):  # brief 046
-        trechos += _da_fabrica(arquivos, pasta)
+        trechos += _da_fabrica(arquivos, pasta, fixos)
     for pasta in (p for p in pastas if revisao_trechos.RODADA.match(p.name)):
         rodada = pasta.name
         tipos = {f.id: f.tipo for f in revisao_trechos._aprovadas(arquivos, rodada)}
@@ -113,6 +116,8 @@ def _ler_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[_Trecho]:
                 continue
             inteira = atualizacao.reprovada_inteira(arquivos, rodada, caso)
             for b in revisao_trechos.ler_blocos(caminho.read_text(encoding="utf-8"), caminho.name):
+                codigo = atribuidos.get(b.trecho, elementos.codigo_do_exemplo(b.trecho))
+                texto = igualar(_texto(b))
                 trechos.append(
                     _Trecho(
                         rodada=rodada,
@@ -121,17 +126,19 @@ def _ler_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[_Trecho]:
                         # Sem a ficha não se sabe o tipo: a petição não se junta a nenhuma.
                         tipo=tipos.get(caso, f"{rodada}/{caso}"),
                         trecho=b.trecho,
-                        codigo=atribuidos.get(b.trecho, elementos.codigo_do_exemplo(b.trecho)),
-                        texto=igualar(_texto(b)),
+                        codigo=codigo,
+                        texto=texto,
                         decisao=b.decisao,
                         com_problema=bool(b.erro) or (rodada, caso, b.trecho) in nao_atualizados,
                         reprovada_inteira=inteira,
+                        na_formula=codigo == fixos.codigo
+                        and texto == formulas.get(tipos.get(caso, "")),
                     )
                 )
     return trechos
 
 
-def _da_fabrica(arquivos: Arquivos, pasta: Path) -> list[_Trecho]:
+def _da_fabrica(arquivos: Arquivos, pasta: Path, fixos: Enderecamentos) -> list[_Trecho]:
     """Brief 046: os trechos das petições do ensaio ou da rodada. O elemento é o do bloco;
     os cartões gerais e os das amostras não têm elemento, e ficam a revisar."""
     trechos: list[_Trecho] = []
@@ -139,7 +146,11 @@ def _da_fabrica(arquivos: Arquivos, pasta: Path) -> list[_Trecho]:
         caso = revisao_fabrica.peticao_do_formulario(caminho.name)
         lidos = revisao_trechos.ler_blocos(caminho.read_text(encoding="utf-8"), caminho.name)
         dispensados = revisao_fabrica.dispensados(caso, lidos, arquivos)
+        rito = revisao_fabrica.ficha_escolha(caso, arquivos).rito
+        formula = igualar(enderecamento.formula_do_rito(rito, fixos))
         for b in lidos:
+            codigo = revisao_fabrica.codigo_do_trecho(b.trecho, arquivos) or elementos.SEM_CODIGO
+            texto = igualar(_texto(b))
             trechos.append(
                 _Trecho(
                     rodada=pasta.name,
@@ -147,12 +158,12 @@ def _da_fabrica(arquivos: Arquivos, pasta: Path) -> list[_Trecho]:
                     numero=b.numero,
                     tipo=revisao_fabrica.tipo_da_peticao(caso),
                     trecho=b.trecho,
-                    codigo=revisao_fabrica.codigo_do_trecho(b.trecho, arquivos)
-                    or elementos.SEM_CODIGO,
-                    texto=igualar(_texto(b)),
+                    codigo=codigo,
+                    texto=texto,
                     decisao=b.decisao,
                     com_problema=bool(b.erro),
                     reprovada_inteira=False,
+                    na_formula=codigo == fixos.codigo and texto == formula,
                     dispensa=dispensados.get(b.trecho, ""),
                 )
             )
@@ -234,6 +245,7 @@ def situacoes(arquivos: Arquivos) -> dict[Chave, Situacao]:
     regra que couber, na ordem da tabela da ARQUITETURA §7.8."""
     grupos = arquivos.ler_json(GRUPOS, GruposDeLeitura)
     formais, repetidos = set(grupos.formal), set(grupos.repetido)
+    de_leitura_unica = formais | repetidos
     banco = elementos.Banco(arquivos)
     trechos = _ler_trechos(arquivos, banco)
     aprovados = _ler_aprovados(arquivos, banco, trechos)
@@ -248,16 +260,17 @@ def situacoes(arquivos: Arquivos) -> dict[Chave, Situacao]:
     def igual_a_um_aprovado(t: _Trecho) -> _Aprovado | None:
         return _mais_perto(t, por_texto.get((t.codigo, t.texto), []))
 
-    # O repetido sem nenhum aprovado no tipo: só o da petição de menor id fica a revisar.
-    # O que é igual a um aprovado já saiu da conta, e não pode ser ele.
+    # O formal e o repetido sem nenhum aprovado no tipo: só a petição de menor id fica a
+    # revisar; do repetido, um trecho; do formal, todos os do elemento nela (brief 045).
+    # O que é igual a um aprovado ou à fórmula já saiu da conta, e não pode ser o escolhido.
     a_ler: dict[tuple[str, str], _Trecho] = {}
     for t in sorted(trechos, key=lambda t: (t.caso, t.rodada, t.numero)):
         if (
-            t.codigo in repetidos
+            t.codigo in de_leitura_unica
             and t.decisao is None
             and not t.reprovada_inteira
             and not t.dispensa
-            and (t.com_problema or igual_a_um_aprovado(t) is None)
+            and (t.com_problema or not (t.na_formula or igual_a_um_aprovado(t)))
         ):
             a_ler.setdefault(t.elemento_no_tipo, t)
 
@@ -272,23 +285,25 @@ def situacoes(arquivos: Arquivos) -> dict[Chave, Situacao]:
             return Situacao(True, A_REVISAR)
         if (igual := igual_a_um_aprovado(t)) is not None:
             return Situacao(False, f"Já validado na {_nome(t.rodada, igual.rodada, igual.caso)}")
-        if t.codigo in formais:
-            return Situacao(False, FORMAL)
-        if t.codigo not in repetidos:
+        if t.na_formula:
+            return Situacao(False, FORMULA)
+        formal = t.codigo in formais
+        if not formal and t.codigo not in repetidos:
             return Situacao(True, A_REVISAR)
+        grupo = "Formal" if formal else "Repetido"
         modelos = por_elemento.get(t.elemento_no_tipo, [])
-        if (origem := _origem_aprovada(t, modelos, pais)) is not None:
+        if not formal and (origem := _origem_aprovada(t, modelos, pais)):
             # Brief 045: o texto é outro, e o responsável não o leu; leu só o modelo dele.
             onde = _nome(t.rodada, origem.rodada, origem.caso)
             return Situacao(False, f"Adaptado do modelo aprovado na {onde}")
         if (modelo := _mais_perto(t, modelos)) is not None:
             onde = _nome(t.rodada, modelo.rodada, modelo.caso)
-            return Situacao(False, f"Repetido: modelo já aprovado na {onde}")
+            return Situacao(False, f"{grupo}: modelo já aprovado na {onde}")
         primeiro = a_ler[t.elemento_no_tipo]
-        if primeiro == t:
+        if primeiro == t or (formal and (primeiro.rodada, primeiro.caso) == (t.rodada, t.caso)):
             return Situacao(True, A_REVISAR)
         onde = _nome(t.rodada, primeiro.rodada, primeiro.caso)
-        return Situacao(False, f"Repetido: basta revisar o da {onde}")
+        return Situacao(False, f"{grupo}: basta revisar o da {onde}")
 
     return {t.chave: do_trecho(t) for t in trechos}
 

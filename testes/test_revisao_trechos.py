@@ -130,8 +130,9 @@ def test_pasta_de_aprovacao_gravada(amb: Ambiente) -> None:
     caso = base.ler_casos(amb.arquivos)[0]
     assert f"`{NOME_B01}`" in leia_me
     assert caso.tese in leia_me and caso.materia in leia_me
-    # Brief 044: os três próprios do caso e os dois repetidos, sem os quatro formais.
-    assert "; a revisar: 5\n" in leia_me
+    # Briefs 044 e 045: os três próprios do caso, os dois repetidos e os três formais sem
+    # modelo aprovado; o endereçamento, que é a fórmula, não.
+    assert "; a revisar: 8\n" in leia_me
     assert "uv run python -m fabrica revisao --aplicar --rodada b01" in leia_me
     assert "uv run python -m fabrica base --rodada b02 --refazer" in leia_me
 
@@ -152,7 +153,7 @@ def test_preparar_rodada_existente_sem_sobrescrever_formulario(amb: Ambiente) ->
     assert len(amb.api.enviados) == enviados  # sem API
     assert (pasta / "B01_revisao.md").read_text("utf-8") == preenchido
     assert (pasta / NOME_B01).is_file()
-    assert "; a revisar: 4\n" in (pasta / "LEIA-ME.md").read_text("utf-8")
+    assert "; a revisar: 7\n" in (pasta / "LEIA-ME.md").read_text("utf-8")
     assert principal.executar(["revisao", "--preparar", "--rodada", "b09"], amb.servicos) == 2
 
 

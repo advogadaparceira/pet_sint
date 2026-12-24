@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from fabrica import atualizacao, elementos, pendencia, revisao_trechos
+from fabrica import atualizacao, elementos, enderecamento, pendencia, revisao_trechos
 from fabrica.comum.arquivos import ErroArquivo
 from fabrica.comum.formatos import (
     AtualizacaoTrecho,
@@ -31,6 +31,7 @@ ROTULOS = {
 }
 QUANDO = datetime.datetime(2026, 12, 24, tzinfo=datetime.UTC)
 PENDENTE = (True, "A revisar")
+FORMULA = (False, "Fórmula fixa definida pelo responsável")
 
 
 class Mesa:
@@ -101,6 +102,10 @@ class Mesa:
         caminho.parent.mkdir(parents=True, exist_ok=True)
         caminho.write_text(revisao_trechos.formulario(ficha, blocos, catalogo), "utf-8")
 
+    def formula(self, tipo: str) -> str:
+        """O endereçamento fixo do tipo, de `dados/base/enderecamentos.json`."""
+        return enderecamento.formula_do_tipo(tipo, enderecamento.ler(self.arquivos))
+
     def formulario(self, caso: str, rodada: str = "b01") -> Path:
         pasta = revisao_trechos.pasta_de_aprovacao(self.arquivos, rodada)
         return pasta / revisao_trechos.nome_do_formulario(caso)
@@ -146,15 +151,15 @@ def mesa(tmp_path: Path) -> Mesa:
 # 3 ------------------------------------------------------------------------
 
 
-def test_formal_nao_conta_e_proprio_conta(mesa: Mesa) -> None:
+def test_formula_nao_conta_e_proprio_conta(mesa: Mesa) -> None:
     mesa.peticao(
         "B01",
-        ("C01", "Ao juízo."),
+        ("C01", mesa.formula(INICIAL)),
         ("C11", "Os fatos."),
         ("sem_codigo", "Trecho sem elemento."),
         ("D01", "Código fora da lista."),
     )
-    assert mesa.situacao("B01", 1) == (False, "Formal: não precisa revisar")
+    assert mesa.situacao("B01", 1) == FORMULA
     assert [mesa.situacao("B01", n) for n in (2, 3, 4)] == [PENDENTE] * 3
     assert pendencia.a_revisar(pendencia.situacoes(mesa.arquivos), "b01", "B01") == 3
 
@@ -168,8 +173,10 @@ def test_sem_elemento_igual_a_um_aprovado_ainda_conta(mesa: Mesa) -> None:
 
 
 def test_vale_o_elemento_do_banco(mesa: Mesa) -> None:
-    """O trecho sem elemento ligado depois a um elemento formal sai da conta."""
+    """O trecho sem elemento ligado depois a um elemento formal passa às regras do formal."""
     mesa.peticao("B01", ("sem_codigo", "Trecho."))
+    mesa.peticao("B02", ("C09", "Assinatura."))
+    mesa.decidir("C09_b01_B02_1", "aprovo")
     assert mesa.situacao("B01") == PENDENTE
     mesa.banco.registrar(
         EventoExemplo(
@@ -184,7 +191,88 @@ def test_vale_o_elemento_do_banco(mesa: Mesa) -> None:
             quando=QUANDO,
         )
     )
-    assert mesa.situacao("B01") == (False, "Formal: não precisa revisar")
+    assert mesa.situacao("B01") == (False, "Formal: modelo já aprovado na B02")
+
+
+# Brief 045, parte h, item 4 --------------------------------------------------
+
+
+def test_enderecamento_igual_a_formula_do_tipo(mesa: Mesa) -> None:
+    """A fórmula é a do tipo da petição; a de outro tipo é um texto a ler."""
+    jec, vara = mesa.formula(INICIAL), mesa.formula(EMBARGOS)
+    assert jec != vara
+    mesa.peticao("B01", ("C01", jec))
+    mesa.peticao("B02", ("C01", vara))
+    mesa.peticao("B11", ("C01", vara), tipo=EMBARGOS)
+    mesa.peticao("B12", ("C02", vara), tipo=EMBARGOS)  # a fórmula só vale no endereçamento
+    assert mesa.situacao("B01") == mesa.situacao("B11") == FORMULA
+    assert mesa.pendentes() == [("b01", "B02", 1), ("b01", "B12", 1)]
+    # Com um modelo aprovado no tipo, a fórmula continua com o rótulo dela.
+    mesa.decidir("C01_b01_B02_1", "aprovo")
+    assert mesa.situacao("B01") == FORMULA
+    # Decisão e texto igual a um aprovado vêm antes.
+    assert mesa.situacao("B11") == (False, "Já validado na B02")
+    mesa.decidir("C01_b01_B01_1", "reprovo")
+    assert mesa.situacao("B01") == (False, "Reprovado")
+
+
+def test_formal_com_aprovado_no_tipo(mesa: Mesa) -> None:
+    mesa.peticao("B01", ("C03", "Qualificação um."))
+    mesa.peticao("B02", ("C03", "Qualificação dois."))
+    mesa.peticao("B11", ("C03", "Qualificação três."), tipo=EMBARGOS)
+    mesa.peticao("B01", ("C03", "Qualificação quatro."), rodada="b02")
+    mesa.decidir("C03_b01_B01_1", "aprovo")
+    assert mesa.situacao("B02") == (False, "Formal: modelo já aprovado na B01")
+    assert mesa.situacao("B01", 1, "b02") == (False, "Formal: modelo já aprovado na B01 (b01)")
+    assert mesa.situacao("B11") == PENDENTE  # ninguém aprovou o dos embargos
+
+
+def _formais(mesa: Mesa) -> None:
+    """O elemento aparece duas vezes na B11, uma na B12 e uma na B13."""
+    mesa.peticao("B11", ("C10", "Fecho um."), ("C10", "Fecho dois."), tipo=EMBARGOS)
+    mesa.peticao("B12", ("C10", "Fecho três."), tipo=EMBARGOS)
+    mesa.peticao("B13", ("C10", "Fecho quatro."), tipo=EMBARGOS)
+
+
+def test_formal_sem_aprovado_conta_todos_os_da_primeira_peticao(mesa: Mesa) -> None:
+    _formais(mesa)
+    assert mesa.pendentes() == [("b01", "B11", 1), ("b01", "B11", 2)]
+    basta = (False, "Formal: basta revisar o da B11")
+    assert mesa.situacao("B12") == mesa.situacao("B13") == basta
+    mesa.decidir("C10_b01_B11_1", "reprovo")
+    assert mesa.pendentes() == [("b01", "B11", 2)]
+    assert mesa.situacao("B12") == basta
+    mesa.decidir("C10_b01_B11_2", "reprovo")
+    assert mesa.pendentes() == [("b01", "B12", 1)]
+    assert mesa.situacao("B13") == (False, "Formal: basta revisar o da B12")
+
+
+def test_formal_aprovado_um_os_outros_saem_da_conta(mesa: Mesa) -> None:
+    _formais(mesa)
+    mesa.decidir("C10_b01_B11_1", "aprovo")
+    assert mesa.pendentes() == []
+    modelo = (False, "Formal: modelo já aprovado na B11")
+    assert mesa.situacao("B11", 2) == mesa.situacao("B12") == modelo
+
+
+def test_formal_dispensado_nao_esconde_o_que_falta_ler(mesa: Mesa) -> None:
+    """A petição em que o formal já saiu da conta não é a indicada para ler: a que segue a
+    fórmula, a que repete um aprovado de outro tipo e a reprovada inteira."""
+    mesa.peticao("B01", ("C01", mesa.formula(INICIAL)), ("C02", "Título da inicial."))
+    mesa.peticao("B02", ("C01", "Ao juízo."))
+    mesa.peticao("B03", ("C01", "Ao tribunal."))
+    mesa.peticao("B11", ("C02", "Título da inicial."), tipo=EMBARGOS)
+    mesa.peticao("B12", ("C02", "Título dois."), tipo=EMBARGOS)
+    mesa.peticao("B13", ("C02", "Título três."), tipo=EMBARGOS)
+    mesa.peticao("B14", ("C02", "Título quatro."), tipo=EMBARGOS)
+    mesa.decidir("C02_b01_B01_2", "aprovo")
+    mesa.arquivos.gravar_texto(
+        "saida/base/b01/aprovadas/B12_reprovada_pelo_responsavel.md", "Reprovada.\n"
+    )
+    assert mesa.pendentes() == [("b01", "B02", 1), ("b01", "B13", 1)]
+    assert mesa.situacao("B03") == (False, "Formal: basta revisar o da B02")
+    assert mesa.situacao("B11") == (False, "Já validado na B01")
+    assert mesa.situacao("B14") == (False, "Formal: basta revisar o da B13")
 
 
 # 4 e 5 ----------------------------------------------------------------------

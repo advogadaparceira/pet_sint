@@ -334,7 +334,14 @@ def test_o_que_esta_a_revisar(so_fabrica: Ambiente) -> None:
     pagina = Pagina(amb, "e01")
     por_nome = {t["trecho"].rsplit("_v1_", 1)[1]: t for t in trechos(pagina, "e01", alvo)}
     formal = por_nome["enderecamento"]
-    assert (formal["pendente"], formal["rotulo"]) == (False, "Formal: não precisa revisar")
+    assert (formal["pendente"], formal["rotulo"]) == (
+        False,
+        "Fórmula fixa definida pelo responsável",
+    )
+    # Brief 045: nos embargos, a fórmula muda com o rito da ficha.
+    for outra in (peca(EMB), peca(MAN)):
+        [c01] = [t for t in trechos(pagina, "e01", outra) if t["codigo"] == "C01"]
+        assert (c01["pendente"], c01["rotulo"]) == (formal["pendente"], formal["rotulo"])
     fundamentos = por_nome["fundamentos"]  # C12, próprio do caso
     assert (fundamentos["pendente"], fundamentos["codigo"]) == (True, "C12")
     cartoes = [t for t in por_nome.values() if t["especie"] != "bloco"]
