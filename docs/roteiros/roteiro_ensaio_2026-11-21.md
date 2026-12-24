@@ -60,7 +60,7 @@ O resultado deve ser "1231 passed" ou mais, e nenhuma falha.
 
 ### 1.2 Conferir o modelo local, antes de qualquer comando que gaste
 
-O `gemma4:26b-mlx` ocupa até 33 GiB de memória. Com o `gemma4:12b-mlx` do trf6 na memória, o porteiro responde "não cabe". Por isso, a leitura contínua do trf6 fica pausada durante o ensaio e volta no fim.
+O `gemma4:26b-mlx` ocupa até 33 GiB de memória. Só cabe um modelo de linguagem por vez: com o `gemma4:12b-mlx` do trf6 na memória, o porteiro não dá a vez à fábrica. Por isso, a leitura contínua do trf6 fica pausada durante o ensaio e volta no fim.
 
 **Antes do ensaio,** com o aplicativo Ollama (Ollama.app) aberto:
 
@@ -68,13 +68,14 @@ O `gemma4:26b-mlx` ocupa até 33 GiB de memória. Com o `gemma4:12b-mlx` do trf6
 launchctl unload ~/Library/LaunchAgents/com.trf6.classificar_continuo.plist
 ollama stop gemma4:12b-mlx
 ollama list
-porteiro cabe gemma4:26b-mlx --porta 11434 --json; echo "resposta: $?"
+porteiro fila
+porteiro status
 echo "[$ANTHROPIC_BASE_URL][$ANTHROPIC_CUSTOM_HEADERS]"
 ```
 
 - A primeira linha pausa a leitura contínua do trf6. A segunda tira o modelo dele da memória; rode nesta ordem, porque a leitura carregaria o modelo de novo.
 - `ollama list` precisa mostrar `gemma4:26b-mlx`.
-- O porteiro precisa terminar com "resposta: 0".
+- `porteiro fila` não pode mostrar ninguém com a vez nem esperando, e `porteiro status` não pode mostrar outro modelo de linguagem na memória.
 - A última linha precisa mostrar só `[][]`. Se aparecer algo entre os colchetes, outra ferramenta deixou no Terminal um endereço ou cabeçalho que desviaria os pedidos da API: não comece e leve o caso para a conversa do projeto.
 
 **No fim do ensaio,** ou se você desistir dele no meio, religue a leitura do trf6:
@@ -92,7 +93,9 @@ A segunda linha precisa mostrar o serviço.
 - se o Mac reiniciar, a leitura do trf6 volta sozinha: rode de novo as duas primeiras linhas;
 - o vigia do trf6 (8h30, 12h, 18h e 23h30) vai avisar que a leitura está desligada. É esperado.
 
-**Se o porteiro responder 1 ("não cabe"):** outro projeto está com um modelo na memória. Rode `porteiro status` e veja qual é. Se for o `gemma4:12b-mlx`, repita as duas primeiras linhas. Se for outro, espere o projeto dele terminar ou leve o caso para a conversa do projeto. O `avancar` também espera sozinho até 15 minutos, consultando o porteiro a cada minuto; se a peça continuar esperando (`esperando:` no fim), rode `python -m fabrica avancar` de novo mais tarde: ela continua de onde parou.
+**Se houver alguém na fila ou outro modelo na memória:** `porteiro fila` e `porteiro status` dizem de quem é. Se for o `gemma4:12b-mlx`, repita as duas primeiras linhas. Se for outro, espere o projeto dele terminar ou leve o caso para a conversa do projeto.
+
+**Durante o `avancar`,** a fábrica entra sozinha na fila e espera até 15 minutos. Se a vez não vier, aparece `SEM A VEZ DO MODELO LOCAL`, com quem está com ela, e as peças ficam em `esperando:`. Rode `python -m fabrica avancar` de novo mais tarde: elas continuam de onde pararam.
 
 **Se o modelo não aparecer ou o porteiro não responder, não comece o ensaio.** Sem o modelo local, os embargos (a peça de risco alto) ficam esperando e o ensaio não fecha. Leve o caso para a conversa do projeto.
 
@@ -102,13 +105,13 @@ A segunda linha precisa mostrar o serviço.
 
 Rode **um comando por vez, num Terminal só**. Se um segundo comando for disparado enquanto outro roda, a fábrica recusa com "outro comando da fábrica está rodando": espere o primeiro terminar. Se a mensagem for "a página de revisão está aberta", feche-a com Control+C na janela dela.
 
-O `avancar` escreve uma linha `passo: <peça> — <etapa>` a cada passo, para se ver que ele está trabalhando. Um passo de redação ou de conferência local pode levar alguns minutos.
+O `avancar` escreve uma linha `passo: <peça> — <etapa>` a cada passo, para se ver que ele está trabalhando. As conferências do modelo local são feitas juntas, depois que todas as peças chegam a elas; as linhas `modelo local:` mostram a vez pedida, concedida e devolvida. Um passo de redação ou de conferência local pode levar alguns minutos.
 
 Todo comando pode ser interrompido com Control+C, e isso é seguro: o estado está todo nos arquivos, e o mesmo comando, rodado de novo, continua de onde parou.
 
 | # | Comando | O que faz | O que esperar |
 |---|---|---|---|
-| 1 | `python -m fabrica preparar` | Confere todos os dados e monta a estrutura de cada tipo. Não gasta nada | Termina sem erro e grava `saida/preparacao/`. Pode ser rodado de novo, quantas vezes quiser, mas só antes do passo 2: depois, ele apagaria a lista das suas correções e modelos que vale no ensaio |
+| 1 | `python -m fabrica preparar` | Confere todos os dados e monta a estrutura de cada tipo. Não gasta nada | Termina sem erro e grava `saida/preparacao/`. Pode ser rodado de novo, quantas vezes quiser |
 | 2 | `python -m fabrica ensaio` | Abre o ensaio `e01` e grava a impressão digital do código e dos dados | Mostra a rodada `e01` aberta e os três pedidos de ficha. Rodado de novo por engano, recusa: o ensaio aberto não se duplica |
 | 3 | `python -m fabrica avancar` | Leva cada peça ao próximo passo: ficha, redação, conferência e refação | Começa a gastar API. Termina com a linha `avancar: N passo(s).` **Repita até aparecer `avancar: 0 passo(s).`** |
 | 4 | `python -m fabrica revisar --rodada e01` | Abre a página com as petições do ensaio | **Decida os trechos e os cartões até "a revisar" chegar a 0, clique em "Aplicar revisão" e feche com Control+C.** Veja a seção 3 abaixo |
@@ -163,7 +166,7 @@ O reinício não zera a contagem dos 7 dias de espera, que corre desde a primeir
 
 Nada a fazer. A peça segue sem ele no mesmo `avancar`: nos embargos vale a resposta do Opus; na inicial, o Opus responde os itens do modelo local; na manifestação, fica a do Haiku. O fechamento do ensaio mostra o aviso "resposta do conferente local fora do formato", e isso, sozinho, não reprova o ensaio. O relatório registra a ocorrência com a causa `local_fora_do_formato`.
 
-Se o `avancar` mostrar `esperando:` com a peça dos embargos, o caso é outro: o modelo local caiu ou não coube na memória (1.2 e 4.1).
+Se o `avancar` mostrar `esperando:` com a peça dos embargos, o caso é outro: o modelo local caiu ou a vez dele não veio (1.2 e 4.1).
 
 ## 5. Custo e limites
 

@@ -13,7 +13,38 @@ Cada linha: o ponto, o valor provisório em uso e o brief onde ele aparece. Nada
 | Chave da API em `ANTHROPIC_API_KEY` | Sem chave: `ensaio` e `fichas` só gravam pedidos; `avancar` para pedindo a chave | 002, 015 |
 | `python -m fabrica preparar` na máquina, para ver `saida/preparacao/<tipo>_estrutura.md` | Rodou só na nuvem (sai sem erro) | 014 |
 | Bash 5 no Mac (`brew install bash`): o Bash 3.2 do macOS não tem o recurso que `scripts/entregar.sh` usa, e 4 testes de `test_entrega.py` falham com ele | Bash 5.3.20 instalado pelo Homebrew em 2026-11-23 | 026 |
-| ~~Caminhos do porteiro~~ | Resolvido: `/opt/homebrew/bin/python3` e `/Users/sidarta48/github/porteiro_local/bin/porteiro`, conferidos em 28/11/2026, brief 030 | 030 |
+| ~~Caminhos do porteiro~~ | Saíram do `config.toml` no brief 045: estão no arquivo copiado do porteiro. Antes, resolvido: `/opt/homebrew/bin/python3` e `/Users/sidarta48/github/porteiro_local/bin/porteiro`, conferidos em 28/11/2026, brief 030 | 030 |
+
+### Prova da fila do porteiro (brief 045)
+
+Só para o responsável, com o Ollama.app aberto e o código do 045 na pasta. Não gasta API. Leva cerca de 14 chamadas ao `gemma4:26b-mlx`.
+
+1. Conferir que a fila está vazia:
+
+```
+porteiro fila
+```
+
+2. No Terminal A, na pasta do repositório que tem a `saida/` do ensaio `e01`:
+
+```
+.venv/bin/python scripts/medir_modelo_local.py --modelo gemma4:26b-mlx --num-ctx 32768
+```
+
+3. No Terminal B, enquanto a medição roda: precisa mostrar o pet_sint usando o `gemma4:26b-mlx`.
+
+```
+porteiro fila
+```
+
+4. Terminada a medição: a fila vazia, e o modelo fora da memória.
+
+```
+porteiro fila
+porteiro status
+```
+
+Se a medição disser `O porteiro não deu a vez`, outro projeto está usando um modelo: ela não espera na fila. Rode de novo mais tarde.
 
 ## Valores do `config/config.toml`
 
@@ -41,7 +72,7 @@ Cada linha: o ponto, o valor provisório em uso e o brief onde ele aparece. Nada
 
 | Ponto | Provisório em uso | Brief |
 |---|---|---|
-| `preparar` não roda duas vezes seguidas (não sobrescreve `saida/preparacao/`) | Apagar `saida/preparacao/` antes de rodar de novo | 014 |
+| ~~`preparar` não roda duas vezes seguidas (não sobrescreve `saida/preparacao/`)~~ | Resolvido: refaz a pasta desde o brief 027 e guarda as validações da rodada desde o 045 | 014, 027, 045 |
 | Prazo da determinação judicial na manifestação | Sorteado entre "não fixado" (5 dias úteis), 10 e 15 dias úteis | 015 |
 | Prazo pedido na ciência e prazo | Sorteado entre 10, 15, 20 e 30 dias | 015 |
 | Resposta da ficha fora do formato duas vezes | Descarte e ficha nova na casa, sem o retorno com motivo | 015 |

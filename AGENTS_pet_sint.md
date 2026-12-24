@@ -30,10 +30,10 @@ A descrição da stack fica na ARQUITETURA.
 - O ambiente é do `uv`, travado no `uv.lock` (brief 030): `uv sync` recria o `.venv` inteiro. `scripts/verificar.sh` acha as ferramentas no `.venv`, no caminho de busca ou por `uv run`.
 - Não há banco de dados. O estado são os arquivos JSON e Markdown de `saida/`. Todo arquivo é gravado primeiro num temporário e depois renomeado. Nada em `saida/` é sobrescrito nem apagado: refação gera arquivo novo.
 - Contratos de dados: Pydantic 2, todos em `fabrica/comum/formatos.py`, com `extra="forbid"` e modo estrito. Todo arquivo é validado ao gravar e ao ler. Valores em dinheiro em centavos, inteiros; datas ano-mês-dia.
-- Só três arquivos falam com o mundo de fora: `fabrica/comum/api_claude.py` (API da Claude), `fabrica/comum/modelo_local.py` (Ollama) e `fabrica/comum/arquivos.py` (disco). Os três são montados em `fabrica/__main__.py` e entregues aos módulos por parâmetro; nenhum outro módulo instancia cliente externo nem abre arquivo de `saida/` diretamente.
+- Só três arquivos falam com o mundo de fora: `fabrica/comum/api_claude.py` (API da Claude), `fabrica/comum/modelo_local.py` (Ollama) e `fabrica/comum/arquivos.py` (disco). Os três são montados em `fabrica/__main__.py` e entregues aos módulos por parâmetro; nenhum outro módulo instancia cliente externo nem abre arquivo de `saida/` diretamente. O quarto é `fabrica/comum/porteiro_cliente.py`, cópia sem edição do arquivo do porteiro, usado só por `modelo_local.py`; para mudá-lo, muda-se a origem e copia-se de novo.
 - Chamada à API da Claude: sempre em dois passos (gravar o pedido, coletar a resposta); saída estruturada só por `output_config.format`; nível de esforço e teto de saída da tabela do `config.toml` em toda chamada. Proibido: teto de tokens de raciocínio, uso forçado de ferramenta, parâmetros de amostragem, resposta pré-escrita do assistente e troca automática de modelo. Ver as armadilhas de `api_claude.py` em `docs/PLAN.md`.
-- Ollama: o executor e a fábrica nunca iniciam, param, reiniciam nem descarregam o Ollama nem um modelo dele. Antes de cada uso, `porteiro cabe <modelo> --porta 11434 --json`. `num_ctx` sempre explícito.
-- Rede: a fábrica não abre porta, salvo a página de revisão, só em 127.0.0.1 e só enquanto o comando `revisar --rodada` está aberto. Só faz conexões de saída para a API da Claude e para `127.0.0.1:11434`.
+- Ollama: o executor e a fábrica nunca iniciam, param nem reiniciam o Ollama; só tiram da memória o próprio modelo, pelo arquivo do porteiro, depois de devolver a vez e quando o porteiro manda. Todo uso do modelo local acontece com a vez do porteiro, pedida por `ModeloLocal.vez()`, uma vez por lote. `num_ctx` sempre explícito.
+- Rede: a fábrica não abre porta, salvo a página de revisão, só em 127.0.0.1 e só enquanto o comando `revisar`, com ou sem argumento, está aberto (`--terminal` e `--resumo` não abrem a página). Só faz conexões de saída para a API da Claude e para `127.0.0.1:11434`.
 - Agendamento: não existe. Toda execução da fábrica é disparada pelo responsável.
 - Modelos, preços, esforço, tetos, quantidades e limites ficam em `config/config.toml`; alerta e corte de gasto, em `config/gasto.toml`. Nenhum desses valores fica no código.
 - A chave da API vem de variável de ambiente. Nunca é escrita em arquivo do repositório, em relatório ou em log.
@@ -49,7 +49,7 @@ A descrição da stack fica na ARQUITETURA.
 - Mudança cirúrgica: só o que o brief pede.
 - Código funcionando não se altera sem evidência de defeito.
 - Sem variantes de depuração e sem arquivos paralelos de módulos existentes.
-- Sem caminho fixo no código: resolução a partir da raiz do repositório.
+- Sem caminho fixo no código: resolução a partir da raiz do repositório. Exceção: `fabrica/comum/porteiro_cliente.py`, copiado sem edição, que traz o caminho do porteiro.
 - Texto enviado a modelo fica só no arquivo de `instrucoes/` da tarefa; o código lê o arquivo e nunca embute instrução em texto do programa. O brief que constrói o módulo cria a instrução que ele usa.
 - Resposta de modelo é guardada como chegou, em `saida/respostas/`. Nunca se conserta resposta com expressão regular: resposta fora do formato gera novo pedido. A normalização (Anexos D e E) roda sobre cópias, na comparação, nunca sobre o texto guardado.
 - Restrições são estruturais, não procedurais: o que não deve ser visto adiante é bloqueado na origem. Exemplos já na arquitetura: a segunda etapa do cartão só é gerada depois das respostas confirmadas; o modo de teste desliga a semelhança sozinho; o comando `fichas` recusa a rodada sem ensaio aprovado; `gasto.py` não envia pedido acima do corte.
@@ -90,7 +90,7 @@ A descrição da stack fica na ARQUITETURA.
 
 Podem rodar sem supervisão do executor: o gate (`scripts/verificar.sh`) e a entrega (`scripts/entregar.sh`). Na fábrica, `python -m fabrica avancar` pode ser deixado rodando pelo responsável: é retomável pelos arquivos, registra tudo em `saida/registro/`, para sozinho no corte de gasto e no congelamento, e interrompê-lo é seguro (não é intervenção).
 Requisitos de tudo que roda sozinho: idempotência e retomada pelos arquivos; registro em arquivo (`chamadas.jsonl` e `ocorrencias.jsonl`); parada por interrupção do comando, sem arquivo sentinela, porque o estado está todo em disco.
-Nunca rodam sozinhos: os vereditos e as amostras do comando `revisar` (só o responsável); a aprovação dos dados da preparação; qualquer mudança em `dados/`, `instrucoes/`, `config/` ou no código durante uma rodada; edição de arquivo de `saida/`; subir o corte de gasto; qualquer ação sobre o Ollama.
+Nunca rodam sozinhos: os vereditos e as amostras do comando `revisar` (só o responsável); a aprovação dos dados da preparação; qualquer mudança em `dados/`, `instrucoes/`, `config/` ou no código durante uma rodada; edição de arquivo de `saida/`; subir o corte de gasto; qualquer ação sobre o Ollama, salvo tirar da memória o próprio modelo, como no §3.
 
 ## 8. Comportamento do software
 

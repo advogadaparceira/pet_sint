@@ -50,14 +50,15 @@ uv sync
 
 O modelo local roda no Ollama, que pode ser compartilhado com outros projetos. A regra, copiada do plano:
 
-- antes de cada conferência local, a fábrica lê no Ollama quais modelos estão na memória (`/api/ps`, só leitura). Se o `gemma4:26b-mlx` já está carregado, envia o pedido; se não está, ou se a leitura falha, consulta antes o `porteiro` (brief 043);
-- a consulta ao `porteiro` é pelo comando completo, com os dois caminhos do `config.toml` (brief 030): `/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe gemma4:26b-mlx --porta 11434 --json`;
-- é, portanto, uma consulta por carga do modelo, e não por peça. Depois de um "não cabe" até o fim da espera, o mesmo comando não consulta outra vez;
-- lê a resposta pelo campo `codigo_de_saida` do JSON: 0 roda; 1 espera 60 segundos e consulta de novo, por até 15 minutos; 2 e 3 deixam o modelo local indisponível. JSON ilegível, porteiro ausente ou sem resposta em 30 segundos contam como 3, com ocorrência registrada;
+- só cabe um modelo de linguagem na memória do Mac, e os projetos o usam por fila. A fábrica pede a vez ao `porteiro`, espera, usa o `gemma4:26b-mlx` e devolve (brief 045). Sem a vez, nada é enviado ao Ollama;
+- o `avancar` leva primeiro cada peça até a conferência local e depois faz todas juntas, com uma vez só. Se o porteiro pede a vez de volta, a fábrica termina a conferência em curso, devolve e entra de novo na fila;
+- a espera na fila vai até 15 minutos (`porteiro_espera_maxima_minutos`), uma vez por comando. Se a vez não vem, o `avancar` escreve `SEM A VEZ DO MODELO LOCAL`, com quem está com ela: rode `avancar` de novo mais tarde;
+- `porteiro fila` mostra quem está com a vez e quem espera; `porteiro status`, o que está na memória;
+- porteiro ausente, com falha ou sem resposta conta como falta da vez, com ocorrência registrada;
 - confere, na lista de modelos do Ollama, que o digest do `gemma4:26b-mlx` é o do `config.toml`;
 - se o modelo local ficar indisponível, vale a válvula de escape (`docs/ARQUITETURA.md`, seção 5.12.4);
 - o modelo pode ocupar até 33 GiB de memória numa rodada longa;
-- a fábrica **nunca** inicia, para, reinicia ou descarrega o Ollama nem um modelo dele.
+- a fábrica **nunca** inicia, para ou reinicia o Ollama. Da memória, só tira o próprio modelo, ao devolver a vez, quando o porteiro manda.
 
 O Ollama e o `porteiro` são desejáveis, não obrigatórios.
 

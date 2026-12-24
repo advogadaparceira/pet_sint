@@ -1,10 +1,12 @@
 # ARQUITETURA.md — Petições Sintéticas
 
-Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e grava o seu resultado ali; nenhum módulo chama outro por dentro. Só três arquivos falam com o mundo de fora (`fabrica/comum/api_claude.py`, `fabrica/comum/modelo_local.py` e `fabrica/comum/arquivos.py`), e os três são montados num só lugar, `fabrica/__main__.py`, e entregues aos módulos por parâmetro. Não há banco de dados: arquivos JSON e Markdown em pastas.
+Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e grava o seu resultado ali; nenhum módulo chama outro por dentro. Só três arquivos falam com o mundo de fora (`fabrica/comum/api_claude.py`, `fabrica/comum/modelo_local.py` e `fabrica/comum/arquivos.py`), e os três são montados num só lugar, `fabrica/__main__.py`, e entregues aos módulos por parâmetro. O quarto é `fabrica/comum/porteiro_cliente.py`, cópia sem edição do arquivo do porteiro, que só `modelo_local.py` usa (7.2). Não há banco de dados: arquivos JSON e Markdown em pastas.
 
 > Cada afirmação deste documento tem de ser verdadeira hoje. Afirmação superada é corrigida ou removida, nunca deixada como atual.
 > Fonte: "arquitetura mvp peticoes sinteticas v10 2026-11-21.md". Onde este documento acrescenta algo à v10, o acréscimo vem marcado como **acréscimo do método**: são as peças do método de trabalho (gate, script de entrega, trava, testes que faltavam) e uma correção de ordem (seção 1.4).
 > Rótulos de tipo de peça: sempre os exatos da "Lista consolidada pecas processuais 2026 11 21.md".
+> **Versão 22 (2026-12-24, brief 045):** o modelo local só é usado com a vez do porteiro, pedida uma vez por lote pelo arquivo `porteiro_cliente.py` (7.2); as conferências locais são feitas em lote, e o `avancar` trabalha em voltas (5.12.4 e 8); a fábrica passa a tirar da memória o próprio modelo, quando o porteiro manda; rótulo próprio para o trecho adaptado de um aprovado (7.8, item 7); `preparar` guarda as validações da rodada (7.3).
+>
 > **Versão 21 (2026-12-24, brief 046):** a página de revisão abre também as petições do ensaio e da rodada, e é por ela que o responsável responde (`fabrica/revisao_fabrica.py`; 5.9 e 7.8, item 8); a fábrica escreve com as correções e os modelos que ele aprovou (5.5); o programa escreve o endereçamento (5.5 e Anexo D); a ficha confere a conta das cobranças mensais (5.4); a página abre em "A revisar" (7.8, item 6).
 >
 > **Versão 20 (2026-12-24, brief 044):** a página de revisão e o LEIA-ME da pasta de aprovação contam só o que o responsável ainda precisa ler (`fabrica/pendencia.py`, `dados/elementos/grupos_de_leitura.json`; 7.8, item 7).
@@ -186,6 +188,7 @@ pet_sint/
 │   │   ├── cerca.py               (as marcas do material, brief 042)
 │   │   ├── api_claude.py
 │   │   ├── modelo_local.py
+│   │   ├── porteiro_cliente.py    (cópia sem edição do arquivo do porteiro, brief 045)
 │   │   └── gasto.py
 │   ├── estruturas.py
 │   ├── matriz.py
@@ -266,7 +269,8 @@ pet_sint/
 │   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
 │   ├── test_enderecamento.py               (brief 043)
 │   ├── test_pendencia.py                   (brief 044)
-│   └── test_revisao_fabrica.py             (brief 046)
+│   ├── test_revisao_fabrica.py             (brief 046)
+│   └── test_vez_do_modelo_local.py         (brief 045)
 ├── peticoes_para_aprovar/         (gerada; fora do controle de versão; 7.7)
 └── saida/                         (gerada; fora do controle de versão)
     ├── rodadas.json
@@ -308,7 +312,7 @@ O que muda por tipo de peça fica em `dados/`, e o responsável aprova. O que é
 - o que é a fábrica, que ela só gera peças fictícias e nunca recebe dados reais;
 - o que pode e o que não pode ser real (5.2);
 - como rodar cada comando;
-- a regra de convivência com o Ollama, copiada da seção 9 do plano: consultar o `porteiro` antes de usar o modelo local, seguir a resposta (5.12.4) e nunca iniciar, parar ou descarregar o Ollama;
+- a regra de convivência com o Ollama, copiada da seção 9 do plano: pedir a vez ao `porteiro` antes de usar o modelo local, seguir a resposta (5.12.4), devolver a vez no fim e nunca iniciar, parar ou reiniciar o Ollama;
 - que a semente refaz o sorteio e os dados fictícios, mas não o texto dos modelos, e que por isso o conjunto publicado não pode ser refeito idêntico;
 - que quem aprova e lê as peças precisa ser advogado;
 - o que é operação normal e o que é intervenção manual numa rodada (5.12.3).
@@ -350,7 +354,7 @@ __pycache__/
 - nível de esforço e teto de saída por tarefa (seção 7);
 - quantidade de peças por tipo (10) e de cópias com erro por peça boa (4 do Opus e 1 por programa), com a regra do plano B (5.12.6);
 - limite de semelhança (0,85, 5.6);
-- modelo local, com a etiqueta completa e o digest (a impressão digital que fixa a versão exata do modelo), e seus parâmetros, inclusive o comando completo do `porteiro` (`porteiro_python` e `porteiro_caminho`) e o tempo limite da consulta (`porteiro_tempo_limite_segundos`, 30), do brief 030. O tamanho de contexto (`num_ctx`, quantos tokens o modelo lê de uma vez) fica escrito de forma explícita, como o plano manda ("grande o bastante para a peça inteira mais a ficha"). O valor é 32.768 tokens, medido com o `gemma4:26b-mlx` (briefs 039 e 042); era 16.384 com o modelo anterior. Sem ele, o Ollama usa um valor padrão pequeno e corta o texto sem avisar. Ficam aqui também o divisor de caracteres por token do modelo local (2,7, medido) e a fração da janela a partir da qual a leitura não é dada como inteira (0,95), as duas do brief 042;
+- modelo local, com a etiqueta completa e o digest (a impressão digital que fixa a versão exata do modelo), e seus parâmetros, inclusive a espera na fila do `porteiro` (`porteiro_espera_maxima_minutos`, 15). O caminho e os tempos limite do `porteiro` estão no arquivo copiado dele, e não aqui (brief 045). O tamanho de contexto (`num_ctx`, quantos tokens o modelo lê de uma vez) fica escrito de forma explícita, como o plano manda ("grande o bastante para a peça inteira mais a ficha"). O valor é 32.768 tokens, medido com o `gemma4:26b-mlx` (briefs 039 e 042); era 16.384 com o modelo anterior. Sem ele, o Ollama usa um valor padrão pequeno e corta o texto sem avisar. Ficam aqui também o divisor de caracteres por token do modelo local (2,7, medido) e a fração da janela a partir da qual a leitura não é dada como inteira (0,95), as duas do brief 042;
 - divisor de caracteres por token da API (1,8; brief 043), separado do divisor do modelo local: serve para o tamanho do trecho da tabela de normas e para o custo previsto. É o menor valor medido nos pedidos já gravados, somando o esquema da resposta (1,96), menos 5%, cortado na primeira casa; era 2,0 no brief 042, que não contava o esquema;
 - a página de revisão e a base (seções `[revisao]`, `[base]`, `[banco]` e `[variantes]`, brief 043): portas tentadas, limite do aviso da estimativa e trechos aprovados que vão no pedido; versões por caso e o sorteio do relatório; exemplos oferecidos por código e erros que tiram um exemplo do banco; quantos trechos e quantas variantes na proposta;
 - o catálogo de elementos e o mapa em uso (seção `[elementos]`, brief 043), que têm de ser da mesma versão;
@@ -485,7 +489,7 @@ Acréscimos do método, para que cada fase tenha critério verificável:
 - **`test_estatistica.py`** — o intervalo de Wilson de 95% bate com os números da v10: 80 em 100 dá de 71% a 87%; 32 em 40 dá limite inferior de 65,2%; 28 em 35 dá 64,1%; 5 em 5 dá de 57% a 100%; 2 em 25 dá de 2% a 25%.
 - **`test_gasto.py`** — a previsão pessimista soma o gasto registrado, os pedidos enviados e não coletados e o pedido novo; o pedido que faria passar do corte não é enviado; o alerta dispara no valor do `gasto.toml`.
 - **`test_api_claude.py`** — com cliente falso: todo pedido leva o formato de saída estruturada, o nível de esforço e o teto de saída da tarefa; nenhum pedido leva teto de tokens de raciocínio, uso forçado de ferramenta, parâmetros de amostragem nem troca automática de modelo; as três novas tentativas seguem as esperas de 30 segundos, 2 minutos e 8 minutos; resposta recusada ou cortada vira resposta fora do formato; o pedido é gravado antes de ser enviado.
-- **`test_modelo_local.py`** — a tradução das respostas do `porteiro` (0, 1, 2, 3, falha e comando ausente); a consulta só quando o modelo não está na memória (brief 043); o pedido maior que o `num_ctx` pela estimativa pessimista não é enviado; o `num_ctx` vai sempre explícito.
+- **`test_modelo_local.py`** — a conferência dentro da vez, com a fila falsa do `porteiro`; o pedido maior que o `num_ctx` pela estimativa pessimista não é enviado; o `num_ctx` vai sempre explícito.
 - **`test_decisao.py`** — as regras do Anexo B.3, item por item, inclusive o caso do risco alto em que Haiku e modelo local concordam em "não passa" e o Opus diz "passa"; as quatro categorias do motivo; as notas de estilo fora do veredito.
 - **`test_publicacao.py`** — nenhum arquivo sai de `publicacao.py` sem a marca "DOCUMENTO SINTÉTICO — FICTÍCIO" (no texto, no `.json` e no rodapé e nas propriedades do `.docx`).
 
@@ -502,14 +506,15 @@ Consolidados no brief 023 a partir dos relatórios dos briefs 004 a 023 (acrésc
 - **`test_relatorios.py`** (brief 023) — `fabrica/relatorios.py`, `relatorio` e `ensaio --fechar`: cada item de 5.11 na ordem, as ressalvas, os limites e o fechamento do ensaio em cada motivo de recusa.
 - **`test_integracao.py`** (brief 018; ampliado no 023) — os módulos de verdade ligados pela lista de etapas, com clientes falsos, numa pasta com repositório git próprio; no 023, o ensaio inteiro pelos comandos até `ensaio --fechar`.
 
-Da base, da revisão e do modelo local (briefs 030 a 044), cada um com o cliente falso da API e pasta temporária:
-- **`test_adaptacao_aos_padroes.py`** — porteiro pelo comando completo, digest, recusa sem segundo pedido e entrega em dois commits.
+Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente falso da API e pasta temporária:
+- **`test_adaptacao_aos_padroes.py`** — digest, recusa sem segundo pedido e entrega em dois commits.
 - **`test_base.py`**, **`test_elementos.py`** e **`test_enderecamento.py`** — o comando `base`; o catálogo, os marcadores e o banco; a fórmula do endereçamento e o comando que a põe nas petições já aprovadas.
 - **`test_revisao_trechos.py`**, **`test_atualizacao.py`** e **`test_interface.py`** — os formulários e as correções; as versões e as petições parecidas, com a interrupção depois de cada gravação; o servidor da página.
 - **`test_pendencia.py`** — a regra do que está a revisar, linha por linha da tabela de 7.8.
 - **`test_revisao_fabrica.py`** (brief 046) — as petições do ensaio e da rodada na página: o que aparece, a leitura às cegas, a resposta igual à das perguntas do Terminal e a interrupção depois de cada gravação.
 - **`test_sugestao_elemento.py`** e **`test_variantes.py`** — as sugestões de elemento e as variantes.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
+- **`test_vez_do_modelo_local.py`** (brief 045) — nenhum envio fora da vez; a recusa, a vez pedida de volta e os avisos; as conferências em lote, com a ordem das etapas e os vereditos de antes. O `conftest.py` barra as três funções do arquivo do porteiro que falam com o mundo.
 - **`test_cerca.py`** e **`test_correcoes_antes_do_ensaio.py`** — as marcas do material e as correções do brief 042.
 
 ### 2.5 Saída
@@ -788,7 +793,7 @@ No início de cada rodada, `congelamento.py` grava a impressão digital de cada 
 | Dar os vereditos nos cartões, conferir a amostra de 10 cópias e a amostra das descartadas, fazer a leitura de publicação, sempre pelo comando `revisar` | Operação normal | Nenhum |
 | Ficha nova na mesma casa da matriz, ou casa vazia, pela regra de `fichas.py` (5.4); destino por formato de 5.12.8 | Operação normal | Registrado. Nenhum |
 | Aprovar os dados na preparação, antes da rodada | Operação normal | Nenhum |
-| Novas tentativas automáticas de `api_claude.py` (seção 7) e esperas do `porteiro` | Operação normal | Nenhum |
+| Novas tentativas automáticas de `api_claude.py` (seção 7) e espera na fila do `porteiro` | Operação normal | Nenhum |
 | Peça parada porque a API ou o modelo local ficou indisponível, depois das tentativas automáticas | Pausa | Registrada em `ocorrencias.jsonl`, com causa, início e fim. Não invalida. O próximo `avancar` retoma |
 | Corte de gasto atingido (5.12.5) | Parada | Registrada. A rodada termina ali; os critérios que dependem do que não foi feito ficam inconclusivos |
 | Peça de risco alto esperando o modelo local por mais de 7 dias (5.12.4) | Pausa | Registrada. Não invalida |
@@ -801,7 +806,7 @@ Uma rodada invalidada para o critério de ponta a ponta continua tendo os outros
 
 #### 5.12.4 Modelo local indisponível: a válvula de escape
 
-`modelo_local.py` informa o resultado do `porteiro` (seção 7); `estado.py` decide o destino da peça, numa regra só:
+`modelo_local.py` informa se o modelo respondeu ou por que não (seção 7); `estado.py` decide o destino da peça, numa regra só:
 
 | Classe | O que acontece quando o modelo local está indisponível |
 |---|---|
@@ -809,7 +814,9 @@ Uma rodada invalidada para o critério de ponta a ponta continua tendo os outros
 | Médio | Espera a próxima janela da conferência local. Se esperar mais de 72 horas, o Opus responde os itens do conferente local no lugar dele, o custo entra no controle de gasto e a substituição fica registrada na peça |
 | Alto | Espera a próxima janela, porque o Opus já confere todos os itens dessas peças e o plano quer a conferência de uma família diferente. Se esperar mais de 7 dias, a rodada fica em pausa registrada, que não invalida, até o modelo voltar |
 
-**Pedido que não cabe no contexto.** Esperar não resolve, e por isso a peça não espera a janela: no risco baixo, segue com o Haiku; no médio, o Opus responde na hora os itens do conferente local; no alto, vale a resposta do Opus nesses itens, sem a do modelo local. A ocorrência é registrada na peça e no relatório. **No ensaio com `num_ctx` abaixo de 32.768**, um único caso assim reprova o ensaio, e também o reprova um pedido que passe de 75% do `num_ctx` pela estimativa pessimista: o `num_ctx` sobe para 32.768 no `config.toml` e faz-se um ensaio novo. Desde o brief 042 o valor já é 32.768, e não há terceiro: se um pedido ainda passar de 75%, o ensaio passa nesse ponto, a rodada segue com 32.768, e o pedido que não couber cai na regra acima. **Na rodada**, só o pedido que não cabe é bloqueado; um pedido entre 75% e 100% é conferido normalmente. Se o modelo não couber na máquina com esse contexto, o `porteiro` responde indisponível e vale a regra desta seção.
+**Pedido que não cabe no contexto.** Esperar não resolve, e por isso a peça não espera a janela: no risco baixo, segue com o Haiku; no médio, o Opus responde na hora os itens do conferente local; no alto, vale a resposta do Opus nesses itens, sem a do modelo local. A ocorrência é registrada na peça e no relatório. **No ensaio com `num_ctx` abaixo de 32.768**, um único caso assim reprova o ensaio, e também o reprova um pedido que passe de 75% do `num_ctx` pela estimativa pessimista: o `num_ctx` sobe para 32.768 no `config.toml` e faz-se um ensaio novo. Desde o brief 042 o valor já é 32.768, e não há terceiro: se um pedido ainda passar de 75%, o ensaio passa nesse ponto, a rodada segue com 32.768, e o pedido que não couber cai na regra acima. **Na rodada**, só o pedido que não cabe é bloqueado; um pedido entre 75% e 100% é conferido normalmente. Se o modelo não couber na máquina com esse contexto, o `porteiro` não dá a vez e vale a regra desta seção.
+
+**A vez que não vem** (brief 045). A fábrica espera na fila do `porteiro` por até 15 minutos, uma vez só por `avancar`. Sem a vez, todas as conferências locais daquele comando ficam indisponíveis, com a causa `porteiro`, e vale a tabela acima. O comando avisa na hora e de novo no fim: `SEM A VEZ DO MODELO LOCAL`, com quem está com ela e quantas conferências ficaram por fazer. O próximo `avancar` pede de novo.
 
 **Duas respostas do conferente local fora do formato** (brief 042). Esperar também não resolve, porque a resposta ruim fica gravada e seria relida. Vale a mesma regra, sem espera em nenhuma classe: no risco baixo, segue com o Haiku; no médio, o Opus responde na hora os itens do conferente local; no alto, vale a resposta do Opus. Isso vale para toda resposta fora do formato: esquema, corte por tamanho, leitura que não foi inteira, reprovação com trecho que não está na peça e marca do material copiada (7.2). A ocorrência é registrada uma vez, com a causa `local_fora_do_formato`, e a peça conta entre as que ficaram sem conferente local. Sozinho, isso não reprova o ensaio: o fechamento mostra um aviso. Porteiro ou Ollama indisponíveis, fora da janela ou com falha continuam na espera da tabela acima.
 
@@ -940,23 +947,30 @@ A chave da API vem de variável de ambiente da máquina que roda a fábrica; nun
 
 ### 7.2 Modelo local (`modelo_local.py`)
 
-O único arquivo que fala com o Ollama, na porta 11434 da própria máquina. **Modelo do MVP: `gemma4:26b-mlx`**, com a etiqueta completa e o digest no `config.toml`, sempre com o `num_ctx` explícito e com o raciocínio desligado (`think: false`), sem o que ele gasta a saída raciocinando. Substituiu o `gemma3:27b` no brief 042, depois da medição do 039 e da conclusão de viabilidade de 2026-12-24. É de outra família que não a do Claude. O pedido nunca leva `keep_alive`.
+O arquivo que fala com o Ollama, na porta 11434 da própria máquina. **Modelo do MVP: `gemma4:26b-mlx`**, com a etiqueta completa e o digest no `config.toml`, sempre com o `num_ctx` explícito e com o raciocínio desligado (`think: false`), sem o que ele gasta a saída raciocinando. Substituiu o `gemma3:27b` no brief 042, depois da medição do 039 e da conclusão de viabilidade de 2026-12-24. É de outra família que não a do Claude. O pedido nunca leva `keep_alive`.
 
-**Consulta por carga do modelo** (brief 043; era uma por comando). Antes de cada conferência local, lê `GET http://localhost:11434/api/ps`, que mostra os modelos na memória, sem mudar nada:
-- se o modelo da etiqueta está carregado, envia o pedido, sem consultar o `porteiro`;
-- se não está, ou se a leitura falha ou é ilegível, consulta o `porteiro`, porque o envio carregaria o modelo.
+**A vez do porteiro** (brief 045; antes, uma consulta `porteiro cabe` por carga do modelo). Só cabe um modelo de linguagem na memória do Mac, e os projetos o usam por fila. Toda conferência local acontece dentro de `ModeloLocal.vez()`, um bloco `with` aberto uma vez por lote; **conferir sem a vez é erro de programa, e nada é enviado.** Quem pede, espera, renova e devolve é `porteiro_cliente.py`, copiado do porteiro sem mudar um byte (um teste confere a impressão digital); só `modelo_local.py` o importa. A fábrica não chama o `porteiro cabe` em nenhum momento.
 
-Depois de um "não cabe" que esgotou a espera, o comando não consulta outra vez: enquanto o modelo não aparecer na memória, as conferências seguintes ficam indisponíveis, sem nova espera. O comando seguinte consulta de novo.
+| Situação | O que acontece |
+|---|---|
+| Pedido | Etiqueta completa e porta do `config.toml`, projeto `pet_sint`, espera de `porteiro_espera_maxima_minutos` (15). Ninguém espera na tela |
+| Vez concedida | As conferências do lote são enviadas |
+| Vez que não vem, por qualquer razão | Nada é enviado; uma ocorrência com a causa `porteiro` e o texto do porteiro. A recusa vale até o fim do comando: as conferências seguintes ficam indisponíveis na hora, sem nova espera |
+| Porteiro ausente, com falha ou sem resposta | O arquivo copiado deixaria seguir se não houvesse outro modelo na memória. A fábrica não segue: trata como recusa, com a ocorrência "porteiro sem resposta utilizável" (exceção ao padrão da máquina; `ESTADO_ATUAL_pet_sint.md`, seção 6) |
+| O porteiro pede a vez de volta | Perguntado depois de cada conferência. O lote fecha, e o que faltou entra no lote seguinte, no fim da fila |
+| Saída do bloco, também com erro ou `Ctrl+C` | A vez é devolvida, e o modelo sai da memória quando o porteiro manda. Se o processo morre, o porteiro libera a vez sozinho |
 
-O `porteiro` é chamado pelo comando completo, com os caminhos do `config.toml` (`/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe <modelo> --porta 11434 --json`). O programa lê a resposta pelo campo `codigo_de_saida` do JSON, e não pelo código de saída do processo, e a traduz em três resultados: **rodou** (0); **esperou e rodou** ou **indisponível** (1: consulta de novo a cada minuto por até 15 minutos; se não couber, indisponível); **indisponível** (2; 3; saída que não é JSON ou sem o campo inteiro; porteiro ausente, com erro ou sem resposta em 30 segundos, que contam como 3; ou falha do modelo). Toda resposta 3 vira ocorrência em `ocorrencias.jsonl`, com a razão do JSON. As regras de 1 e 3 são exceções escritas ao padrão comum da máquina (`ESTADO_ATUAL_pet_sint.md`, seção 6).
+Uma conferência tem tempo limite de 15 minutos, abaixo dos 30 sem sinal que o porteiro trata como vez abandonada. O resultado de uma conferência feita é sempre `rodou`; `esperou_e_rodou` continua no formato por causa dos arquivos antigos.
 
-Antes do primeiro envio, confere uma vez por comando, em `GET http://localhost:11434/api/tags`, que o modelo de nome igual à etiqueta tem o digest do `config.toml`; modelo ausente, digest diferente ou erro na consulta deixam o modelo indisponível pelo resto do comando, com ocorrência que mostra os dois valores (plano 15, §6.2: trocar de versão exige novo teste). Não decide o que acontece com a peça: só informa o resultado. Nunca inicia, para ou descarrega o Ollama.
+O programa de medição (`scripts/medir_modelo_local.py`) usa a mesma vez, com espera zero: sem ela, diz quem a tem e não mede; se o porteiro a pede de volta, grava o resumo com as chamadas feitas e sai com o código 3.
+
+Antes do primeiro envio, confere uma vez por comando, em `GET http://localhost:11434/api/tags`, que o modelo de nome igual à etiqueta tem o digest do `config.toml`; modelo ausente, digest diferente ou erro na consulta deixam o modelo indisponível pelo resto do comando, com ocorrência que mostra os dois valores (plano 15, §6.2: trocar de versão exige novo teste). Não decide o que acontece com a peça: só informa o resultado. Nunca inicia, para ou reinicia o Ollama.
 
 **Contexto:** antes de enviar, estima o tamanho do pedido de forma pessimista (o número de caracteres, com as marcas do material, dividido pelo divisor do modelo local no `config.toml`, 2,7) e soma o teto de saída. Se passar do `num_ctx`, não envia, e o resultado é **indisponível, por contexto** (5.12.4). Resposta que o Ollama encerra por tamanho é tratada como resposta fora do formato. Depois da resposta, confere a leitura (brief 042): se os tokens lidos (`prompt_eval_count`) chegam a 95% do `num_ctx`, ou se a contagem falta ou é zero, a resposta é fora do formato, com ocorrência. Reprovação (`nao_passa`) sem um trecho que esteja na peça também é fora do formato; na aprovação, o trecho não é conferido. Nenhuma peça é conferida pela metade sem aviso. O esquema JSON vai no parâmetro de formato do Ollama.
 
 ### 7.3 Disco (`arquivos.py`)
 
-Lê e grava os arquivos de `saida/`, com os nomes padronizados e a gravação atômica da seção 4. Não sobrescreve, com duas exceções, cada uma com método próprio e com a cópia do anterior: `saida/rodadas.json` (ADR 001) e `saida/elementos/complemento.json` (ADR 003). Segura também a trava que deixa um comando da fábrica por vez.
+Lê e grava os arquivos de `saida/`, com os nomes padronizados e a gravação atômica da seção 4. Não sobrescreve, com duas exceções, cada uma com método próprio e com a cópia do anterior: `saida/rodadas.json` (ADR 001) e `saida/elementos/complemento.json` (ADR 003). Segura também a trava que deixa um comando da fábrica por vez. `preparar` refaz `saida/preparacao/`, menos os `<rodada>_validacoes.json`, que valem enquanto a rodada está aberta (brief 045).
 
 ### 7.4 Controle de gasto e registro
 
@@ -1036,7 +1050,7 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 | 2 | Com erro de preenchimento, ou que o agente não conseguiu atualizar | Sim | "A revisar" |
 | 3 | Igual a um aprovado do mesmo elemento, em petição de qualquer tipo e rodada | Não | "Já validado na B01" |
 | 4 | Formal | Não | "Formal: não precisa revisar" |
-| 5 | Repetido, com um aprovado do mesmo elemento no mesmo tipo de peça | Não | "Já validado na B01", se foi feito a partir dele (`pai`, por quantos passos forem); senão, "Repetido: modelo já aprovado na B01" |
+| 5 | Repetido, com um aprovado do mesmo elemento no mesmo tipo de peça | Não | "Adaptado do modelo aprovado na B01", se foi feito a partir dele (`pai`, por quantos passos forem) e o texto é outro (brief 045); senão, "Repetido: modelo já aprovado na B01" |
 | 6 | Repetido, sem aprovado no tipo | Só o da petição de menor id | "A revisar"; nos outros, "Repetido: basta revisar o da B11" |
 | 7 | Próprio do caso | Sim | "A revisar" |
 
@@ -1083,7 +1097,7 @@ Um só ponto de entrada: `python -m fabrica <comando>`. `fabrica/__main__.py` n�
 |---|---|
 | `python -m fabrica fichas --tipo <tipo> [--semente N]` | Sorteia as combinações e grava as bases e os pedidos de ficha do tipo. Na rodada do MVP, recusa começar sem ensaio aprovado em `saida/rodadas.json` e sem as mesmas impressões digitais do ensaio aprovado. Abre a rodada `rNN` seguinte ou usa a aberta e a semente dela. Construído no brief 015 |
 | `python -m fabrica ensaio [--semente N]` | Abre a rodada de ensaio `eNN` seguinte, grava as impressões digitais e uma base e um pedido de ficha por tipo, na combinação do ensaio. Não exige ensaio aprovado. Construído no brief 015 |
-| `python -m fabrica avancar` | Pede a `estado.py` que leve cada peça à próxima etapa possível, coletando as respostas prontas. Pode ser repetido a qualquer momento; retoma de onde parou. Construído no brief 008 |
+| `python -m fabrica avancar` | Pede a `estado.py` que leve cada peça à próxima etapa possível, coletando as respostas prontas. Trabalha em voltas (brief 045): cada peça anda até onde consegue; as que chegam à conferência local são conferidas num lote, com uma vez só do `porteiro`; e as conferidas dão nova volta, até não haver mais o que fazer. As peças do teste dos conferentes têm as próprias voltas e o próprio lote. Dentro de cada peça, a ordem das etapas não muda. Pode ser repetido a qualquer momento; retoma de onde parou. Construído no brief 008 |
 | `python -m fabrica preparar` | Preparação, sem gastar API: valida todos os arquivos de `dados/` pelos modelos de `formatos.py`, monta e grava a estrutura de cada tipo (`saida/preparacao/<tipo>_estrutura.json` e `.md`), sorteia para conferir as combinações de cada tipo com uma semente de prova (`--semente N` troca a semente), mede o trecho da tabela e conta os pares de cada tipo, confere os dispositivos das travas e os nomes reservados (só a contagem), grava `saida/preparacao/resumo.md` e sai com erro se alguma conferência falhar. Construído no brief 011 |
 | `python -m fabrica erros --rodada <rodada>` | Grava as cópias com erro das peças boas da rodada (no ensaio, das três peças, qualquer que seja o veredito) que ainda não as têm, com o gabarito de cada uma, em `saida/erros/`. É retomável e não refaz o que já existe. A cópia por programa (vaga 1) é construída no brief 019; as do Opus, no 021 |
 | `python -m fabrica testar --rodada <rodada>` | Teste dos conferentes, retomável. Recusa começar sem o sorteio das amostras e sem as respostas confirmadas das duas amostras, e diz o que falta. Na primeira chamada fecha o banco (`saida/erros/<rodada>_gabarito.json` e `<rodada>_descartadas.json`, com o resultado das amostras) e registra as peças do teste (`saida/rascunhos/teste_<cópia ou peça>_v1.md`), que o `avancar` leva pela conferência em modo de teste. Antes de todas terminarem, diz quantas faltam; na chamada final grava `saida/relatorios/teste_conferentes.json` (no ensaio, `teste_conferentes_ensaio_<rodada>.json`) com as cinco taxas e a margem de Wilson. Construído no brief 022 |

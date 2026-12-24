@@ -69,7 +69,7 @@ Decisões de escopo, tomadas e fechadas.
 - **Não troca de modelo sozinho quando um modelo recusa**, porque cada medida depende de saber qual modelo respondeu.
 - **Não agenda nada**; toda execução é disparada pelo responsável, porque nada se supõe sobre quando a máquina está ligada.
 - **Não sobe o corte de gasto**, porque US$ 100 é o orçamento do mês; o corte existe só como proteção contra defeito de programa.
-- **Não inicia, para nem descarrega o Ollama**, porque ele é compartilhado com outros projetos da máquina.
+- **Não inicia, para nem reinicia o Ollama**, porque ele é compartilhado com outros projetos da máquina. Da memória, só tira o próprio modelo, ao devolver a vez, quando o `porteiro` manda (brief 045).
 
 ## 3. Decisões fechadas
 
@@ -78,7 +78,7 @@ Decisões de escopo, tomadas e fechadas.
 | Linguagem | Python 3.12, pacote `fabrica`, ponto de entrada `python -m fabrica <comando>` |
 | Banco | Não há. Arquivos JSON e Markdown em `saida/`, com gravação atômica, nada sobrescrito nem apagado |
 | Contratos de dados | Pydantic 2, modelos estritos em `fabrica/comum/formatos.py` (`extra="forbid"` e modo estrito), validados ao gravar e ao ler; os mesmos modelos geram o esquema das respostas estruturadas |
-| Inferência / serviços externos | API da Claude (Opus 5.5, Sonnet 5.5 e Haiku 5.5), uma chamada por vez, em dois passos (gravar pedido, coletar resposta), saída estruturada por `output_config.format`, esforço e teto de saída por tarefa. Modelo local `gemma4:26b-mlx` no Ollama, porta 11434, sempre com `num_ctx` explícito (32.768), consultando o `porteiro` antes de cada carga do modelo. Só três arquivos falam com fora: `api_claude.py`, `modelo_local.py` e `arquivos.py` |
+| Inferência / serviços externos | API da Claude (Opus 5.5, Sonnet 5.5 e Haiku 5.5), uma chamada por vez, em dois passos (gravar pedido, coletar resposta), saída estruturada por `output_config.format`, esforço e teto de saída por tarefa. Modelo local `gemma4:26b-mlx` no Ollama, porta 11434, sempre com `num_ctx` explícito (32.768), sempre com a vez do `porteiro`, pedida uma vez por lote de conferências. Só três arquivos falam com fora: `api_claude.py`, `modelo_local.py` e `arquivos.py`; o quarto é `porteiro_cliente.py`, copiado do porteiro e usado só por `modelo_local.py` |
 | Interface | Linha de comando. `fichas`, `avancar`, `revisar` e `revisar --resumo`, mais um comando por fluxo. Nenhuma porta aberta |
 | Agendamento | Não existe. Toda execução é disparada pelo responsável |
 | Testes, tipagem e lint | `pytest` em `testes/`; `mypy` em `fabrica/`; `ruff` para lint e formatação. Gate único: `scripts/verificar.sh` |
@@ -204,10 +204,10 @@ Se o MVP passar nos critérios, o caminho é o do plano v15, com as correções 
 
 - **Máquina de produção:** não definida. A arquitetura não depende dela. O que a máquina precisa ter: Python 3.12 e acesso à internet para a API da Claude, com a chave da API numa variável de ambiente, nunca no repositório. O Ollama com `gemma4:26b-mlx` e o `porteiro` são desejáveis, não obrigatórios: sem eles, ou com a máquina desligada ou ocupada, a válvula de escape do modelo local decide o destino de cada peça (ARQUITETURA 5.12.4), e o relatório mede quantas peças ficaram sem o conferente local, com a ressalva "sem conferente local estável" acima de 20% das peças de risco médio e alto.
 - **Janela da conferência local:** a que o responsável definir no `config.toml`, de 24 horas ou menos. O plano sugere a noite.
-- **Convivência com o Ollama:** ele pode ser compartilhado com outros projetos. A fábrica consulta o `porteiro` (`porteiro cabe <modelo> --porta 11434 --json`) antes de cada uso, segue a resposta e nunca inicia, para ou descarrega o Ollama.
+- **Convivência com o Ollama:** ele pode ser compartilhado com outros projetos. A fábrica pede a vez ao `porteiro` antes de cada lote de conferências, espera na fila por até 15 minutos, usa o modelo e devolve. Sem a vez, não usa o modelo. Nunca inicia, para ou reinicia o Ollama.
 - **Máquina de desenvolvimento:** a mesma regra. Os testes não chamam a API nem o Ollama, e por isso o gate roda em qualquer máquina com Python 3.12.
 - **Ambiente de construção:** sessões do Claude Code na nuvem, sobre um clone de `sidarta1975/pet_sint`. Ali rodam o gate e a entrega de cada brief. Os testes na máquina do responsável e o ensaio (Fase 12) ficam para quando ele estiver no computador.
-- **Memória:** o MVP não fixa limite, porque não supõe hardware. Quem decide se o modelo local cabe a cada uso é o `porteiro`.
+- **Memória:** o MVP não fixa limite, porque não supõe hardware. Quem decide se o modelo local pode ser usado, a cada lote, é o `porteiro`.
 
 ## 6. Governança de documentos
 
