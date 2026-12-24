@@ -8,16 +8,19 @@
 - Arquivos que pode alterar:
   - `fabrica/conferencia/regras.py`, `dados_reais.py`, `extracao.py`, `local.py`, `checklist.py` e `desempate.py`;
   - `fabrica/comum/normalizacao.py`, `formatos.py` (só a configuração), `modelo_local.py` e `api_claude.py`;
-  - `fabrica/estruturas.py`, `estado.py`, `redacao.py`, `fichas.py`, `erros_plantados.py`, `base.py` e `atualizacao.py`, só nos pontos do G1 e da parte d;
+  - `fabrica/estruturas.py`, `redacao.py`, `fichas.py`, `erros_plantados.py`, `base.py` e `atualizacao.py`, só nos pontos do G1 e da parte d;
+  - `fabrica/estado.py`, nos pontos do G1 e da parte d e na regra das duas respostas fora do formato do conferente local (parte c);
+  - `fabrica/relatorios.py`, só em `conferir_ensaio`: o segundo pedido do conferente local não reprova o ensaio (parte c);
+  - `scripts/medir_modelo_local.py`, só se o programa do 039 deixar de medir certo com as mudanças das partes c a e;
   - `config/config.toml`; todos os arquivos de `instrucoes/`, só o parágrafo da parte d; `instrucoes/conferente_local.md`, `checklist.md` e `base_conferencia.md`, também a correção de `texto_generico` (parte a, item 5); `instrucoes/extracao.md`, também o do G3, e `instrucoes/opus_desempate.md`, também o lugar das respostas dos outros conferentes (parte d);
   - `dados/estruturas/perfis/intermediaria_processo_em_curso.json` e `dados/estruturas/perfis/inicial_juizado_especial_civel.json`, só a lista `pedidos_acessorios_padrao` (parte a, item 3); `dados/conferencia/lista_conferencia.json`, só a pergunta de `texto_generico` (parte a, item 5);
   - os testes desses módulos, `testes/apoio_api.py`, `testes/apoio_config.py` e `testes/dados/comparacao_exemplos.json`;
-  - `docs/ARQUITETURA.md` (§2, §5.12.4, §7.1, §7.2 e Anexos B e D), `docs/PLANO.md` e `LEIA-ME.md` (só o nome do modelo), `docs/roteiros/roteiro_ensaio_2026-11-21.md` (só a seção 1.2) e `ESTADO_ATUAL_pet_sint.md`.
+  - `docs/ARQUITETURA.md` (§2, §5.12.4, §5.12.8, §7.1, §7.2 e Anexos B e D), `docs/PLANO.md` e `LEIA-ME.md` (só o nome do modelo), `docs/roteiros/roteiro_ensaio_2026-11-21.md` (só as seções 1.2 e 4.2) e `ESTADO_ATUAL_pet_sint.md`.
 - Arquivos que não pode tocar: `saida/`, `peticoes_para_aprovar/`, os dados aprovados fora do que está acima, os briefs e relatórios anteriores e qualquer outro repositório.
 - Teste de aceite: os de cada parte, escritos antes do código. Dados falsos, cliente falso, pasta temporária. Nenhum teste lê `saida/`.
 - Critério de conclusão: testes de aceite passando, gate verde, também na cópia só com os arquivos do git, e entrega por `scripts/entregar.sh 042`.
 - Fora do escopo: tudo o que está no 043; mudar limite numérico declarado na ARQUITETURA; mudar as outras perguntas da lista de conferência; mudar o papel do conferente local (parte e, só se a condição ocorrer, por outro brief); rodar ensaio; mexer no Ollama.
-- Decisões do responsável já escritas abaixo: os pedidos acessórios (23/12/2026; parte a, item 3); a divisão em dois briefs, a origem do divisor na medição do 039, a pergunta de `texto_generico` (parte a, item 5) e o que fazer se o `gemma4` reprovar peças boas demais (parte e) (24/12/2026).
+- Decisões do responsável já escritas abaixo: os pedidos acessórios (23/12/2026; parte a, item 3); a divisão em dois briefs, a origem do divisor na medição do 039, a pergunta de `texto_generico` (parte a, item 5) o que fazer se o `gemma4` reprovar peças boas demais (parte e), o destino de duas respostas do conferente local fora do formato (parte c), a pausa do serviço do trf6 no roteiro e a contagem à parte dos erros pegos pelo conferente local (parte e) (24/12/2026).
 - Depende de: 041; integração do `base-032` ao `main`; e, só para a parte e e o divisor do modelo local, 039 medido e a conclusão de viabilidade do Project.
 
 ---
@@ -182,10 +185,34 @@ A pergunta de hoje tem duas metades opostas e não diz qual delas é `passa`. No
 
 - **Onde:** `fabrica/conferencia/local.py`, `EtapaLocal.receber`.
 - **Mudança:** em cada resposta `nao_passa`, o `trecho` é procurado na peça em conferência, com a mesma função e a mesma normalização do G3. Não achado, ou vazio: a resposta inteira é "fora do formato". Na resposta `passa`, o trecho não é conferido.
-- **Depois disso, vale o que já existe em `estado.py`:** a primeira resposta fora do formato gera o segundo pedido; a segunda conta como modelo local indisponível, com a espera da classe de risco. Quando `receber` é chamado com o resultado "indisponível", sem respostas, não há o que conferir.
+- **Depois disso:** a primeira resposta fora do formato gera o segundo pedido, como hoje; a segunda segue a regra do item seguinte. Quando `receber` é chamado com o resultado "indisponível", sem respostas, não há o que conferir.
 - **Instrução:** `conferente_local.md` pede o trecho copiado letra por letra (parte a, item 5).
-- **Risco a olhar antes do ensaio:** nos embargos, duas respostas `nao_passa` sem trecho copiado deixam a peça esperando até 7 dias. O resumo do 039 mostra quantas vezes isso aconteceria. O relatório do 042 repete o número.
-- **Testes de aceite:** `nao_passa` com trecho da peça, inclusive com diferença de maiúsculas, acento ou negrito, passa; `nao_passa` com trecho que não está na peça é fora do formato e gera o segundo pedido; `passa` com trecho que não está na peça passa. Também: a segunda falha vira "indisponível", sem erro.
+- **O que a medição do 039 mostrou:** nenhuma resposta `nao_passa` em 14 chamadas. A conferência do trecho não foi testada com reprovações de verdade; o relatório do 042 repete isso.
+- **Testes de aceite:** `nao_passa` com trecho da peça, inclusive com diferença de maiúsculas, acento ou negrito, passa; `nao_passa` com trecho que não está na peça é fora do formato e gera o segundo pedido; `passa` com trecho que não está na peça passa. Também: a segunda falha segue a regra abaixo, sem erro.
+
+### Duas respostas do conferente local fora do formato (decisão do responsável, 24/12/2026)
+
+- **Onde:** `fabrica/estado.py`, `_coletar_local`; `fabrica/relatorios.py`, `conferir_ensaio`; ARQUITETURA §5.12.4 e §5.12.8; roteiro do ensaio, seção 4.2.
+- **Hoje:** a segunda resposta fora do formato conta como modelo local indisponível, e a peça espera: até 72 horas no risco médio; no alto, sem fim. Esperar não resolve, porque a resposta ruim fica gravada e é relida a cada `avancar`.
+- **Mudança:** vale a regra que já existe para o pedido que não cabe no contexto (§5.12.4), sem espera em nenhuma classe:
+
+| Classe | Destino |
+|---|---|
+| Baixo | segue com o Haiku |
+| Médio | o Opus responde na hora os itens do conferente local |
+| Alto | vale a resposta do Opus nesses itens |
+
+  - A ocorrência é registrada uma vez, com causa própria (`local_fora_do_formato`), e aparece no relatório. Não se mistura com `nao_cabe`, que manda subir o `num_ctx`, nem com `modelo_local`, que conta espera.
+  - O resultado gravado é "indisponível": a peça conta entre as que ficaram sem conferente local (a ressalva dos 20%).
+  - **Isso, sozinho, não reprova o ensaio.** Hoje `conferir_ensaio` reprova por qualquer segundo pedido, inclusive o do conferente local. O dele passa a sair como aviso no fechamento; os da API continuam reprovando.
+  - Vale para toda resposta fora do formato do conferente local: esquema, corte por tamanho, janela cheia (G1), trecho não achado e marca na resposta (parte d).
+- **O que não muda:** Ollama ou porteiro indisponíveis, fora da janela ou com falha continuam na espera de 72 horas e 7 dias.
+- **Testes de aceite:**
+  1. nas três classes, duas respostas fora do formato: a peça chega ao fim no mesmo `avancar`, sem espera, com o resultado "indisponível" e uma ocorrência;
+  2. no médio, o Opus recebe os itens do conferente local; no alto, a resposta final é a dele;
+  3. queda, volta e nova queda do modelo continuam sem zerar a contagem das 72 horas (o teste de hoje simula a volta com respostas ruins e passa a simulá-la com falha de conexão);
+  4. a peça conta em "sem a resposta do modelo local" no relatório;
+  5. ensaio com segundo pedido do conferente local fecha aprovado, com aviso; com segundo pedido da API, reprovado, como hoje.
 
 ## Parte d — Proteção contra instruções escondidas
 
@@ -231,7 +258,13 @@ Com a conclusão:
 
 - `config/config.toml`, seção `[modelo_local]`: `nome`, `etiqueta_completa`, `digest` e `num_ctx` com os valores da conclusão, e o divisor do G1 com o valor medido;
 - `modelo_local.py`: o pedido leva `think: false`. Sem isso, o `gemma4` gasta a saída raciocinando e pode devolver resposta vazia. `keep_alive` continua sem ser enviado;
-- o nome novo em ARQUITETURA, PLANO, LEIA-ME, ESTADO_ATUAL e na seção 1.2 do roteiro do ensaio. No roteiro, também a memória que a medição mostrou e o aviso de que o modelo só cabe com quase nada mais carregado;
+- o nome novo em ARQUITETURA, PLANO, LEIA-ME, ESTADO_ATUAL e na seção 1.2 do roteiro do ensaio;
+- na seção 1.2 do roteiro (decisão do responsável, 24/12/2026), os comandos, para o responsável rodar:
+  - a memória medida: cerca de 22 GB; com o `gemma4:12b-mlx` do trf6 carregado, o porteiro responde "não cabe";
+  - antes do ensaio: pausar o serviço `com.trf6.classificar_continuo` e descarregar o `gemma4:12b-mlx`; no fim, religar o serviço;
+  - o aviso de que o trf6 religa esse serviço sozinho na janela das 4h (`com.trf6.janela_complexo`, todo dia) e quando o Mac reinicia: o ensaio não atravessa a madrugada, e depois de reiniciar pausa-se de novo;
+  - sai a frase que manda esperar sem descarregar modelo;
+- o relatório do ensaio mostra, à parte, quantos erros plantados o conferente local pegou (decisão do responsável, 24/12/2026). O executor confere primeiro: se já mostrar, só registra onde; se não, é pendência, porque o `relatorios.py` só entra aqui em `conferir_ensaio`;
 - os testes que usam `gemma3:27b` como nome de exemplo podem ficar como estão;
 - o executor não baixa, inicia nem descarrega modelo. `porteiro cabe gemma4:26b-mlx --porta 11434` é rodado pelo responsável antes do ensaio.
 
