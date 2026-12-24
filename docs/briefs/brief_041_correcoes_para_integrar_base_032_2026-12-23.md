@@ -11,6 +11,7 @@
 - Critério de conclusão: os testes de aceite passando, gate verde, também numa cópia só com os arquivos do git (`git worktree` em pasta temporária fora do repositório, removida no fim), e entrega por `scripts/entregar.sh 041`. Não integrar: a integração é do responsável.
 - Fora do escopo: os defeitos graves, médios, pequenos e anteriores ao ramo (brief 042); mudar o que os briefs 035 a 038 mandam; rodar comando da fábrica que chame a API ou o modelo local; abrir a página contra `saida/`.
 - Depende de: 040.
+- Decisão do responsável (23/12/2026): as correções 3 e 5 estão confirmadas como escritas abaixo.
 
 ---
 

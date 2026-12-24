@@ -1,21 +1,22 @@
 # Brief 042 — Regras de comparação de forma, defeitos da auditoria e itens G1, G3, G5 e G8
 
 - Fase: correções antes do próximo ensaio, depois da integração do `base-032`.
-- Objetivo: tirar da conferência as reprovações por diferença só de forma vistas no `e01`, corrigir os demais defeitos da auditoria do brief 040 e pôr em prática os itens G1, G3, G5 (só a origem) e G8 (1 e 3) da resposta v2 às propostas de evolução.
+- Objetivo: tirar da conferência as reprovações por diferença só de forma vistas no `e01`, aceitar os dois pedidos acessórios que o responsável decidiu aceitar, corrigir os demais defeitos da auditoria do brief 040 e pôr em prática os itens G1, G3, G5 (só a origem) e G8 (1 e 3) da resposta v2 às propostas de evolução.
 - Quem executa: o Claude Code, a partir do `main` já com o `base-032` integrado, no Mac do responsável.
 - Seções a ler: `docs/docs/doc_040_auditoria_do_ramo_base_032_2026-12-23.md`, seção 2; `docs/ARQUITETURA.md` §2.1, §5.6, §5.12, §7.1 a §7.9 e Anexos A a D; os briefs 035 a 038; `~/github/referencias/propostas/evolucao_projetos/resposta_pet_sint_v2_2026-12-13.md`, §3 (só leitura); `AGENTS_pet_sint.md` §3, §4 e §8.
 - Arquivos que pode criar: o relatório `docs/docs/doc_042_regras_de_comparacao_e_defeitos_da_auditoria_<AAAA-MM-DD>.md`; as instruções da parte b (A22), se o texto não couber nas que existem.
 - Arquivos que pode alterar:
   - `fabrica/conferencia/regras.py`, `dados_reais.py` e `extracao.py`; `fabrica/comum/normalizacao.py`, `formatos.py`, `modelo_local.py`, `api_claude.py` e `arquivos.py`;
   - `fabrica/base.py`, `elementos.py`, `variantes.py`, `atualizacao.py`, `revisao_trechos.py`, `sugestao_elemento.py`, `estruturas.py`, `estado.py`, `relatorios.py`, `__main__.py`, `interface/servidor.py` e `interface/revisao.html`;
-  - `config/config.toml`; `instrucoes/extracao.md` e as instruções das tarefas do A22; `dados/elementos/` (só arquivo novo, pela importação ou pela consolidação da parte c); `dados/estruturas/perfis/` só se o responsável decidir a pendência 1;
+  - `config/config.toml`; `instrucoes/extracao.md` e as instruções das tarefas do A22; `dados/elementos/` (só arquivo novo, pela importação ou pela consolidação da parte c); `dados/estruturas/perfis/intermediaria_processo_em_curso.json` e `dados/estruturas/perfis/inicial_juizado_especial_civel.json`, só a lista `pedidos_acessorios_padrao` (parte a, item 3);
   - os testes desses módulos, `testes/apoio_api.py` e `testes/dados/comparacao_exemplos.json`;
   - `docs/ARQUITETURA.md`, `docs/adr/` (só um ADR novo, se preciso para o A24), `AGENTS_pet_sint.md` (só a frase da parte b, A36), `ESTADO_ATUAL_pet_sint.md` e `CONTEXT_pet_sint.md`.
 - Arquivos que não pode tocar: `saida/`, `peticoes_para_aprovar/`, os dados aprovados fora do que está acima, os briefs e relatórios anteriores e qualquer outro repositório.
 - Teste de aceite: os de cada parte, escritos antes do código. Dados falsos, cliente falso, pasta temporária. Nenhum teste lê `saida/`.
 - Critério de conclusão: testes de aceite passando, gate verde, também na cópia só com os arquivos do git, e entrega por `scripts/entregar.sh 042`.
 - Fora do escopo: oferecer ao redator só exemplo aprovado pelo responsável (G5, item 1); mudar limite numérico declarado na ARQUITETURA; juntar o código repetido (A37); rodar ensaio; mexer no Ollama.
-- Depende de: 041; integração do `base-032` ao `main`; a decisão do responsável sobre os pedidos acessórios (parte a, item 3); e, só na parte e, a conclusão de viabilidade do Project sobre a medição do 039.
+- Decisões do responsável (23/12/2026), já escritas abaixo: os pedidos acessórios (parte a, item 3) e o trecho compartilhado (parte b, T1).
+- Depende de: 041; integração do `base-032` ao `main`; e, só na parte e, a conclusão de viabilidade do Project sobre a medição do 039.
 
 ---
 
@@ -48,33 +49,45 @@ O Anexo D diz que `coerencia_ficha` reprova só por diferença de conteúdo. No 
 
 ### a.2 Pedido faltando e pedido a mais
 
-Critério: a reprovação é certa quando a peça pede algo que a ficha não tem, ou deixa de pedir algo que ela tem; é falsa quando o pedido está na peça e só o nome da natureza mudou.
+Critério: a reprovação é certa quando a peça pede algo que não está na ficha nem nos acessórios padrão do perfil, ou deixa de pedir algo que a ficha tem; é falsa quando o pedido está na peça e só o nome da natureza mudou. Os casos "aceito" reprovaram pela regra em vigor no `e01` e passam pela decisão do responsável de 23/12/2026 (a.3).
 
 | Nº | Peça e versão | Regra | O que a peça diz | Classificação |
 |---|---|---|---|---|
 | 1 | Embargos v1 | a mais: `efeito_modificativo` | pede o reconhecimento do efeito modificativo e a adequação do dispositivo | certa: a ficha só prevê ouvir a parte contrária se houver modificação |
 | 2 | Embargos v2 | `outro` | pede que se reconheça que os embargos interrompem o prazo de outros recursos | certa: pedido que não está na ficha |
 | 3 | Embargos v3 | faltando: `suprir_omissao` | "o acolhimento dos embargos de declaração, para suprir a omissão quanto ao pedido de assistência material", extraído como `acolhimento_embargos` | falsa: o pedido está lá |
-| 4 | Manifestação v1 | a mais: `ciencia` | juntada da manifestação e ciência do aviso negativo | certa pela regra de hoje; ver a.3 |
-| 5 | Manifestação v3 | a mais: `ciencia` | juntada da manifestação e ciência do novo endereço | certa pela regra de hoje; ver a.3 |
+| 4 | Manifestação v1 | a mais: `ciencia` | juntada da manifestação e ciência do aviso negativo | aceito: acessório padrão (a.3) |
+| 5 | Manifestação v3 | a mais: `ciencia` | juntada da manifestação e ciência do novo endereço | aceito: acessório padrão (a.3) |
 | 6 | Inicial v1 | faltando: `danos_materiais` | "restituição das despesas com alimentação", R$ 180,00, extraída como `restituicao_simples` | falsa: é o pedido `pd1` da ficha, com o mesmo valor |
 | 7 | Inicial v1 | a mais: `restituicao_simples` | o mesmo pedido do nº 6 | falsa |
 | 8 | Inicial v2 | faltando: `danos_materiais` | igual ao nº 6 | falsa |
 | 9 | Inicial v2 | a mais: `restituicao_simples` | igual ao nº 7 | falsa |
-| 10 a 12 | Inicial v1, v2 e v3 | a mais: `inversao_onus` | inversão do ônus da prova, art. 6º, VIII, do CDC | certa pela regra de hoje; ver a.3 |
+| 10 a 12 | Inicial v1, v2 e v3 | a mais: `inversao_onus` | inversão do ônus da prova, art. 6º, VIII, do CDC | aceito: acessório padrão (a.3) |
 
-Sete certas e cinco falsas. A manifestação v2 não teve divergência.
+Duas certas (1 e 2), cinco falsas (3 e 6 a 9) e cinco aceitas pela decisão (4, 5 e 10 a 12). A manifestação v2 não teve divergência.
 
 - **Onde:** `fabrica/conferencia/regras.py`, `_pedidos` (270 a 291).
 - **Mudança:** um pedido da ficha conta como presente, e o extraído não conta como "a mais", nestes dois casos, um para um:
   - `danos_materiais` na ficha e `restituicao_simples` na extração, quando o texto do pedido extraído traz o valor que a ficha dá a esse pedido. `restituicao_em_dobro` não entra: é outro pedido;
   - `suprir_omissao`, `eliminar_contradicao`, `esclarecer_obscuridade` ou `corrigir_erro_material` na ficha e `acolhimento_embargos` na extração, quando o texto do pedido extraído fala do mesmo defeito (omissão, contradição, obscuridade ou erro material).
-- **Testes de aceite:** os casos 3 e 6 a 9 passam; os casos 1 e 2 continuam reprovando. Reprovam também: restituição com valor diferente; restituição em dobro; "acolhimento dos embargos" sem dizer o defeito; "acolhimento para sanar contradição" quando a ficha traz omissão; dois pedidos na ficha e um só na peça. Os testes de `pedido_incompativel_com_rito` continuam passando.
+- **Testes de aceite:** os casos 3 e 6 a 9 passam por esta mudança, e os casos 4, 5 e 10 a 12, pela de a.3; os casos 1 e 2 continuam reprovando. Reprovam também: restituição com valor diferente; restituição em dobro; "acolhimento dos embargos" sem dizer o defeito; "acolhimento para sanar contradição" quando a ficha traz omissão; dois pedidos na ficha e um só na peça. Os testes de `pedido_incompativel_com_rito` continuam passando.
 - O Anexo D da ARQUITETURA ganha as duas equivalências e as formas de a.1.
 
-### a.3 Decisão do responsável antes de executar
+### a.3 Pedidos acessórios: decisão do responsável (23/12/2026)
 
-`ciencia` e `inversao_onus` não estão na ficha nem nos `pedidos_acessorios_padrao` do perfil, e o redator os escreveu em cinco das seis peças. Opções, para cada um: entrar nos acessórios padrão do perfil; entrar na ficha; ou continuar reprovando. Sem resposta, o executor não muda nada nesse ponto e registra a pendência.
+O redator escreveu `ciencia` em duas das três versões da manifestação e `inversao_onus` nas três da inicial, sem que estivessem na ficha nem nos `pedidos_acessorios_padrao` do perfil. O responsável decidiu aceitar os dois como acessórios padrão.
+
+- **Mudança, só nos dados:**
+  - `ciencia` entra em `pedidos_acessorios_padrao` de `dados/estruturas/perfis/intermediaria_processo_em_curso.json`, o perfil da manifestação sobre aviso de recebimento negativo, hoje com a lista vazia;
+  - `inversao_onus` entra em `pedidos_acessorios_padrao` de `dados/estruturas/perfis/inicial_juizado_especial_civel.json`, ao lado de `citacao_reu` e `producao_provas`.
+- **O que não muda:** a regra de `_pedidos`; o perfil dos embargos; as fichas. Acessório padrão pode aparecer ou faltar sem reprovar, mas, se estiver entre os pedidos da ficha, a falta dele continua reprovando.
+- A lista de acessórios também vai na estrutura mandada ao redator, que passa a ver os dois nomes. O Anexo D da ARQUITETURA cita os acessórios novos.
+- **Testes de aceite**, com os perfis lidos de `dados/`:
+  1. manifestação com `ciencia` a mais passa (casos 4 e 5), e inicial com `inversao_onus` a mais passa (casos 10 a 12);
+  2. `ciencia` ou `inversao_onus` na ficha e ausente da peça reprova como "pedido faltando";
+  3. outro pedido a mais (por exemplo, `restituicao_em_dobro` na inicial) e pedido `outro` continuam reprovando nos dois tipos;
+  4. o perfil dos embargos continua só com `acolhimento_embargos` e `intimacao_parte_contraria`;
+  5. em `testes/dados/comparacao_exemplos.json`, a lista `pedidos_acessorios_padrao` da base ganha `inversao_onus`, e o exemplo `pedidos_07` passa de "reprova" para "passa", com a nota ajustada.
 
 ### a.4 Nomes falsos do detector de dado real
 
@@ -91,7 +104,7 @@ Fora das três regras, a inicial v3 também reprovou por `numero_processo`: a pe
 
 ## Parte b — Defeitos da auditoria
 
-Os números são os do relatório do 040. A40 (pedido gravado devolvido sem comparar) é resolvido pelas correções de A16 e A25: `gravar_pedido` não muda de comportamento, e quem chama passa a tratar o pedido antigo.
+Os números são os do relatório do 040; T1 é a decisão do responsável sobre o trecho compartilhado. A40 (pedido gravado devolvido sem comparar) é resolvido pelas correções de A16 e A25: `gravar_pedido` não muda de comportamento, e quem chama passa a tratar o pedido antigo.
 
 ### Graves
 
@@ -135,9 +148,25 @@ Os números são os do relatório do 040. A40 (pedido gravado devolvido sem comp
 - **A41:** as seis chaves sem uso ficam no `config.toml`, porque documentam escolhas declaradas, com um comentário dizendo que o código não as lê.
 - **A39:** resolvido na parte c, G1.
 
-### Fica de fora, à espera do responsável
+### T1. Trecho compartilhado: decisão do responsável (23/12/2026)
 
-Trecho aprovado que sai do banco quando só a cópia dele, em outra petição, é trocada (pendência 2 do relatório do 040).
+Era a pendência 2 do relatório do 040. Uma petição pode usar sem mudança um trecho do banco que veio de outra; as duas guardam o mesmo exemplo.
+
+- **Onde:** `fabrica/elementos.py`, `Banco.historicos` e `Historico.oferecido` (o campo `substituido`, vindo do evento `atualizado_por_correcao`); `fabrica/atualizacao.py`, `_um_trecho`, que grava o evento, e `peticoes`, que lista as petições aprovadas.
+- **Hoje:** quando o agente troca o trecho em uma petição, o evento tira o exemplo do banco para todas, mesmo que a petição de origem ainda o use e o responsável o tenha aprovado.
+- **Regra:** trecho aprovado pelo responsável só sai do banco por troca quando nenhuma petição aprovada o usa mais.
+  - "Usa" quer dizer: o trecho está na versão mais nova de uma petição aprovada pela conferência, de qualquer rodada. Petição reprovada inteira pelo responsável (`base --reprovar`) não conta.
+  - Reprovação pelo responsável e erro achado pela regra de uma correção continuam tirando o trecho, mesmo em uso.
+  - Trecho que o responsável não aprovou continua saindo na primeira troca, como hoje.
+  - A frase da correção 3 do 041, "trecho que já saiu por troca não volta", passa a valer para o trecho que saiu por esta regra.
+  - O evento `atualizado_por_correcao` continua sendo gravado. Nenhum evento antigo é reescrito: a regra é aplicada na leitura e vale também para as trocas já feitas.
+- **Testes de aceite**, com o C11 da B01 usado sem mudança pela B03:
+  1. aprovado pelo responsável e trocado pelo agente só na B03: continua oferecido por `escolher` e vai ao pedido de redação como "modelo aprovado pelo responsável";
+  2. trocado depois também na B01: sai do banco;
+  3. trocado só na B03 e reprovado pelo responsável na B01: sai do banco;
+  4. trocado só na B03 e com erro achado pela regra de uma correção: sai do banco;
+  5. não aprovado pelo responsável e trocado só na B03: sai do banco, como hoje;
+  6. aprovado, trocado na B03, e a B01 reprovada inteira: sai do banco.
 
 ## Parte c — G1, G3 e G8
 
