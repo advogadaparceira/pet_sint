@@ -1525,6 +1525,28 @@ class MapaTipos(Modelo):
     tipos: list[MapaTipo]
 
 
+class GruposDeLeitura(Modelo):
+    """`dados/elementos/grupos_de_leitura.json` (brief 044): o que o responsável precisa
+    ler em cada petição. Código fora das listas é próprio do caso."""
+
+    versao: str
+    origem: str
+    formal: list[CodigoElemento]
+    repetido: list[CodigoElemento]
+    proprio: list[CodigoElemento]
+
+    @model_validator(mode="after")
+    def _um_grupo_por_codigo(self) -> GruposDeLeitura:
+        grupos: dict[str, list[str]] = {}
+        for grupo in ("formal", "repetido", "proprio"):
+            for codigo in dict.fromkeys(getattr(self, grupo)):
+                grupos.setdefault(codigo, []).append(grupo)
+        em_dois = [f"{c} ({' e '.join(g)})" for c, g in grupos.items() if len(g) > 1]
+        if em_dois:
+            raise ValueError(f"código em mais de um grupo de leitura: {', '.join(em_dois)}")
+        return self
+
+
 class ExemploElemento(Modelo):
     """`saida/banco_exemplos/exemplos/<codigo>/<id>.json`, gravado uma vez."""
 

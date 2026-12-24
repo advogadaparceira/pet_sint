@@ -42,7 +42,7 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from fabrica import atualizacao, elementos, variantes
+from fabrica import atualizacao, elementos, pendencia, variantes
 from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -807,7 +807,7 @@ def preparar(rodada: str, servicos: Servicos) -> Preparo:
         texto = _formulario_da_versao(arquivos, rodada, ficha, lista, catalogo, aplicadas)
         if _gravar(pasta / nome_do_formulario(ficha.id), texto):
             novos += 1
-    _leia_me(rodada, fichas, pasta, abertas)
+    _leia_me(arquivos, rodada, fichas, pasta, abertas)
     return Preparo(pasta=pasta, peticoes=len(fichas), formularios_novos=novos)
 
 
@@ -1192,17 +1192,8 @@ def _guardar_copia(caminho: Path, quando: datetime.datetime) -> Path | None:
     return destino
 
 
-def _revisados(pasta: Path, caso: str) -> tuple[int, int]:
-    caminho = pasta / nome_do_formulario(caso)
-    if not caminho.exists():
-        return 0, 0
-    texto = caminho.read_text(encoding="utf-8")
-    total = sum(bool(_BLOCO.match(linha)) for linha in texto.split("\n"))
-    lidas, _ = ler_formulario(texto, caminho.name)
-    return sum(d.decisao is not None for d in lidas), total
-
-
 def _leia_me(
+    arquivos: Arquivos,
     rodada: str,
     fichas: Sequence[FichaEscolha],
     pasta: Path,
@@ -1210,9 +1201,9 @@ def _leia_me(
 ) -> None:
     linhas = [f"# Petições para aprovar — rodada {rodada}", "", "## Petições", ""]
     a_refazer: list[str] = []
+    situacoes = pendencia.situacoes(arquivos)  # brief 044: o mesmo número da página
     for ficha in fichas:
         nome = nome_da_peticao(ficha)
-        feitos, total = _revisados(pasta, ficha.id)
         if (rodada, ficha.id) in abertas:
             arquivo = f"{A_REFAZER}/{nome}"
             a_refazer.append(f"- `{arquivo}`: viola {', '.join(abertas[(rodada, ficha.id)])}")
@@ -1220,7 +1211,7 @@ def _leia_me(
             arquivo = nome
         linhas.append(
             f"- `{arquivo}` — tipo: {ficha.rotulo}; matéria: {ficha.materia}; "
-            f"tese: {ficha.tese}; trechos revisados: {feitos} de {total}"
+            f"tese: {ficha.tese}; a revisar: {pendencia.a_revisar(situacoes, rodada, ficha.id)}"
         )
     linhas += ["", "## A refazer", "", *(a_refazer or ["- nenhuma"]), ""]
     linhas += [
@@ -1851,7 +1842,7 @@ def aplicar(
         fichas = _aprovadas(arquivos, outra)
         pasta_outra = pasta_de_aprovacao(arquivos, outra)
         if fichas and pasta_outra.is_dir():
-            _leia_me(outra, fichas, pasta_outra, abertas)
+            _leia_me(arquivos, outra, fichas, pasta_outra, abertas)
     resultado = _resultado_desde(inicio, servicos)
     resultado.avisos = avisos
     resultado.a_refazer = abertas

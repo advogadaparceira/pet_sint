@@ -130,7 +130,8 @@ def test_pasta_de_aprovacao_gravada(amb: Ambiente) -> None:
     caso = base.ler_casos(amb.arquivos)[0]
     assert f"`{NOME_B01}`" in leia_me
     assert caso.tese in leia_me and caso.materia in leia_me
-    assert "trechos revisados: 0 de 9" in leia_me
+    # Brief 044: os três próprios do caso e os dois repetidos, sem os quatro formais.
+    assert "; a revisar: 5\n" in leia_me
     assert "uv run python -m fabrica revisao --aplicar --rodada b01" in leia_me
     assert "uv run python -m fabrica base --rodada b02 --refazer" in leia_me
 
@@ -141,7 +142,7 @@ def test_pasta_de_aprovacao_gravada(amb: Ambiente) -> None:
 def test_preparar_rodada_existente_sem_sobrescrever_formulario(amb: Ambiente) -> None:
     amb.rodar(["B01"])
     pasta = _pasta(amb)
-    _decidir(amb, "B01", {1: ("aprovo", "")})
+    _decidir(amb, "B01", {4: ("aprovo", "")})
     preenchido = (pasta / "B01_revisao.md").read_text("utf-8")
     (pasta / NOME_B01).unlink()
     (pasta / "LEIA-ME.md").unlink()
@@ -151,7 +152,7 @@ def test_preparar_rodada_existente_sem_sobrescrever_formulario(amb: Ambiente) ->
     assert len(amb.api.enviados) == enviados  # sem API
     assert (pasta / "B01_revisao.md").read_text("utf-8") == preenchido
     assert (pasta / NOME_B01).is_file()
-    assert "trechos revisados: 1 de 9" in (pasta / "LEIA-ME.md").read_text("utf-8")
+    assert "; a revisar: 4\n" in (pasta / "LEIA-ME.md").read_text("utf-8")
     assert principal.executar(["revisao", "--preparar", "--rodada", "b09"], amb.servicos) == 2
 
 

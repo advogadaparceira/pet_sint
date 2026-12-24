@@ -282,7 +282,7 @@ function situacaoDoTrecho(t) {
   if (t.decisao === "aprovo") return ["Aprovado", "aprovado"];
   if (t.decisao === "reprovo") return ["Reprovado", "reprovado"];
   if (t.atualizado) return ["Atualizado pelo agente", "atualizado"];
-  return ["A revisar", ""];
+  return [t.rotulo, ""];  // brief 044: a pendência, ou por que não precisa ler
 }
 const ACOES_DO_TRECHO = { "": ["aprovar", "reprovar"], aprovo: ["reprovar", "desfazer"], reprovo: ["aprovar", "desfazer"] };
 const ACOES_DA_SUGESTAO = { pendente: ["aprovar", "recusar"], aprovada: ["recusar", "desfazer"], recusada: ["aprovar", "desfazer"] };
@@ -513,7 +513,7 @@ function botao(classe, visivel, acao, texto) {
 
 function passa(t) {
   switch (estado.filtro) {
-    case "revisar": return t.decisao === null;
+    case "revisar": return t.pendente;  // brief 044
     case "aprovados": return t.decisao === "aprovo";
     case "reprovados": return t.decisao === "reprovo";
     case "atualizados": return t.atualizado;
@@ -531,12 +531,12 @@ function desenharCabecalho() {
   } else {
     titulo.append(estado.rodada || "");
   }
-  const total = estado.peticoes.reduce((s, p) => s + p.total, 0);
+  const pend = estado.peticoes.reduce((s, p) => s + p.a_revisar, 0);  // brief 044
   const aprov = estado.peticoes.reduce((s, p) => s + p.aprovados, 0);
   const reprov = estado.peticoes.reduce((s, p) => s + p.reprovados, 0);
   document.getElementById("n-aprov").textContent = aprov + " aprovados";
   document.getElementById("n-reprov").textContent = reprov + " reprovados";
-  document.getElementById("n-pend").textContent = (total - aprov - reprov) + " a revisar";
+  document.getElementById("n-pend").textContent = pend + " a revisar";
   document.getElementById("resumo").textContent = aprov + " trechos viram modelo · " + reprov + " reprovados viram correção · o agente atualiza as petições parecidas";
 }
 
@@ -545,7 +545,7 @@ function desenharPeticoes() {
     el("button", { type: "button", class: "peticao" + (p.id === estado.atual ? " ativa" : ""), onclick: async () => { estado.atual = p.id; await carregarPeticao(); window.scrollTo(0, 0); } },
       el("span", { class: "nome" }, p.id + " · " + p.rotulo),
       el("span", { class: "materia" }, p.materia),
-      el("span", { class: "progresso" }, p.revisados + " de " + p.total + " trechos revisados" + (p.atualizados ? " · " + p.atualizados + " atualizado(s) pelo agente" : "")),
+      el("span", { class: "progresso" }, (p.a_revisar ? p.a_revisar + " a revisar" : "Nada a revisar") + (p.atualizados ? " · " + p.atualizados + " atualizado(s) pelo agente" : "")),
       p.sugestoes ? el("span", { class: "progresso", style: "color: #9A4A0B; font-weight: 600" }, p.sugestoes + " sugestão(ões) de elemento a validar") : null)));
 }
 

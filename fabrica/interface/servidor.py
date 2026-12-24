@@ -28,7 +28,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from fabrica import atualizacao, elementos, revisao_trechos, sugestao_elemento, variantes
+from fabrica import (
+    atualizacao,
+    elementos,
+    pendencia,
+    revisao_trechos,
+    sugestao_elemento,
+    variantes,
+)
 from fabrica.comum.arquivos import ErroArquivo
 from fabrica.comum.formatos import AtualizacaoTrecho, FichaEscolha
 from fabrica.estado import Servicos, passou_do_alerta
@@ -234,6 +241,7 @@ def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
         if s.situacao == "pendente":
             for chave in dict.fromkeys((t.rodada, t.caso) for t in s.trechos):
                 pendentes[chave] = pendentes.get(chave, 0) + 1
+    situacoes = pendencia.situacoes(estado.servicos.arquivos)  # brief 044
     lista = []
     for caso, caminho in _formularios(estado, rodada):
         ficha = _ficha(estado, rodada, caso)
@@ -245,6 +253,7 @@ def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "tipo": ficha.tipo if ficha else "",
                 "materia": ficha.materia.replace("_", " ") if ficha else "",
                 **_contagem(trechos),
+                "a_revisar": pendencia.a_revisar(situacoes, rodada, caso),
                 "atualizados": sum(revisao_trechos.ATUALIZADO in t.titulo for t in trechos),
                 "sugestoes": pendentes.get((rodada, caso), 0),  # brief 037
             }
@@ -275,6 +284,7 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     banco = elementos.Banco(arquivos)
     todas = variantes.todas(arquivos)  # brief 038
     nenhuma = banco.nenhuma_variante()  # brief 043
+    situacoes = pendencia.situacoes(arquivos)  # brief 044
     trechos = []
     for t in _trechos_do_formulario(caminho):
         o = origens.get(t.trecho)
@@ -293,6 +303,7 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "versao": o.numero,
             }
         p = pendentes.get(t.trecho)
+        situacao = situacoes[(rodada, caso, t.numero)]
         codigo = banco.codigo_de(t.trecho)
         variante = variantes.que_existe(todas, codigo, banco.variante_de(t.trecho))
         trechos.append(
@@ -318,6 +329,8 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "atualizado": revisao_trechos.ATUALIZADO in t.titulo,
                 "troca": troca,
                 "a_revisar": {"origem": p.origem, "motivo": p.motivo} if p else None,
+                "pendente": situacao.pendente,
+                "rotulo": situacao.rotulo,
             }
         )
     return {
@@ -338,6 +351,7 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     banco = elementos.Banco(arquivos)
     codigo = banco.codigo_de(trecho)
     do_elemento = variantes.todas(arquivos).get(codigo, [])  # brief 038
+    situacoes = pendencia.situacoes(arquivos)  # brief 044
     lista = []
     for rodada in _rodadas(estado):
         for caso, caminho in _formularios(estado, rodada):
@@ -357,6 +371,8 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                             "versao": t.versao,
                             "erro": t.erro,
                             "igual": t.trecho == trecho,
+                            "pendente": situacoes[(rodada, caso, t.numero)].pendente,
+                            "rotulo": situacoes[(rodada, caso, t.numero)].rotulo,
                             "variante": variantes.que_existe(
                                 {codigo: do_elemento}, codigo, banco.variante_de(t.trecho)
                             ),

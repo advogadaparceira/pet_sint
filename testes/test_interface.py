@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import socket
 import threading
 import time
@@ -21,7 +22,8 @@ from fabrica import __main__ as principal
 from fabrica import revisao_trechos
 from fabrica.interface import servidor
 from testes.test_api_claude import erro_rede
-from testes.test_base import RODADA, Ambiente
+from testes.test_base import RODADA, Ambiente, texto
+from testes.test_pendencia import EMBARGOS, Mesa
 
 C11_B01 = f"C11_{RODADA}_B01_4"
 
@@ -723,3 +725,176 @@ def test_pagina_diz_o_que_a_estimativa_conta(pagina: Pagina) -> None:
     assert "e.chamadas" in aplicar
     for frase in ("segundo pedido", "maior alcance possível", "uma conferência"):
         assert frase in aplicar
+
+
+# Brief 044: os números mostram o trabalho pendente --------------------------
+
+
+@pytest.fixture
+def mesa(amb: Ambiente) -> Mesa:
+    return Mesa(amb)
+
+
+@pytest.fixture
+def da_mesa(amb: Ambiente) -> Iterator[Pagina]:
+    aberta = Pagina(amb)
+    yield aberta
+    aberta.fechar()
+
+
+IDS_DA_PAGINA = [
+    *("titulo", "n-aprov", "n-reprov", "n-pend", "peticoes", "nome-peticao", "sub-peticao"),
+    *("filtro", "trechos", "parecidos", "correcoes", "cobertura", "resumo", "aplicar", "janela"),
+]
+
+
+def _numeros(pagina: Pagina, rodada: str = RODADA) -> dict[str, int]:
+    """O "a revisar" de cada petição da lista, de uma resposta só."""
+    lista = pagina.get(f"/api/peticoes?rodada={rodada}")["peticoes"]
+    return {p["id"]: p["a_revisar"] for p in lista}
+
+
+def _no_filtro(pagina: Pagina, caso: str, rodada: str = RODADA) -> list[str]:
+    """Os trechos do filtro "A revisar"."""
+    trechos = pagina.get(f"/api/peticao?rodada={rodada}&id={caso}")["trechos"]
+    return [t["trecho"] for t in trechos if t["pendente"]]
+
+
+def _nove_iguais(mesa: Mesa) -> None:
+    for n in range(1, 10):
+        mesa.peticao(f"B{n:02d}", ("C12", "A mesma tese."), ("C11", f"Os fatos do caso {n}."))
+
+
+def test_aprovar_um_trecho_baixa_o_numero_nas_nove(mesa: Mesa, da_mesa: Pagina) -> None:
+    _nove_iguais(mesa)
+    assert _numeros(da_mesa) == {f"B{n:02d}": 2 for n in range(1, 10)}
+    c12 = f"C12_{RODADA}_B01_1"
+    assert da_mesa.post("/api/decisao", _decisao(trecho=c12, decisao="aprovo"))[0] == 200
+    assert _numeros(da_mesa) == {f"B{n:02d}": 1 for n in range(1, 10)}
+    primeira = da_mesa.get(f"/api/peticoes?rodada={RODADA}")["peticoes"][0]
+    assert (primeira["aprovados"], primeira["reprovados"]) == (1, 0)
+    outras = da_mesa.get(f"/api/peticoes?rodada={RODADA}")["peticoes"][1:]
+    assert all((p["aprovados"], p["reprovados"]) == (0, 0) for p in outras)
+    # No cartão e no quadro das outras petições, o mesmo rótulo.
+    na_b05 = da_mesa.get(f"/api/peticao?rodada={RODADA}&id=B05")["trechos"][0]
+    assert (na_b05["pendente"], na_b05["rotulo"]) == (False, "Já validado na B01")
+    assert na_b05["decisao"] is None
+    parecidos = da_mesa.get(f"/api/parecidos?trecho={c12}")["trechos"]
+    assert [t["rotulo"] for t in parecidos] == ["Aprovado"] + ["Já validado na B01"] * 8
+    assert not any(t["pendente"] for t in parecidos)
+    # Desfeita, os números voltam ao que eram.
+    assert da_mesa.post("/api/decisao", _decisao(trecho=c12, decisao=""))[0] == 200
+    assert _numeros(da_mesa) == {f"B{n:02d}": 2 for n in range(1, 10)}
+
+
+def test_numeros_mudam_depois_de_aplicar(amb: Ambiente) -> None:
+    """O formal atualizado pelo agente não conta; o próprio atualizado conta."""
+    amb.rodar(["B01", "B03"])
+    pagina = Pagina(amb)
+    try:
+        # B01 e B03 têm os mesmos textos: tudo aprovado na B01 sai da conta na B03.
+        for t in _trechos(pagina):
+            pagina.post("/api/decisao", _decisao(trecho=t["trecho"], decisao="aprovo"))
+        assert _numeros(pagina) == {"B01": 0, "B03": 0}
+        for numero, codigo in ((2, "C03"), (4, "C11")):
+            corpo = _decisao(
+                trecho=f"{codigo}_{RODADA}_B01_{numero}", motivo=f"Falta algo em {codigo}."
+            )
+            assert pagina.post("/api/decisao", corpo)[0] == 200
+        assert _numeros(pagina) == {"B01": 0, "B03": 1}
+        for novo in ("[NOME DA PARTE AUTORA], pessoa física.", "Fatos novos, com a data."):
+            amb.api.atualizacoes.append(
+                texto({"decisao": "atualiza", "trecho_novo": novo, "justificativa": "Faltava."})
+            )
+        assert pagina.aplicar()[0] == 200
+        assert pagina.esperar()["resultado"]["atualizados"] == 2
+        assert _numeros(pagina) == {"B01": 0, "B03": 1}
+        trechos = pagina.get(f"/api/peticao?rodada={RODADA}&id=B03")["trechos"]
+        mudados = {t["codigo"]: t for t in trechos if t["atualizado"]}
+        assert {c: t["pendente"] for c, t in mudados.items()} == {"C03": False, "C11": True}
+        c11 = mudados["C11"]["trecho"]
+        assert _no_filtro(pagina, "B03") == [c11]
+        leia_me = amb.raiz / "peticoes_para_aprovar" / RODADA / "LEIA-ME.md"
+        linhas = [li for li in leia_me.read_text("utf-8").split("\n") if "; a revisar: " in li]
+        assert [li.rsplit(": ", 1)[1] for li in linhas] == ["0", "1"]
+        assert pagina.post("/api/decisao", _decisao(id="B03", trecho=c11, decisao="aprovo"))[0] == (
+            200
+        )
+        assert _numeros(pagina) == {"B01": 0, "B03": 0}
+    finally:
+        pagina.fechar()
+
+
+def _mesa_variada(mesa: Mesa) -> None:
+    mesa.peticao("B01", ("C01", "Ao juízo."), ("C11", "Fatos um."), ("C15", "Provas um."))
+    mesa.peticao("B02", ("C01", "Ao juízo."), ("C11", "Fatos dois."), ("C15", "Provas dois."))
+    mesa.peticao("B11", ("H02", "Prazo um."), ("H12", "Vício um."), tipo=EMBARGOS)
+    mesa.peticao("B12", ("H02", "Prazo dois."), ("sem_codigo", "Solto."), tipo=EMBARGOS)
+
+
+def test_o_numero_do_alto_e_a_soma_da_lista_e_do_filtro(mesa: Mesa, da_mesa: Pagina) -> None:
+    _mesa_variada(mesa)
+    numeros = _numeros(da_mesa)
+    assert numeros == {"B01": 2, "B02": 1, "B11": 2, "B12": 1}
+    assert {caso: len(_no_filtro(da_mesa, caso)) for caso in numeros} == numeros
+    assert _no_filtro(da_mesa, "B02") == [f"C11_{RODADA}_B02_2"]
+    html = da_mesa.get("/")
+    # O alto soma os números da lista; o filtro mostra os mesmos trechos.
+    assert "const pend = estado.peticoes.reduce((s, p) => s + p.a_revisar, 0);" in html
+    assert 'getElementById("n-pend").textContent = pend + " a revisar";' in html
+    assert 'case "revisar": return t.pendente;' in html
+    assert '(p.a_revisar ? p.a_revisar + " a revisar" : "Nada a revisar")' in html
+    assert "trechos revisados" not in html
+
+
+def test_os_numeros_sao_refeitos_sem_recarregar_a_pagina(pagina: Pagina) -> None:
+    """Depois de decidir, de validar sugestão e no fim de "Aplicar revisão", a página pede
+    de novo a lista inteira de petições."""
+    html = pagina.get("/")
+    assert "/api/peticoes?rodada=" in _funcao(html, "recarregar")
+    assert "await recarregar();" in _funcao(html, "salvarAgora")
+    assert "await recarregar();" in _funcao(html, "validarSugestao")
+    assert "await carregarTudo();" in _funcao(html, "acompanhar")
+    assert "await carregarRodada();" in _funcao(html, "carregarTudo")
+    assert "/api/peticoes?rodada=" in _funcao(html, "carregarRodada")
+
+
+def test_percorrer_a_pagina_nao_muda_nenhum_arquivo(
+    amb: Ambiente, mesa: Mesa, da_mesa: Pagina
+) -> None:
+    _mesa_variada(mesa)
+    mesa.decidir(f"C15_{RODADA}_B01_3", "aprovo")
+
+    def tudo() -> dict[str, bytes]:
+        pastas = (amb.raiz / "saida", amb.raiz / "peticoes_para_aprovar")
+        return {str(c): c.read_bytes() for p in pastas for c in p.rglob("*") if c.is_file()}
+
+    antes = tudo()
+    da_mesa.get("/")
+    da_mesa.get("/api/rodadas")
+    for caso in _numeros(da_mesa):
+        for t in da_mesa.get(f"/api/peticao?rodada={RODADA}&id={caso}")["trechos"]:
+            da_mesa.get(f"/api/parecidos?trecho={t['trecho']}")
+    assert tudo() == antes
+    assert mesa.banco.eventos() == []
+
+
+def test_a_estrutura_da_pagina_e_a_mesma(pagina: Pagina) -> None:
+    html = pagina.get("/")
+    opcoes = html.split("const opcoes = [", 1)[1].split("];", 1)[0]
+    assert re.findall(r'\["(\w+)", "([^"(]+)', opcoes) == [
+        ("todos", "Todos"),
+        ("revisar", "A revisar"),
+        ("aprovados", "Aprovados"),
+        ("reprovados", "Reprovados"),
+        ("atualizados", "Atualizados pelo agente"),
+        ("sugestoes", "Sugestões de elemento "),
+        ("variantes", "Variantes a validar "),
+    ]
+    corpo = html.split("<body>", 1)[1].split("<script", 1)[0]
+    assert re.findall(r'id="([^"]+)"', corpo) == IDS_DA_PAGINA
+    cartao = html.split("function cartao(", 1)[1].split("\n}", 1)[0]
+    assert re.findall(r'botao\("([^"]+)", acoes', cartao) == ["desfazer", "bt a", "bt r"]
+    # O agente continua com o rótulo dele; os outros sem decisão dizem a pendência.
+    situacao = html.split("function situacaoDoTrecho(", 1)[1].split("\n}", 1)[0]
+    assert situacao.index("t.atualizado") < situacao.index("return [t.rotulo")
