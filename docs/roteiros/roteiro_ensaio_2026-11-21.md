@@ -60,7 +60,7 @@ O resultado deve ser "1231 passed" ou mais, e nenhuma falha.
 
 ### 1.2 Conferir o modelo local, antes de qualquer comando que gaste
 
-O `gemma4:26b-mlx` ocupa cerca de 22 GB. Com o `gemma4:12b-mlx` do trf6 na memória, o porteiro responde "não cabe". Por isso, a leitura contínua do trf6 fica pausada durante o ensaio e volta no fim.
+O `gemma4:26b-mlx` ocupa até 33 GiB de memória. Com o `gemma4:12b-mlx` do trf6 na memória, o porteiro responde "não cabe". Por isso, a leitura contínua do trf6 fica pausada durante o ensaio e volta no fim.
 
 **Antes do ensaio,** com o aplicativo Ollama (Ollama.app) aberto:
 
@@ -182,9 +182,9 @@ Esse comando junta num arquivo só, `ensaio_e01.zip`, o registro do ensaio, os r
 
 Depois, avise na conversa do projeto. A leitura do resultado diz:
 - se o ensaio passou;
-- o tamanho de contexto do modelo local decidido (16.384 ou 32.768);
+- se todos os pedidos couberam na janela do modelo local, que é de 32.768 (não há valor a decidir);
 - os tokens reais de cada tarefa;
 - o custo;
 - o que os cartões apontaram.
 
-**Se reprovar só por contexto do modelo local**, o valor sobe para 32.768 no `config.toml` e se faz um ensaio novo (`e02`) por este mesmo roteiro. **Se reprovar por defeito de código, instrução ou dado**, o conserto vira um brief novo, e depois vem o ensaio novo.
+A janela do modelo local já é de 32.768 e não sobe: um pedido que não caiba segue a regra da ARQUITETURA 5.12.4 e não reprova o ensaio. **Se reprovar por defeito de código, instrução ou dado**, o conserto vira um brief novo, e depois vem o ensaio novo.

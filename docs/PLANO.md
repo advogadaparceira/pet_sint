@@ -54,7 +54,6 @@ Decisões de escopo, tomadas e fechadas.
 - **Não cita acórdãos, não usa petições-modelo nem notícias**, porque o MVP testa a conferência, e cada fonte nova é mais uma coisa a conferir. Acórdãos e referências entram na onda 2.
 - **Não faz auditoria cega de peças aprovadas**, porque a leitura do responsável já cobre as 30 primeiras versões. Entra no piloto.
 - **Não atualiza a tabela de normas toda semana**, porque o MVP dura pouco e cada dispositivo tem fonte e data da conferência. Entra na onda 1.
-- **Não usa um segundo conferente local**, porque um basta para medir o caminho; o `qwen3:30b` *instruct* entra no piloto como segundo candidato.
 - **Não testa erro sutil de tese** (tese equivocada mas plausível), porque os 3 tipos do MVP quase não dão espaço a ele. Fica para o piloto.
 - **Não mede os erros naturais da fábrica com erros plantados**; eles só aparecem na leitura do responsável das 30 primeiras versões.
 - **Não decide por tipo de erro**, porque com cerca de 10 cópias por tipo a tabela por tipo é diagnóstico qualitativo. A decisão usa só os números do conjunto.
@@ -79,7 +78,7 @@ Decisões de escopo, tomadas e fechadas.
 | Linguagem | Python 3.12, pacote `fabrica`, ponto de entrada `python -m fabrica <comando>` |
 | Banco | Não há. Arquivos JSON e Markdown em `saida/`, com gravação atômica, nada sobrescrito nem apagado |
 | Contratos de dados | Pydantic 2, modelos estritos em `fabrica/comum/formatos.py` (`extra="forbid"` e modo estrito), validados ao gravar e ao ler; os mesmos modelos geram o esquema das respostas estruturadas |
-| Inferência / serviços externos | API da Claude (Opus 5.5, Sonnet 5.5 e Haiku 5.5), uma chamada por vez, em dois passos (gravar pedido, coletar resposta), saída estruturada por `output_config.format`, esforço e teto de saída por tarefa. Modelo local `gemma4:26b-mlx` no Ollama, porta 11434, sempre com `num_ctx` explícito (16.384 no MVP; 32.768 se o ensaio pedir), consultando o `porteiro` antes de cada uso. Só três arquivos falam com fora: `api_claude.py`, `modelo_local.py` e `arquivos.py` |
+| Inferência / serviços externos | API da Claude (Opus 5.5, Sonnet 5.5 e Haiku 5.5), uma chamada por vez, em dois passos (gravar pedido, coletar resposta), saída estruturada por `output_config.format`, esforço e teto de saída por tarefa. Modelo local `gemma4:26b-mlx` no Ollama, porta 11434, sempre com `num_ctx` explícito (32.768), consultando o `porteiro` antes de cada carga do modelo. Só três arquivos falam com fora: `api_claude.py`, `modelo_local.py` e `arquivos.py` |
 | Interface | Linha de comando. `fichas`, `avancar`, `revisar` e `revisar --resumo`, mais um comando por fluxo. Nenhuma porta aberta |
 | Agendamento | Não existe. Toda execução é disparada pelo responsável |
 | Testes, tipagem e lint | `pytest` em `testes/`; `mypy` em `fabrica/`; `ruff` para lint e formatação. Gate único: `scripts/verificar.sh` |
@@ -124,7 +123,7 @@ A fase 1 é o acréscimo do método de trabalho. Estas fases não são as do pla
 **Conclui quando:** `scripts/verificar.sh` sai verde; `test_entrega.py` mostra que `entregar.sh` recusa commit com gate vermelho e com arquivo fora do manifesto, e que a trava bloqueia git de escrita digitado; o primeiro commit foi feito por `entregar.sh`.
 
 ### Fase 2 — Configuração do MVP travada
-`config/config.toml` e `config/gasto.toml` com todos os valores da ARQUITETURA 2.1: modelos, preços e data da conferência; esforço e teto de saída por tarefa; alerta de US$ 30 e corte de US$ 100; 10 peças por tipo; 5 cópias por peça boa (4 do Opus e 1 por programa) e a regra do plano B; limite de semelhança 0,85; `gemma4:26b-mlx` com etiqueta, digest e `num_ctx` 16.384; janela da conferência local; salário mínimo de 2026 com o decreto; data da conferência dos DDDs; modo de chamada uma a uma.
+`config/config.toml` e `config/gasto.toml` com todos os valores da ARQUITETURA 2.1: modelos, preços e data da conferência; esforço e teto de saída por tarefa; alerta de US$ 30 e corte de US$ 100; 10 peças por tipo; 5 cópias por peça boa (4 do Opus e 1 por programa) e a regra do plano B; limite de semelhança 0,85; `gemma4:26b-mlx` com etiqueta, digest e `num_ctx` 32.768; janela da conferência local; salário mínimo de 2026 com o decreto; data da conferência dos DDDs; modo de chamada uma a uma.
 **Conclui quando:** os dois arquivos existem com todos esses valores e o responsável os conferiu (registro no relatório do brief). É o que impede o custo de andar sem ninguém perceber.
 
 ### Fase 3 — Base
@@ -165,7 +164,7 @@ A parte de `erros_plantados.py` com o Opus e a verificação do Sonnet, com `pla
 
 ### Fase 12 — Ensaio de três peças
 Rodado pelo responsável, porque gasta API. Uma peça de cada tipo, na combinação mais longa, de ficha a cartão e pacote. **Acréscimo da revisão da fila de 2026-11-21:** sobre as três peças do ensaio, o caminho dos erros em miniatura: uma cópia por programa e uma do Opus por peça, a verificação do Sonnet, um cartão de cada amostra, o teste dos conferentes e o relatório. Não mede nada; serve para que um defeito no gabarito, na verificação ou no relatório apareça antes da rodada, e não no relatório final, quando corrigi-lo mudaria o código e invalidaria a rodada pelo congelamento. Custo a mais estimado: menos de US$ 1, dentro da margem do ensaio. A amostra do ensaio é reduzida: todas as cópias do Opus aceitas (até 3) e até 1 descartada por "não viu erro", se houver; as marcas de banco não confiável e filtrado não se aplicam; a amostra cheia (10 e 5) só vale na rodada. O ensaio é também a primeira e única conferência das instruções aos modelos, que não passam pela aprovação dos dados na fase 7: instrução que produza saída ruim é corrigida antes da rodada, com ensaio novo.
-**Conclui quando:** o ensaio está registrado como aprovado em `saida/rodadas.json` pela regra da ARQUITETURA 5.12.1, também sem erro de programa no caminho dos erros em miniatura, com o `num_ctx` decidido (16.384 ou 32.768) e os tokens reais de cada tarefa gravados.
+**Conclui quando:** o ensaio está registrado como aprovado em `saida/rodadas.json` pela regra da ARQUITETURA 5.12.1, também sem erro de programa no caminho dos erros em miniatura, com o `num_ctx` de 32.768 e os tokens reais de cada tarefa gravados.
 
 ### Fase 13 — Rodada do MVP
 Rodada `r01`, disparada pelo responsável: fichas, redação e conferência, revisão das 30, erros plantados, teste, publicação e relatório.
@@ -179,7 +178,6 @@ Se o MVP passar nos critérios, o caminho é o do plano v15, com as correções 
 |---|---|---|
 | Lote e cache da API | Piloto | `api_claude.py` e o modo de chamada no `config.toml` |
 | Auditoria cega pelo Opus | Piloto | Novo `auditoria.py`, que `estado.py` passa a acionar |
-| Segundo candidato a conferente local (`qwen3:30b` *instruct*) | Piloto | Só `config.toml` |
 | Semelhança por vetores (`bge-m3`) e calibração dos limites | Piloto | Só `semelhanca.py` e `config.toml` |
 | Criador de erros que não seja conferente avaliado, se o MVP sair dependente do Opus | Piloto | `plantar_erro.md` e o modelo no `config.toml` |
 | Amostragem de dado real com detector diferente | Piloto | Novo passo em `dados_reais.py`, por amostra |

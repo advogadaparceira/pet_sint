@@ -33,7 +33,7 @@ A descrição da stack fica na ARQUITETURA.
 - Só três arquivos falam com o mundo de fora: `fabrica/comum/api_claude.py` (API da Claude), `fabrica/comum/modelo_local.py` (Ollama) e `fabrica/comum/arquivos.py` (disco). Os três são montados em `fabrica/__main__.py` e entregues aos módulos por parâmetro; nenhum outro módulo instancia cliente externo nem abre arquivo de `saida/` diretamente.
 - Chamada à API da Claude: sempre em dois passos (gravar o pedido, coletar a resposta); saída estruturada só por `output_config.format`; nível de esforço e teto de saída da tabela do `config.toml` em toda chamada. Proibido: teto de tokens de raciocínio, uso forçado de ferramenta, parâmetros de amostragem, resposta pré-escrita do assistente e troca automática de modelo. Ver as armadilhas de `api_claude.py` em `docs/PLAN.md`.
 - Ollama: o executor e a fábrica nunca iniciam, param, reiniciam nem descarregam o Ollama nem um modelo dele. Antes de cada uso, `porteiro cabe <modelo> --porta 11434 --json`. `num_ctx` sempre explícito.
-- Rede: a fábrica não abre nenhuma porta. Só faz conexões de saída para a API da Claude e para `127.0.0.1:11434`.
+- Rede: a fábrica não abre porta, salvo a página de revisão, só em 127.0.0.1 e só enquanto o comando `revisar --rodada` está aberto. Só faz conexões de saída para a API da Claude e para `127.0.0.1:11434`.
 - Agendamento: não existe. Toda execução da fábrica é disparada pelo responsável.
 - Modelos, preços, esforço, tetos, quantidades e limites ficam em `config/config.toml`; alerta e corte de gasto, em `config/gasto.toml`. Nenhum desses valores fica no código.
 - A chave da API vem de variável de ambiente. Nunca é escrita em arquivo do repositório, em relatório ou em log.

@@ -5,6 +5,8 @@ Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e gr
 > Cada afirmação deste documento tem de ser verdadeira hoje. Afirmação superada é corrigida ou removida, nunca deixada como atual.
 > Fonte: "arquitetura mvp peticoes sinteticas v10 2026-11-21.md". Onde este documento acrescenta algo à v10, o acréscimo vem marcado como **acréscimo do método**: são as peças do método de trabalho (gate, script de entrega, trava, testes que faltavam) e uma correção de ordem (seção 1.4).
 > Rótulos de tipo de peça: sempre os exatos da "Lista consolidada pecas processuais 2026 11 21.md".
+> **Versão 19 (2026-12-24, brief 043):** endereçamento fixo por tipo na base (`dados/base/enderecamentos.json`, `fabrica/enderecamento.py`); porteiro consultado por carga do modelo, e não por comando (7.2); catálogo de elementos em uso escolhido no `config.toml`, com consolidação em versão nova (7.6); trecho aprovado e compartilhado fica no banco enquanto estiver em uso (7.6); origem em todo exemplo novo; resposta `nenhuma_destas` na classificação de variante (7.10); retomada que completa o que a interrupção deixou pela metade (7.8); números da base, do banco e das variantes no `config.toml`. Entram aqui também as variantes (brief 038) e as nove correções do brief 041, que faltavam.
+>
 > **Versão 18 (2026-12-24, brief 042):** conferente local `gemma4:26b-mlx`, com janela de 32.768; leitura inteira conferida por programa; trecho apontado pelo modelo procurado na peça; duas respostas do conferente local fora do formato não param a peça (5.12.4 e 5.12.8); material entre marcas em todo envio (7.1); regras de forma do Anexo D.
 >
 > **Versão 17 (2026-12-09, brief 038):** variantes de elemento (`dados/elementos/variantes_aprovadas.json` e `saida/elementos/variantes.jsonl`), cobertura de variantes na base e classificação das partes já escritas.
@@ -91,9 +93,14 @@ Acoplamento entre trilhas: só por arquivo. A revisão humana lê as primeiras v
 
 ```
 pet_sint/
-├── AGENTS.md                      (regras do executor; acréscimo do método)
+├── CLAUDE.md                      (uma linha, que carrega o AGENTS)
+├── AGENTS_pet_sint.md             (regras do executor; acréscimo do método)
+├── ESTADO_ATUAL_pet_sint.md
+├── CONTEXT_pet_sint.md
 ├── LEIA-ME.md
 ├── pyproject.toml
+├── .python-version
+├── uv.lock
 ├── .gitignore                     (acréscimo do método)
 ├── .claude/
 │   └── settings.json              (trava de git; acréscimo do método)
@@ -103,14 +110,18 @@ pet_sint/
 │   ├── PLAN.md
 │   ├── adr/                       (decisões arquiteturais, uma por arquivo)
 │   │   ├── adr_001_convencoes_da_construcao_2026-11-21.md   (acréscimo do método)
-│   │   └── adr_002_interface_das_etapas_2026-11-21.md       (acréscimo do método)
+│   │   ├── adr_002_interface_das_etapas_2026-11-21.md       (acréscimo do método)
+│   │   └── adr_003_arquivos_refeitos_e_registro_da_aplicacao_2026-12-24.md
 │   ├── briefs/                    (briefs numerados, com _modelo.md)
 │   ├── docs/                      (relatórios, um por brief)
+│   ├── referencias/               (o catálogo de elementos aprovado)
 │   ├── roteiros/                  (passo a passo do ensaio e da rodada para o responsável; acréscimo do método)
 │   └── historico/                 (fora da leitura obrigatória; consulta por busca)
 ├── scripts/                       (acréscimo do método)
 │   ├── verificar.sh               (o gate)
 │   ├── entregar.sh                (único caminho de commit)
+│   ├── medir_modelo_local.py      (medição do modelo local, só para o responsável rodar; brief 039)
+│   ├── medicao_039/               (os pedidos da medição)
 │   └── trava_git.sh               (chamado pela trava de .claude/settings.json)
 ├── config/
 │   ├── config.toml
@@ -129,6 +140,14 @@ pet_sint/
 │   │   ├── palavras_ignoradas.json
 │   │   └── feriados_nacionais.json
 │   ├── erros/catalogo_erros.json
+│   ├── base/
+│   │   ├── casos_base.json
+│   │   ├── campos_padrao.json
+│   │   └── enderecamentos.json    (a fórmula do endereçamento por tipo, brief 043)
+│   ├── elementos/
+│   │   ├── catalogo_v<N>.json     (o que está em uso é o da seção [elementos] do config)
+│   │   ├── mapa_tipos.json        (o do v7; o de versão consolidada é mapa_tipos_v<N>.json)
+│   │   └── variantes_aprovadas.json
 │   └── ficticios/
 │       ├── listas_ficticias.json
 │       ├── reais_permitidos.json
@@ -140,7 +159,14 @@ pet_sint/
 │   ├── checklist.md
 │   ├── conferente_local.md
 │   ├── opus_desempate.md
-│   └── plantar_erro.md
+│   ├── plantar_erro.md
+│   ├── base_redacao.md            (da base, fora da esteira, brief 032)
+│   ├── base_conferencia.md
+│   ├── classificar_correcao.md    (brief 035)
+│   ├── atualizar_trecho.md        (brief 036)
+│   ├── sugerir_elemento.md        (brief 037)
+│   ├── classificar_variante.md    (brief 038)
+│   └── propor_variantes.md
 ├── fabrica/
 │   ├── __main__.py
 │   ├── estado.py
@@ -175,7 +201,17 @@ pet_sint/
 │   ├── teste_conferentes.py
 │   ├── revisao.py
 │   ├── publicacao.py
-│   └── relatorios.py
+│   ├── relatorios.py
+│   ├── base.py                    (base de petições-modelo, fora da esteira, 7.5)
+│   ├── enderecamento.py           (a fórmula do endereçamento, 7.5)
+│   ├── elementos.py               (catálogo de elementos e banco de exemplos, 7.6)
+│   ├── revisao_trechos.py         (revisão por trechos e correções, 7.7)
+│   ├── atualizacao.py             (versões da petição e petições parecidas, 7.8)
+│   ├── interface/                 (a página de revisão, 7.8)
+│   │   ├── servidor.py
+│   │   └── revisao.html
+│   ├── sugestao_elemento.py       (7.9)
+│   └── variantes.py               (variantes de elemento, 7.10)
 ├── testes/
 │   ├── dados/
 │   │   ├── citacoes_50.json
@@ -210,7 +246,19 @@ pet_sint/
 │   ├── test_erros_opus.py         (acréscimo do método)
 │   ├── test_teste_conferentes.py  (acréscimo do método)
 │   ├── test_relatorios.py         (acréscimo do método)
-│   └── test_integracao.py         (acréscimo do método)
+│   ├── test_integracao.py         (acréscimo do método)
+│   ├── apoio_api.py, apoio_config.py
+│   ├── test_adaptacao_aos_padroes.py       (brief 030)
+│   ├── test_base.py                        (brief 032)
+│   ├── test_elementos.py                   (brief 033)
+│   ├── test_revisao_trechos.py             (brief 035)
+│   ├── test_atualizacao.py, test_interface.py   (brief 036)
+│   ├── test_sugestao_elemento.py           (brief 037)
+│   ├── test_variantes.py                   (brief 038)
+│   ├── test_medicao_modelo_local.py        (brief 039)
+│   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
+│   └── test_enderecamento.py               (brief 043)
+├── peticoes_para_aprovar/         (gerada; fora do controle de versão; 7.7)
 └── saida/                         (gerada; fora do controle de versão)
     ├── rodadas.json
     ├── preparacao/                (acréscimo do método: estrutura de cada tipo e resumo do `preparar`)
@@ -223,6 +271,11 @@ pet_sint/
     ├── erros/
     ├── cartoes/
     ├── pacotes/
+    ├── base/<rodada>/             (a base de petições-modelo, 7.5)
+    ├── banco_exemplos/            (exemplos e eventos.jsonl, 7.6)
+    ├── correcoes/                 (correções, atualizações, "a refazer" e aplicações, 7.7 e 7.8)
+    ├── elementos/                 (sugestões, complemento do catálogo e variantes, 7.9 e 7.10)
+    ├── medicoes/                  (da medição do modelo local)
     ├── registro/
     │   ├── chamadas.jsonl
     │   ├── ocorrencias.jsonl
@@ -289,7 +342,10 @@ __pycache__/
 - quantidade de peças por tipo (10) e de cópias com erro por peça boa (4 do Opus e 1 por programa), com a regra do plano B (5.12.6);
 - limite de semelhança (0,85, 5.6);
 - modelo local, com a etiqueta completa e o digest (a impressão digital que fixa a versão exata do modelo), e seus parâmetros, inclusive o comando completo do `porteiro` (`porteiro_python` e `porteiro_caminho`) e o tempo limite da consulta (`porteiro_tempo_limite_segundos`, 30), do brief 030. O tamanho de contexto (`num_ctx`, quantos tokens o modelo lê de uma vez) fica escrito de forma explícita, como o plano manda ("grande o bastante para a peça inteira mais a ficha"). O valor é 32.768 tokens, medido com o `gemma4:26b-mlx` (briefs 039 e 042); era 16.384 com o modelo anterior. Sem ele, o Ollama usa um valor padrão pequeno e corta o texto sem avisar. Ficam aqui também o divisor de caracteres por token do modelo local (2,7, medido) e a fração da janela a partir da qual a leitura não é dada como inteira (0,95), as duas do brief 042;
-- divisor de caracteres por token da API (2,0; brief 042), separado do divisor do modelo local: serve para o tamanho do trecho da tabela de normas e para o custo previsto;
+- divisor de caracteres por token da API (1,8; brief 043), separado do divisor do modelo local: serve para o tamanho do trecho da tabela de normas e para o custo previsto. É o menor valor medido nos pedidos já gravados, somando o esquema da resposta (1,96), menos 5%, cortado na primeira casa; era 2,0 no brief 042, que não contava o esquema;
+- a página de revisão e a base (seções `[revisao]`, `[base]`, `[banco]` e `[variantes]`, brief 043): portas tentadas, limite do aviso da estimativa e trechos aprovados que vão no pedido; versões por caso e o sorteio do relatório; exemplos oferecidos por código e erros que tiram um exemplo do banco; quantos trechos e quantas variantes na proposta;
+- o catálogo de elementos e o mapa em uso (seção `[elementos]`, brief 043), que têm de ser da mesma versão;
+- seis chaves que o código não lê, cada uma com um comentário que diz isso: ficam porque documentam escolhas declaradas;
 - janela de horário da conferência local, que o responsável define (de 24 horas ou menos; o plano sugere a noite);
 - valor do salário mínimo de 2026, com o decreto que o fixou e a data da conferência: R$ 1.621,00, pelo Decreto 12.797, de 23/12/2025, conferido em 21/11/2026. A alçada do juizado fica em R$ 64.840,00;
 - a data da conferência da lista de DDDs inexistentes;
@@ -357,6 +413,10 @@ Há pelo menos uma trava que **proíbe** uma combinação cruzando campos (juiza
 
 **`dados/ficticios/reais_proibidos.json`** — Nomes de bancos, companhias aéreas, operadoras de telefonia, varejistas e outras empresas reais que costumam aparecer em processos. Serve para o detector reprovar a peça em que o modelo, por hábito, escreveu uma marca real. Não contém nenhum nome de `testes/dados/reais_reservados.json` (5.2).
 
+**`dados/base/`** — Os dados da base de petições-modelo (7.5): `casos_base.json`, os 20 casos; `campos_padrao.json`, os campos entre colchetes que substituem todo dado de identificação; `enderecamentos.json`, a fórmula fixa do endereçamento de cada tipo, com o código do elemento (C01), a versão e a origem (brief 043).
+
+**`dados/elementos/`** — O catálogo de elementos aprovado pelo responsável, o mapa dos tipos e as variantes aprovadas (7.6 e 7.10). Cada versão do catálogo é um arquivo novo.
+
 ### 2.3 Instruções aos modelos
 
 **`instrucoes/ficha.md`** — O texto enviado ao Haiku para criar o caso fictício de uma combinação: fatos, datas, valores e documentos mencionados, nos campos do Anexo A. Nos tipos que dependem de peça anterior, cria também a decisão fictícia que a peça vai atacar, com o defeito que a matriz pediu e a âncora (Anexo E). Proíbe dados reais e nomes de juiz ou servidor (só o cargo), manda registrar na ficha todo valor que a peça vá usar, inclusive somas e dobros, e exige o formato JSON.
@@ -385,6 +445,15 @@ O programa de regras compara essa extração com a ficha, pelas regras do Anexo 
 - um enviado ao Opus para criar uma cópia da peça com um erro do tipo pedido (Anexo C), sutil ou direto conforme o pedido. O Opus não devolve a peça inteira: devolve o trecho original, copiado literalmente, e o trecho novo que o substitui. O programa faz a troca;
 - outro enviado ao Sonnet, que não sabe qual erro foi pedido, com a original e a cópia, para dizer, escolhendo entre os itens da lista de conferência que se aplicam ao tipo (Anexo B, menos `semelhanca` e `marca`), que item o erro viola, descrever o erro e dizer se a troca criou algum outro problema.
 
+**Da base de petições-modelo, fora da esteira** (seções 7.5 a 7.10), todas para o Opus:
+- **`instrucoes/base_redacao.md`** e **`instrucoes/base_conferencia.md`** — escrever e conferir a petição-modelo;
+- **`instrucoes/classificar_correcao.md`** — transformar o motivo de uma reprovação em regra do programa, orientação ao redator ou pergunta ao conferente;
+- **`instrucoes/atualizar_trecho.md`** — manter ou atualizar um trecho parecido de outra petição;
+- **`instrucoes/sugerir_elemento.md`** — sugerir o elemento de um trecho que não tem;
+- **`instrucoes/classificar_variante.md`** e **`instrucoes/propor_variantes.md`** — dizer a variante de um trecho já escrito e propor as variantes de um elemento.
+
+Toda frase que orienta o modelo fica nesses arquivos; o código só monta os dados do pedido (brief 043).
+
 ### 2.4 Testes
 
 Todos os testes precisam passar antes do ensaio. Nenhum teste chama a API ou o Ollama de verdade.
@@ -407,7 +476,7 @@ Acréscimos do método, para que cada fase tenha critério verificável:
 - **`test_estatistica.py`** — o intervalo de Wilson de 95% bate com os números da v10: 80 em 100 dá de 71% a 87%; 32 em 40 dá limite inferior de 65,2%; 28 em 35 dá 64,1%; 5 em 5 dá de 57% a 100%; 2 em 25 dá de 2% a 25%.
 - **`test_gasto.py`** — a previsão pessimista soma o gasto registrado, os pedidos enviados e não coletados e o pedido novo; o pedido que faria passar do corte não é enviado; o alerta dispara no valor do `gasto.toml`.
 - **`test_api_claude.py`** — com cliente falso: todo pedido leva o formato de saída estruturada, o nível de esforço e o teto de saída da tarefa; nenhum pedido leva teto de tokens de raciocínio, uso forçado de ferramenta, parâmetros de amostragem nem troca automática de modelo; as três novas tentativas seguem as esperas de 30 segundos, 2 minutos e 8 minutos; resposta recusada ou cortada vira resposta fora do formato; o pedido é gravado antes de ser enviado.
-- **`test_modelo_local.py`** — a tradução das respostas do `porteiro` (0, 1, 2, 3, falha e comando ausente); o pedido maior que o `num_ctx` pela estimativa pessimista não é enviado; o `num_ctx` vai sempre explícito.
+- **`test_modelo_local.py`** — a tradução das respostas do `porteiro` (0, 1, 2, 3, falha e comando ausente); a consulta só quando o modelo não está na memória (brief 043); o pedido maior que o `num_ctx` pela estimativa pessimista não é enviado; o `num_ctx` vai sempre explícito.
 - **`test_decisao.py`** — as regras do Anexo B.3, item por item, inclusive o caso do risco alto em que Haiku e modelo local concordam em "não passa" e o Opus diz "passa"; as quatro categorias do motivo; as notas de estilo fora do veredito.
 - **`test_publicacao.py`** — nenhum arquivo sai de `publicacao.py` sem a marca "DOCUMENTO SINTÉTICO — FICTÍCIO" (no texto, no `.json` e no rodapé e nas propriedades do `.docx`).
 
@@ -424,9 +493,17 @@ Consolidados no brief 023 a partir dos relatórios dos briefs 004 a 023 (acrésc
 - **`test_relatorios.py`** (brief 023) — `fabrica/relatorios.py`, `relatorio` e `ensaio --fechar`: cada item de 5.11 na ordem, as ressalvas, os limites e o fechamento do ensaio em cada motivo de recusa.
 - **`test_integracao.py`** (brief 018; ampliado no 023) — os módulos de verdade ligados pela lista de etapas, com clientes falsos, numa pasta com repositório git próprio; no 023, o ensaio inteiro pelos comandos até `ensaio --fechar`.
 
+Da base, da revisão e do modelo local (briefs 030 a 043), cada um com o cliente falso da API e pasta temporária:
+- **`test_adaptacao_aos_padroes.py`** — porteiro pelo comando completo, digest, recusa sem segundo pedido e entrega em dois commits.
+- **`test_base.py`**, **`test_elementos.py`** e **`test_enderecamento.py`** — o comando `base`; o catálogo, os marcadores e o banco; a fórmula do endereçamento e o comando que a põe nas petições já aprovadas.
+- **`test_revisao_trechos.py`**, **`test_atualizacao.py`** e **`test_interface.py`** — os formulários e as correções; as versões e as petições parecidas, com a interrupção depois de cada gravação; o servidor da página.
+- **`test_sugestao_elemento.py`** e **`test_variantes.py`** — as sugestões de elemento e as variantes.
+- **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
+- **`test_cerca.py`** e **`test_correcoes_antes_do_ensaio.py`** — as marcas do material e as correções do brief 042.
+
 ### 2.5 Saída
 
-**`saida/`** — Tudo que a fábrica produz, por etapa: pedidos, respostas, fichas, rascunhos, conferências, aprovadas, erros, cartões, pacotes, registro e relatórios. Fica fora do controle de versão e nada é apagado, para que qualquer resultado possa ser rastreado até a origem.
+**`saida/`** — Tudo que a fábrica produz, por etapa: pedidos, respostas, fichas, rascunhos, conferências, aprovadas, erros, cartões, pacotes, registro e relatórios; e, da base de petições-modelo, a base, o banco de exemplos, as correções e os elementos. Fica fora do controle de versão e nada é apagado, para que qualquer resultado possa ser rastreado até a origem.
 
 ---
 
@@ -486,7 +563,7 @@ Os campos da ficha ficam em `formatos.py` exatamente como no Anexo A. Por isso, 
 
 **Gravação atômica.** Todo arquivo é gravado primeiro num arquivo temporário e só depois renomeado para o nome final. Um arquivo pela metade nunca aparece com o nome final, e por isso `estado.py` pode confiar nos arquivos; o temporário que sobrar é ignorado.
 
-**Nada é sobrescrito nem apagado.** Uma refação gera arquivo novo (`_v2`, `_v3`). Gerar de novo, com a mesma semente ou com outra, abre uma rodada nova.
+**Nada é sobrescrito nem apagado.** Uma refação gera arquivo novo (`_v2`, `_v3`). As exceções estão nos registros de decisão 001 (`rodadas.json`) e 003 (`complemento.json`), sempre com a cópia do anterior; `saida/preparacao/` é refeita pelo `preparar` (brief 027). Gerar de novo, com a mesma semente ou com outra, abre uma rodada nova.
 
 **Nomes padronizados.** Rodada, tipo, número da peça e versão no nome: `r01_embargos_declaracao_007_v2.md`. Cada execução das 30 peças é uma rodada, com identificador e semente próprios em `saida/rodadas.json`. Os ensaios usam `e01`, `e02`... e a rodada do MVP começa em `r01`. O relatório sempre diz de qual rodada são os números.
 
@@ -818,6 +895,11 @@ Três clientes, montados em `fabrica/__main__.py` e entregues aos módulos por p
 | Conferência do risco alto e desempate | Opus | Baixo | 8 mil tokens |
 | Cópia com erro | Opus | Médio | 8 mil tokens |
 | Verificação da cópia | Sonnet | Médio | 8 mil tokens |
+| `base_redacao` | Opus | Alto | 32 mil tokens |
+| `base_conferencia` | Opus | Alto | 16 mil tokens |
+| `classificar_correcao`, `atualizar_trecho` e `sugerir_elemento` | Opus | Médio | 8 mil tokens |
+| `classificar_variante` | Opus | Baixo | 2 mil tokens |
+| `propor_variantes` | Opus | Médio | 6 mil tokens |
 
 O ensaio mede os tokens reais de cada tarefa e os grava no relatório.
 
@@ -836,23 +918,33 @@ Nunca se conserta saída malformada com expressão regular.
 
 A chave da API vem de variável de ambiente da máquina que roda a fábrica; nunca fica no repositório.
 
-**Exceção do comando `base` (brief 032):** `coletar` é chamado só pelo `estado.py`, salvo em `fabrica/base.py`, que chama `gravar_pedido`, `gravar_pedido_igual` e `coletar` diretamente, fora da esteira (seção 7.5). A exceção vale só para esse comando e, desde o brief 035, para `fabrica/revisao_trechos.py`, que faz o mesmo na tarefa `classificar_correcao` do comando `revisao`.
+**Exceção da base de petições-modelo:** `coletar` é chamado só pelo `estado.py`, salvo nos módulos que rodam fora da esteira e chamam `gravar_pedido`, `gravar_pedido_igual` e `coletar` diretamente: `base.py` (brief 032), `revisao_trechos.py` (035), `atualizacao.py` (036), `sugestao_elemento.py` (037) e `variantes.py` (038). Cada pedido passa pelo mesmo controle de gasto. Na retomada, o pedido já gravado só é usado se ainda for o que se quer pedir: com motivo, versão correta ou pergunta do revisor diferentes, um pedido novo, com outro nome, toma o lugar dele (brief 043).
 
 ### 7.2 Modelo local (`modelo_local.py`)
 
 O único arquivo que fala com o Ollama, na porta 11434 da própria máquina. **Modelo do MVP: `gemma4:26b-mlx`**, com a etiqueta completa e o digest no `config.toml`, sempre com o `num_ctx` explícito e com o raciocínio desligado (`think: false`), sem o que ele gasta a saída raciocinando. Substituiu o `gemma3:27b` no brief 042, depois da medição do 039 e da conclusão de viabilidade de 2026-12-24. É de outra família que não a do Claude. O pedido nunca leva `keep_alive`.
 
-Consulta o `porteiro` pelo comando completo, com os caminhos do `config.toml` (`/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe <modelo> --porta 11434 --json`), **uma vez por comando da fábrica** (por `avancar`, inclusive quando ele também anda o banco e o teste), na primeira conferência local, e reusa a resposta nas peças seguintes daquele comando. Lê a resposta pelo campo `codigo_de_saida` do JSON, e não pelo código de saída do processo, e a traduz em três resultados: **rodou** (0); **esperou e rodou** ou **indisponível** (1: consulta de novo a cada minuto por até 15 minutos; se não couber, indisponível); **indisponível** (2; 3; saída que não é JSON ou sem o campo inteiro; porteiro ausente, com erro ou sem resposta em 30 segundos, que contam como 3; ou falha do modelo). Toda resposta 3 vira ocorrência em `ocorrencias.jsonl`, com a razão do JSON. As regras de 1 e 3 são exceções escritas ao padrão comum da máquina (`ESTADO_ATUAL_pet_sint.md`, seção 6). Depois de o porteiro responder 0, confere uma vez por comando, em `GET http://localhost:11434/api/tags`, que o modelo de nome igual à etiqueta tem o digest do `config.toml`; modelo ausente, digest diferente ou erro na consulta deixam o modelo indisponível pelo resto do comando, com ocorrência que mostra os dois valores (plano 15, §6.2: trocar de versão exige novo teste). Não decide o que acontece com a peça: só informa o resultado. Nunca inicia, para ou descarrega o Ollama.
+**Consulta por carga do modelo** (brief 043; era uma por comando). Antes de cada conferência local, lê `GET http://localhost:11434/api/ps`, que mostra os modelos na memória, sem mudar nada:
+- se o modelo da etiqueta está carregado, envia o pedido, sem consultar o `porteiro`;
+- se não está, ou se a leitura falha ou é ilegível, consulta o `porteiro`, porque o envio carregaria o modelo.
+
+Depois de um "não cabe" que esgotou a espera, o comando não consulta outra vez: enquanto o modelo não aparecer na memória, as conferências seguintes ficam indisponíveis, sem nova espera. O comando seguinte consulta de novo.
+
+O `porteiro` é chamado pelo comando completo, com os caminhos do `config.toml` (`/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe <modelo> --porta 11434 --json`). O programa lê a resposta pelo campo `codigo_de_saida` do JSON, e não pelo código de saída do processo, e a traduz em três resultados: **rodou** (0); **esperou e rodou** ou **indisponível** (1: consulta de novo a cada minuto por até 15 minutos; se não couber, indisponível); **indisponível** (2; 3; saída que não é JSON ou sem o campo inteiro; porteiro ausente, com erro ou sem resposta em 30 segundos, que contam como 3; ou falha do modelo). Toda resposta 3 vira ocorrência em `ocorrencias.jsonl`, com a razão do JSON. As regras de 1 e 3 são exceções escritas ao padrão comum da máquina (`ESTADO_ATUAL_pet_sint.md`, seção 6).
+
+Antes do primeiro envio, confere uma vez por comando, em `GET http://localhost:11434/api/tags`, que o modelo de nome igual à etiqueta tem o digest do `config.toml`; modelo ausente, digest diferente ou erro na consulta deixam o modelo indisponível pelo resto do comando, com ocorrência que mostra os dois valores (plano 15, §6.2: trocar de versão exige novo teste). Não decide o que acontece com a peça: só informa o resultado. Nunca inicia, para ou descarrega o Ollama.
 
 **Contexto:** antes de enviar, estima o tamanho do pedido de forma pessimista (o número de caracteres, com as marcas do material, dividido pelo divisor do modelo local no `config.toml`, 2,7) e soma o teto de saída. Se passar do `num_ctx`, não envia, e o resultado é **indisponível, por contexto** (5.12.4). Resposta que o Ollama encerra por tamanho é tratada como resposta fora do formato. Depois da resposta, confere a leitura (brief 042): se os tokens lidos (`prompt_eval_count`) chegam a 95% do `num_ctx`, ou se a contagem falta ou é zero, a resposta é fora do formato, com ocorrência. Reprovação (`nao_passa`) sem um trecho que esteja na peça também é fora do formato; na aprovação, o trecho não é conferido. Nenhuma peça é conferida pela metade sem aviso. O esquema JSON vai no parâmetro de formato do Ollama.
 
 ### 7.3 Disco (`arquivos.py`)
 
-Lê e grava os arquivos de `saida/`, com os nomes padronizados e a gravação atômica da seção 4. Nunca sobrescreve.
+Lê e grava os arquivos de `saida/`, com os nomes padronizados e a gravação atômica da seção 4. Não sobrescreve, com duas exceções, cada uma com método próprio e com a cópia do anterior: `saida/rodadas.json` (ADR 001) e `saida/elementos/complemento.json` (ADR 003). Segura também a trava que deixa um comando da fábrica por vez.
 
 ### 7.4 Controle de gasto e registro
 
 **`gasto.py`** — Antes de cada pedido, soma o gasto já registrado com o custo previsto dos pedidos enviados e ainda não coletados, mais o do pedido novo. O custo previsto é pessimista: os tokens de entrada contados mais o teto de saída da tarefa, ao preço do modelo. Se passar do corte, não envia (5.12.5). Calcula também o custo marginal por peça aprovada, sem os custos únicos do MVP, e alerta no gatilho.
+
+O alerta de `gasto.toml` aparece no fim de todo comando que gasta (`avancar`, `base`, `revisao` e `elementos`) e no andamento da página de revisão (brief 043).
 
 **`registro.py`** — Anota cada chamada em `saida/registro/chamadas.jsonl` (modelo; tokens de entrada, de cache, de raciocínio e de saída; custo e duração; peça) e cada pausa, parada e intervenção em `saida/registro/ocorrencias.jsonl`, com causa, início e fim.
 
@@ -860,15 +952,15 @@ Lê e grava os arquivos de `saida/`, com os nomes padronizados e a gravação at
 
 ### 7.5 Base de petições-modelo (`base.py`, brief 032)
 
-Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. Lê `dados/base/casos_base.json` (20 casos) e `dados/base/campos_padrao.json` e grava tudo em `saida/base/<rodada>/`, sem sobrescrever. Para cada caso, nesta ordem:
+Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. Lê `dados/base/casos_base.json` (20 casos), `dados/base/campos_padrao.json` e `dados/base/enderecamentos.json` e grava tudo em `saida/base/<rodada>/`, sem sobrescrever. Para cada caso, nesta ordem:
 
-1. **Redação** (versão k, a partir de 1): pedido da tarefa `base_redacao` (Opus, esforço alto), formato `RespostaBase`, com as partes `instrucoes` (`instrucoes/base_redacao.md`), `estrutura` (a estrutura montada do tipo e a lista de campos padrão), `trecho` (o trecho da tabela do tipo), `ficha` (o caso em JSON) e, da versão 2 em diante, `motivo`. Fora do formato ou cortada: um `t2` igual; falhando de novo, descarte com a causa "formato". Recusa: descarte na hora, com a causa "recusa", sem `t2`.
-2. **Programa**, sobre a petição: dado de identificação fora de colchetes (CPF, CNPJ, número de processo, CEP, telefone, e-mail, OAB com número, data em algarismos ou por extenso); citação fora da tabela (`citacoes.conferir`); termo de lei revogada (`regras.termos_inequivocos`). Grava `<id>_v<k>_programa.json`.
-3. **Conferência**, mesmo com o programa reprovando: pedido da tarefa `base_conferencia` (Opus, esforço alto), formato `RespostaConferenciaBase`, com os itens que se aplicam (`pecas_anteriores` só com peça anterior) e as perguntas de citação. Resposta sem exatamente os itens pedidos ou sem uma resposta por pergunta conta como fora do formato.
-4. **Decisão**: aprovada só sem achado do programa e com tudo `passa`. Reprovada na versão 1, refaz com o motivo; na versão 2, descarte com a causa "conteúdo".
+1. **Redação** (versão k, a partir de 1): pedido da tarefa `base_redacao` (Opus, esforço alto), formato `RespostaBase`, com as partes `instrucoes` (`instrucoes/base_redacao.md`), `estrutura` (a estrutura montada do tipo, a lista de campos padrão e a fórmula do endereçamento), `trecho` (o trecho da tabela do tipo), `ficha` (o caso em JSON) e, da versão 2 em diante, `motivo`. Fora do formato ou cortada: um `t2` igual; falhando de novo, descarte com a causa "formato". Recusa: descarte na hora, com a causa "recusa", sem `t2`.
+2. **Programa**, sobre a petição: dado de identificação fora de colchetes (CPF, CNPJ, número de processo, CEP, telefone, e-mail, OAB com número, data em algarismos ou por extenso); citação fora da tabela (`citacoes.conferir`); termo de lei revogada (`regras.termos_inequivocos`); endereçamento diferente da fórmula do tipo (brief 043). Grava `<id>_v<k>_programa.json`.
+3. **Conferência**, mesmo com o programa reprovando: pedido da tarefa `base_conferencia` (Opus, esforço alto), formato `RespostaConferenciaBase`, com os itens que se aplicam (`pecas_anteriores` só com peça anterior), a fórmula do endereçamento e as perguntas de citação. Resposta sem exatamente os itens pedidos ou sem uma resposta por pergunta conta como fora do formato.
+4. **Decisão**: aprovada só sem achado do programa e com tudo `passa`. Reprovada na versão 1, refaz com o motivo; na versão 2 (`[base] versoes`), descarte com a causa "conteúdo".
 5. **Aprovada**: `aprovadas/<id>.md` (a marca "DOCUMENTO SINTÉTICO — FICTÍCIO" na primeira linha, inserida pelo programa, uma linha em branco e a petição sem mudança) e `aprovadas/<id>_ficha_escolha.json` (`FichaEscolha`).
 6. **Desfecho** em `<id>_desfecho.json`: com ele, o caso não é pedido de novo (retomada). Pausa da API ou corte de gasto param o comando, que retoma do ponto em que parou.
-7. **Relatório** no fim: `relatorio.md` (numa execução seguinte da mesma rodada, `relatorio_2.md` e assim por diante), com uma linha por caso, o custo da rodada somado de `chamadas.jsonl` e 5 aprovadas sorteadas com a semente 32.
+7. **Relatório** no fim: `relatorio.md` (numa execução seguinte da mesma rodada, `relatorio_2.md` e assim por diante), com uma linha por caso, o custo da rodada somado de `chamadas.jsonl` e 5 aprovadas sorteadas com a semente 32 (`[base]`). Traz o motivo inteiro de cada descarte e, desde o brief 043, a seção "Trocas de variante", com o porquê de cada uma.
 
 **Catálogo de elementos (brief 033).** Os casos rodam em ordem (B01 a B20), e cada peça aprovada já alimenta o banco das seguintes. Os passos acima mudam assim:
 
@@ -880,30 +972,43 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 - **Relatório:** seção "Banco de exemplos" (criados, usados, adaptados, recusados, erros apontados, obrigatórios sem exemplo, partes `sem_codigo` e recusas de id não oferecido) e seção "Reprovadas pelo responsável".
 - **`--reprovar <caso> --motivo "..."`:** sem chamar a API, grava `reprovado_pelo_responsavel` nos exemplos criados pela peça e nos que ela usou sem mudança, e a nota `aprovadas/<id>_reprovada_pelo_responsavel.md`. Repetido, não grava de novo.
 
+**Endereçamento fixo por tipo (`enderecamento.py`, brief 043).** Decisão do responsável de 24/12/2026. A fórmula fica em `dados/base/enderecamentos.json`:
+
+| Tipo | Endereçamento |
+|---|---|
+| Petição inicial em juizado e manifestação sobre aviso de recebimento | `AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]` |
+| Embargos de declaração | `AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]` |
+
+- A fórmula vai nos pedidos de redação e de conferência. O programa reprova a petição cujo endereçamento (elemento C01) seja diferente dela; só espaços repetidos não contam. Vale também para o trecho trocado pelo agente (7.8). Na versão correta do responsável, é aviso, e não impede.
+- **`base --trocar-enderecamento`**, sem API, para todas as rodadas: cada petição aprovada com outro endereçamento, menos a reprovada inteira pelo responsável, ganha uma versão nova só com ele trocado, com a origem `enderecamento`. O exemplo do banco que já traz a fórmula é usado de novo. As decisões dos outros trechos ficam como estão, também o texto ainda não aplicado; no endereçamento, `aprovo` continua `aprovo`, e `reprovo` fica vazio, com o que estava escrito e um aviso. Todo exemplo de endereçamento fora da fórmula recebe o evento `fora_da_formula` e sai do banco, mesmo aprovado e em uso. Rodado de novo, não grava nada; interrompido, termina o que faltou.
+
 ### 7.6 Banco de exemplos de elementos (`elementos.py`, brief 033)
 
-- **Catálogo:** `dados/elementos/catalogo_v7.json`, gravado uma vez por `python -m fabrica elementos --importar` a partir de `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md` (seção 6). A importação recusa catálogo sem 213 fichas, com campo faltando, código repetido ou totais por família e por peso diferentes dos do brief. O código do elemento (C01 a K29) é a chave do banco.
+- **Catálogo:** `dados/elementos/catalogo_v7.json`, gravado uma vez por `python -m fabrica elementos --importar <catálogo .md> --data AAAA-MM-DD --dono "nome"` a partir de `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md` (seção 6). A importação recusa catálogo sem 213 fichas, com campo faltando, código repetido ou totais por família e por peso diferentes dos do brief. O código do elemento (C01 a K29) é a chave do banco.
 - **Mapa:** `dados/elementos/mapa_tipos.json`, com os códigos que cada bloco da estrutura aceita (ou `sem_codigo`), os obrigatórios e os que valem para a peça inteira. A estrutura aprovada continua decidindo os títulos e a ordem.
-- **Pastas:** `saida/banco_exemplos/exemplos/<código>/<id>.json`, um `ExemploElemento` por arquivo, gravado uma vez; `saida/banco_exemplos/eventos.jsonl`, só acrescentado, um `EventoExemplo` por linha (`criado`, `usado`, `adaptado`, `recusado`, `erro_apontado`, `reprovado_pelo_responsavel` e, desde o brief 035, `aprovado_pelo_responsavel`). O id é `<código>_<rodada>_<caso>_<n>`, com `n` a posição da parte na peça. Comum a todas as rodadas, fora do git.
+- **Versão em uso** (brief 043): a do catálogo e do mapa da seção `[elementos]` do `config.toml`; mapa de versão diferente da do catálogo é recusado. `python -m fabrica elementos --consolidar --versao N --data AAAA-MM-DD --dono "nome"` junta ao catálogo em uso os elementos novos e as liberações aprovados na página (7.9) e grava `catalogo_v<N>.json` e `mapa_tipos_v<N>.json`, sem mudar os anteriores. Recusa versão que já existe e rodada aberta ou parada. A troca só passa a valer quando o responsável muda as duas linhas do `config.toml`.
+- **Pastas:** `saida/banco_exemplos/exemplos/<código>/<id>.json`, um `ExemploElemento` por arquivo, gravado uma vez; `saida/banco_exemplos/eventos.jsonl`, só acrescentado, um `EventoExemplo` por linha (`criado`, `usado`, `adaptado`, `recusado`, `erro_apontado`, `reprovado_pelo_responsavel`; `aprovado_pelo_responsavel`, do 035; `atualizado_por_correcao`, do 036; `elemento_atribuido` e `atribuicao_desfeita`, do 037; `variante_atribuida` e `variante_corrigida_pelo_responsavel`, do 038; `decisao_desfeita`, do 041; `nenhuma_variante` e `fora_da_formula`, do 043). Em cada petição vale a última decisão do responsável; se petições divergem sobre o mesmo trecho, a reprovação o tira do banco (brief 041). O id é `<código>_<rodada>_<caso>_<n>`, com `n` a posição da parte na peça. Comum a todas as rodadas, fora do git.
 - **Gravação:** parte sem `base` vira exemplo novo; com `base` e o mesmo texto (sem espaços repetidos), só `usado` na base; com texto diferente, exemplo novo com `pai` e `adaptado` na base. Exemplo oferecido e não citado recebe `recusado` ("não usado, sem motivo"). Exemplo ou evento igual a um já gravado não é gravado de novo, e a retomada não repete nada.
-- **Escolha:** para cada código dos blocos do tipo, só exemplos do mesmo tipo e código, sem reprovação do responsável, sem erro achado por regra de correção do revisor e com menos de 2 erros apontados (o aprovado pelo responsável não conta esse limite); primeiro o aprovado pelo responsável, depois a mesma matéria, mais usos aceitos (`usado` + `adaptado`), menos erros e o id; no máximo 2 por código. No pedido de redação, o aprovado aparece como "modelo aprovado pelo responsável" (brief 035).
+- **Origem** (brief 043): todo exemplo novo diz quem escreveu o texto, `ia_forte` (o redator e o agente) ou `pessoa` (a versão correta do responsável e a fórmula do endereçamento). O gravado antes do brief não traz o campo e conta como "não registrada".
+- **Trecho aprovado e compartilhado** (brief 043; decisão de 23/12/2026): o trecho aprovado pelo responsável que o agente trocou numa petição continua no banco enquanto outra petição aprovada o usar na versão mais nova; quando nenhuma usa mais, sai, e não volta. A conta é feita na leitura, vale também para as trocas já feitas, e os eventos não mudam. O trecho não aprovado sai na troca, como antes; o reprovado, o que tem erro de correção e o que está fora da fórmula do endereçamento saem sempre.
+- **Escolha:** para cada código dos blocos do tipo, só exemplos do mesmo tipo e código, sem reprovação do responsável, sem erro achado por regra de correção do revisor e com menos de 2 erros apontados (`[banco] erros_para_sair`; o aprovado pelo responsável não conta esse limite); primeiro o aprovado pelo responsável, depois a mesma matéria, mais usos aceitos (`usado` + `adaptado`), menos erros e o id; no máximo 2 por código (`[banco] oferecidos_por_codigo`). Para o elemento com variante pedida, só exemplos dessa variante (7.10). O trecho que saiu do banco não vai em pedido novo, nem na versão 2 nem na retomada (brief 041). No pedido de redação, o aprovado aparece como "modelo aprovado pelo responsável" (brief 035).
 
 ### 7.7 Revisão por trechos e correções do revisor (`revisao_trechos.py`, brief 035)
 
 1. **Pasta de aprovação.** Cada petição aprovada pela conferência do comando `base` é gravada em `peticoes_para_aprovar/<rodada>/` (raiz do repositório, fora do git e de `saida/`): `<id>_<tipo>_<matéria>.md` (a versão limpa), `<id>_revisao.md` (o formulário) e `LEIA-ME.md` (refeito a cada execução). `revisao --preparar` grava a pasta de uma rodada já feita, sem API, sem sobrescrever formulário. É a única gravação fora de `saida/` além da importação do catálogo: num temporário e depois renomeada.
 2. **Formulário.** Um bloco por trecho marcado, na ordem da petição: `### Trecho n de N — <elemento> (<código>) <!-- trecho: <id do exemplo> -->`, o texto, `Decisão:` e `Motivo:`. O exemplo é o criado pela parte ou, se a parte usou um exemplo sem mudança, o próprio exemplo de base.
-3. **Aplicar** (`revisao --aplicar`): formulário com erro (decisão desconhecida, reprovo sem motivo) não aplica nada. Trecho aprovado: `aprovado_pelo_responsavel`. Trecho reprovado: uma chamada `classificar_correcao` (Opus, esforço médio, teto 8000) e, depois, `reprovado_pelo_responsavel` com o id da correção. Decisão já aplicada (com o evento gravado para a rodada e o caso) não se aplica de novo. Resultado em `peticoes_para_aprovar/<rodada>/resultado_da_revisao.md`.
-4. **Correções** (`saida/correcoes/correcoes.jsonl`, só acrescentado, ids `K0001`…). Regra do programa: só se o padrão compila, acha o erro no trecho reprovado e não acha nada em trecho aprovado pelo responsável (a fórmula: falta no reprovado e está nos aprovados do mesmo elemento); senão, vira orientação ao redator, com o motivo. Recusa ou resposta fora do formato duas vezes: orientação ao redator com o motivo do responsável. A regra entra no passo do programa do `base`; a orientação, na `estrutura` do pedido de redação (`## Correções do revisor`); a pergunta, como item `correcao_<id>` da conferência. Alcance: `elemento` (tipos que têm o elemento), `tipo_de_peca` ou `todas`.
-5. **Reconferência**, sem API, logo depois de aplicar: as regras do programa sobre todas as aprovadas de todas as rodadas e sobre os exemplos ainda oferecidos. Exemplo com o erro: `erro_apontado` com o id da correção, e deixa de ser oferecido. Petição com o erro: `saida/correcoes/a_refazer.jsonl`, e o arquivo dela na pasta de aprovação vai para `a_refazer/`.
-6. **Refazer em lote** (`base --rodada bNN --refazer`, numa rodada nova): refaz pelo fluxo do `base` as petições da lista, com as correções violadas no `motivo` do primeiro pedido; a aprovada volta à pasta de aprovação da rodada nova e baixa a lista (`saida/correcoes/refeitas.jsonl`).
+3. **Aplicar** (`revisao --aplicar`): formulário com erro (decisão desconhecida, reprovo sem motivo) não aplica nada. Trecho aprovado: `aprovado_pelo_responsavel`. Trecho reprovado: uma chamada `classificar_correcao` (Opus, esforço médio, teto 8000) e, depois, `reprovado_pelo_responsavel` com o id da correção. Decisão igual à última aplicada não se aplica de novo; a decisão mudada ou desfeita depois de aplicada vale ao aplicar outra vez, com o evento `decisao_desfeita` quando ela volta a vazia (brief 041). Cada aplicação grava em `saida/correcoes/aplicacoes.jsonl` o começo e o fim: a retomada de uma aplicação interrompida mostra também o que foi feito antes da parada, e aplicar sem novidade não regrava o resultado (brief 043). Resultado em `peticoes_para_aprovar/<rodada>/resultado_da_revisao.md`.
+4. **Correções** (`saida/correcoes/correcoes.jsonl`, só acrescentado, ids `K0001`…). Regra do programa: só se o padrão compila, acha o erro no trecho reprovado e não acha nada em trecho aprovado pelo responsável (a fórmula: falta no reprovado e está nos aprovados do mesmo elemento); senão, vira orientação ao redator, com o motivo. Recusa ou resposta fora do formato duas vezes: orientação ao redator com o motivo do responsável. A regra entra no passo do programa do `base`; a orientação, na `estrutura` do pedido de redação (`## Correções do revisor`); a pergunta, como item `correcao_<id>` da conferência. Alcance: `elemento` (tipos que têm o elemento), `variante` (só as partes naquela variante, brief 038), `tipo_de_peca` ou `todas`. Vale o elemento e a variante que o banco dá ao trecho, e não os do marcador (brief 043).
+5. **Reconferência**, sem API, logo depois de aplicar: as regras do programa sobre todas as aprovadas de todas as rodadas e sobre os exemplos ainda oferecidos. Exemplo com o erro: `erro_apontado` com o id da correção, e deixa de ser oferecido. Petição com o erro: `saida/correcoes/a_refazer.jsonl`, e o arquivo dela na pasta de aprovação vai para `a_refazer/`. A petição sai da lista quando a versão mais nova não tem mais nenhuma das violações, por uma linha nova de baixa (brief 043).
+6. **Refazer em lote** (`base --rodada bNN --refazer`, numa rodada nova): refaz pelo fluxo do `base` as petições da lista, com as correções violadas no `motivo` do primeiro pedido; a aprovada volta à pasta de aprovação da rodada nova e baixa a lista (`saida/correcoes/refeitas.jsonl`). Inclui os casos de cobertura de variante da rodada de origem; rodada em que o caso já tem desfecho é recusada, com o pedido de uma rodada nova (brief 043).
 
 ### 7.8 Página de revisão, correção em dois campos e atualização por trecho (brief 036)
 
-1. **Página** (`python -m fabrica revisar --rodada bNN`): `fabrica/interface/servidor.py` (só `http.server`) escuta só em 127.0.0.1, na primeira porta livre a partir de `[revisao] porta_inicial` (8765), e abre o navegador padrão; `Ctrl+C` encerra. A página (`fabrica/interface/revisao.html`, JavaScript simples, sem biblioteca nem internet) lê e grava os mesmos formulários `_revisao.md` do caminho pelo Terminal; a decisão é gravada na hora. Rotas JSON: `GET /api/rodadas`, `/api/peticoes`, `/api/peticao`, `/api/parecidos`, `/api/andamento`; `POST /api/decisao`, `/api/estimar`, `/api/aplicar`. Escrita só dentro de `peticoes_para_aprovar/` ou `saida/`. O comando segura a trava de comandos enquanto a página está aberta.
+1. **Página** (`python -m fabrica revisar --rodada bNN`): `fabrica/interface/servidor.py` (só `http.server`) escuta só em 127.0.0.1, na primeira porta livre a partir de `[revisao] porta_inicial` (8765; `portas_tentadas`, 50), e abre o navegador padrão; `Ctrl+C` encerra. A página (`fabrica/interface/revisao.html`, JavaScript simples, sem biblioteca nem internet) lê e grava os mesmos formulários `_revisao.md` do caminho pelo Terminal; a decisão é gravada na hora. Rotas JSON: `GET /api/rodadas`, `/api/peticoes`, `/api/peticao`, `/api/parecidos`, `/api/andamento`, `/api/sugestoes`, `/api/variantes`; `POST /api/decisao`, `/api/estimar`, `/api/aplicar`, `/api/sugestao`, `/api/variante`, `/api/variantes/pedir`, `/api/variantes/validar`. O `POST` é recusado (403) se o `Host` ou o `Origin` não for o do próprio servidor, ou se não vier como `application/json`; `/api/aplicar` só roda com o código que `/api/estimar` devolveu, e com as mesmas decisões (brief 043). Uma gravação por vez, e nenhuma durante a aplicação; decisão sobre texto que mudou depois de a página abrir é recusada (brief 041). Escrita só dentro de `peticoes_para_aprovar/` ou `saida/`. O comando segura a trava de comandos enquanto a página está aberta.
 2. **Correção em dois campos.** O formulário ganha `Versão correta:` (várias linhas, até o próximo `###`) depois de `Motivo:`; reprovar exige um dos dois. Motivo: classificação do brief 035 (com a versão correta no `conteudo`, se houver). Versão correta: entra literalmente numa versão nova da petição; o que as regras do programa acharem vira aviso e não impede a troca; o trecho novo vira exemplo (`pai` = o antigo, `criado` e `aprovado_pelo_responsavel`) e o antigo sai do banco.
-3. **Versões** (`saida/base/<rodada>/versoes/<id>_r<n>.md`, `_marcada.md` e `.json` com a origem, modelo `OrigemVersao`): `r1` é a aprovada em `aprovadas/`, que não muda. O trecho trocado ganha o exemplo `<código>_<rodada>r<n>_<caso>_<parte>`, e o marcador da parte aponta para ele. A pasta de aprovação mostra sempre a versão mais nova; o formulário é regravado: trecho sem mudança mantém a decisão, trecho do agente volta a "a revisar" com "atualizado pelo agente" no título, e a versão correta do responsável fica aprovada.
-4. **Atualização das parecidas** (`fabrica/atualizacao.py`). Cada correção e cada versão correta é uma origem. Alvos: em todas as petições aprovadas de todas as rodadas, menos a própria e as reprovadas pelo responsável (`base --reprovar`); regra do programa, só os trechos em que ela acha a violação; orientação ou pergunta, os trechos do mesmo elemento (com alcance `tipo_de_peca`, só no mesmo tipo); versão correta, os trechos do mesmo elemento em todos os tipos. Um pedido `atualizar_trecho` (Opus, esforço médio, teto 8000) por trecho; resposta `RespostaAtualizacao`. Atualiza: regras do programa na petição nova (divergência nova → segundo pedido com a divergência no `motivo`; de novo → a revisar pelo responsável), depois a conferência completa (`base_conferencia`; reprovada → a mudança não é gravada e o trecho fica a revisar pelo responsável); passou → versão nova, exemplo novo e `atualizado_por_correcao` no antigo, que deixa de ser oferecido. Cada trecho olhado: `saida/correcoes/atualizacoes.jsonl`; origem terminada: `origens_concluidas.jsonl` (retomada sem repetir pedidos). A reconferência do 035 roda depois, sobre a versão mais nova: o que não se consertou por trecho vai para "a refazer".
-5. **Estimativa** antes de gastar (`POST /api/estimar` e o Terminal, que pede `s` para seguir): decisões, classificações, versões, trechos e custo pessimista (teto de saída, atualização e uma conferência por trecho, tokens pelos caracteres, sem chamar a API). Acima de `[revisao] aviso_estimativa_centavos` (US$ 5,00), aviso em destaque.
+3. **Versões** (`saida/base/<rodada>/versoes/<id>_r<n>.md`, `_marcada.md` e `.json` com a origem, modelo `OrigemVersao`): `r1` é a aprovada em `aprovadas/`, que não muda. O trecho trocado ganha o exemplo `<código>_<rodada>r<n>_<caso>_<parte>`, e o marcador da parte aponta para ele. A pasta de aprovação mostra sempre a versão mais nova; o formulário é regravado: trecho sem mudança mantém a decisão, também a escrita com erro de preenchimento; o motivo e a versão correta ainda não aplicados passam para o trecho novo, com aviso (brief 041); trecho do agente volta a "a revisar" com "atualizado pelo agente" no título, e a versão correta do responsável fica aprovada. O `.json` é gravado por último e diz que a versão existe. **Interrupção** (brief 043): a aplicação seguinte começa terminando o que ficou pela metade, em todas as rodadas (o exemplo, os eventos, a linha do trecho olhado e a pasta de aprovação); arquivo pela metade com outro conteúdo não é sobrescrito, e a versão usa o número seguinte.
+4. **Atualização das parecidas** (`fabrica/atualizacao.py`). Cada correção e cada versão correta é uma origem. Alvos: em todas as petições aprovadas de todas as rodadas, menos a própria e as reprovadas pelo responsável (`base --reprovar`); regra do programa, só os trechos em que ela acha a violação; orientação ou pergunta, os trechos do mesmo elemento (com alcance `tipo_de_peca`, só no mesmo tipo); versão correta, os trechos do mesmo elemento em todos os tipos. Um pedido `atualizar_trecho` (Opus, esforço médio, teto 8000) por trecho; resposta `RespostaAtualizacao`. Atualiza: regras do programa na petição nova (divergência nova → segundo pedido com a divergência no `motivo`; de novo → a revisar pelo responsável), depois a conferência completa (`base_conferencia`; reprovada → a mudança não é gravada e o trecho fica a revisar pelo responsável); passou → versão nova, exemplo novo e `atualizado_por_correcao` no antigo, que deixa de ser oferecido, salvo o aprovado ainda em uso (7.6). O erro que a correção manda tirar, se continua no texto novo, também gera o segundo pedido. Trecho que o agente não conseguiu atualizar volta a "a revisar", com o porquê no formulário; o `aprovo` fica sem efeito, e a reprovação do responsável continua (brief 043). Cada trecho olhado: `saida/correcoes/atualizacoes.jsonl`; origem terminada: `origens_concluidas.jsonl` (retomada sem repetir pedidos). A reconferência do 035 roda depois, sobre a versão mais nova: o que não se consertou por trecho vai para "a refazer".
+5. **Estimativa** antes de gastar (`POST /api/estimar` e o Terminal, que pede `s` para seguir): decisões, classificações, versões, trechos, número máximo de envios e custo no pior caso. Conta todo envio que pode acontecer: o segundo pedido ao agente, o segundo pedido por resposta fora do formato em cada tarefa e a conferência; correção ainda não classificada conta com o maior alcance possível, isto é, todos os trechos das outras petições (brief 043). Por isso, o número fica bem acima do gasto real. Tokens pelos caracteres, com o esquema da resposta, sem chamar a API. Sem decisão nova, mas com trechos pendentes, a página oferece "Retomar". Acima de `[revisao] aviso_estimativa_centavos` (US$ 5,00), aviso em destaque.
 6. **Cartões** (correção de 2026-12-09): no alto, a situação por escrito ("A revisar", "Aprovado", "Reprovado" ou "Atualizado pelo agente"; nas sugestões, "A validar", "Aprovada" ou "Recusada"); só os botões das ações possíveis (a revisar: Aprovar e Reprovar; aprovado: Reprovar e Desfazer aprovação; reprovado: Aprovar e Desfazer reprovação; o mesmo nas sugestões), cada um no seu lugar reservado, nenhum "aceso". De aprovado, Reprovar abre os dois campos com o texto já escrito. O painel "Mesmo trecho nas outras petições" abre pelo botão "Ver nas outras petições" ou pelo clique no cartão sem texto selecionado; abri-lo não refaz os cartões, e a seleção de texto continua.
 
 ### 7.9 Sugestão de elemento validada pelo responsável (`sugestao_elemento.py`, brief 037)
@@ -912,8 +1017,16 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 2. **Pedido:** `estrutura` = índice do catálogo (v7 e elementos novos aprovados), mapa do tipo, sugestões vivas e recusadas do tipo (com a observação do responsável); `ficha` = tipo, matéria, tese e rito; `conteudo` = cada trecho, com a seção e os vizinhos. Resposta `RespostaSugestaoElemento`: um item por trecho, `liberar_existente`, `criar_novo` (ficha completa, com a família) ou `mesma_sugestao` (o id, `S` mais 4 dígitos, vale no campo `sugestao` ou no `codigo`: o que tiver o padrão; nenhum, ou dois ids diferentes, é fora do formato; correção do 037, 2026-12-09); resposta incompleta, com bloco fora do mapa ou com sugestão desconhecida é fora do formato (um pedido igual; de novo, o trecho fica sem sugestão, e o relatório da rodada diz). Na retomada, antes de qualquer pedido novo e da estimativa, as respostas já gravadas e recusadas como fora do formato (versões de pedido de que nenhuma tentativa foi usada) são relidas pela regra atual, sem chamar a API.
 3. **Programa:** código de liberação fora do catálogo ou com `[conferir]` vira `criar_novo` sem ficha, com a recusa na justificativa (não pode ser aprovado; recusar faz a IA sugerir de novo). Elemento novo recebe o próximo número livre no fim da família, contando os pendentes; o recusado fica vago.
 4. **Eventos** em `saida/elementos/sugestoes.jsonl` (`sugerida`, `trecho_agrupado`, `aprovada`, `recusada`, `validacao_desfeita`), ids `S0001`…
-5. **Validação na página** (filtro "Sugestões de elemento"; `GET /api/sugestoes`, `POST /api/sugestao`): aprovar, recusar (com observação) ou desfazer, com confirmação; repetir a decisão não muda nada. A cada validação, `saida/elementos/complemento.json` é refeito dos eventos (liberações e elementos novos), com a cópia do anterior em `saida/elementos/.historico/` (exceção declarada à regra de não sobrescrever em `saida/`, como o `rodadas.json`).
+5. **Validação na página** (filtro "Sugestões de elemento"; `GET /api/sugestoes`, `POST /api/sugestao`): aprovar, recusar (com observação) ou desfazer, com confirmação; repetir a decisão não muda nada. A cada validação, `saida/elementos/complemento.json` é refeito dos eventos (liberações e elementos novos), com a cópia do anterior em `saida/elementos/.historico/` (exceção à regra de não sobrescrever em `saida/`, como o `rodadas.json`; ADR 003). Cada liberação leva a data da aprovação dela. Repetir uma decisão completa o que uma interrupção deixou pela metade (brief 043).
 6. **Efeito:** `elementos.ler_catalogo_gravado` e `elementos.ler_mapa` somam o complemento ao catálogo v7 e ao mapa, que não mudam; valem para a escolha de exemplos, as fichas dos pedidos, a conferência dos marcadores e o formulário. Aprovar liga os trechos cobertos: evento `elemento_atribuido` no banco (desfazer: `atribuicao_desfeita`) e o nome do elemento no título do trecho no formulário, com a decisão do texto mantida e a cópia do formulário em `.historico/`. O marcador na petição continua `sem_codigo`; o código do trecho vale pelo banco.
+
+### 7.10 Variantes de elemento (`variantes.py`, brief 038)
+
+1. **O que é:** tipos diferentes da mesma parte da petição, dentro de um elemento (por exemplo, procuração com poderes gerais ou com poderes especiais, no C04). O código do catálogo não muda. As aprovadas de início estão em `dados/elementos/variantes_aprovadas.json`; as propostas pela IA e validadas na página, em `saida/elementos/variantes.jsonl`, só acrescentado. O programa usa as duas.
+2. **Marcador:** `<!-- elemento: C04 | variante: C04-especiais -->`. Na redação, toda parte de elemento com variantes tem exatamente uma, e variante que não existe é divergência do programa. Nas partes já escritas, vale a do banco: a da classificação ou a da troca do responsável na página. Variante que deixou de existir volta a "sem variante" (brief 043).
+3. **Cobertura:** cada variante precisa de pelo menos uma petição aprovada em cada tipo em que o elemento aparece. A variante pedida a cada caso segue essa conta e fica em `<id>_variantes.json`. `base --rodada bNN --cobrir-variantes` monta, uma vez por rodada (`casos_cobertura.json`), os casos que faltam; variante aprovada depois pede uma rodada nova, e a mensagem diz isso.
+4. **Classificação:** `elementos --classificar-variantes --rodada bNN`, tarefa `classificar_variante`, para as partes já escritas. Se nenhuma variante descreve o texto, a resposta é `nenhuma_destas`, com a justificativa (brief 043): não há segundo pedido, o trecho fica "sem variante", o evento `nenhuma_variante` guarda a justificativa e as variantes oferecidas, e a página a mostra. O trecho só é pedido de novo quando as variantes do elemento mudarem. `nenhuma_destas` não é variante: não vale no marcador nem entra na cobertura.
+5. **Proposta:** `elementos --propor-variantes`, tarefa `propor_variantes`, para os elementos marcados na página com "Este elemento tem tipos diferentes": de duas a quatro variantes, a partir de até 10 trechos (`[variantes]`). A validação é na página.
 
 ---
 
@@ -936,7 +1049,12 @@ Um só ponto de entrada: `python -m fabrica <comando>`. `fabrica/__main__.py` n�
 | `python -m fabrica ensaio --fechar <rodada>` | Aplica a regra de 5.12.1: confere as três peças de ficha a pacote, os erros em miniatura, o formato, o congelamento e o contexto do modelo local; se tudo passa, grava `ensaio_aprovado` e `aprovado_em` em `saida/rodadas.json`; senão, mostra cada motivo e não grava nada. Construído no brief 023 |
 | `python -m fabrica base --rodada bNN [--casos B01,B11]` | Escreve e confere pelo Opus a base de petições-modelo, fora da esteira (seção 7.5); retomável. Construído no brief 032; catálogo de elementos e banco de exemplos no brief 033 |
 | `python -m fabrica base --rodada bNN --reprovar B03 --motivo "..."` | Retira do banco de exemplos as partes de uma peça aprovada que o responsável reprovou; não chama a API (seções 7.5 e 7.6). Construído no brief 033 |
-| `python -m fabrica elementos --importar <catálogo .md>` | Grava `dados/elementos/catalogo_v7.json` a partir do catálogo (seção 7.6). Construído no brief 033 |
+| `python -m fabrica base --rodada bNN --cobrir-variantes` | Monta e roda os casos que cobrem as variantes ainda sem petição aprovada; mostra as chamadas e o custo e pede confirmação (seção 7.10). Construído no brief 038 |
+| `python -m fabrica base --trocar-enderecamento` | Põe a fórmula do endereçamento nas petições já aprovadas de todas as rodadas e tira do banco os exemplos fora dela; sem API (seção 7.5). Construído no brief 043 |
+| `python -m fabrica elementos --importar <catálogo .md> --data AAAA-MM-DD --dono "nome"` | Grava `dados/elementos/catalogo_v7.json` a partir do catálogo (seção 7.6). Construído no brief 033; data e dono no brief 043 |
+| `python -m fabrica elementos --consolidar --versao N --data AAAA-MM-DD --dono "nome"` | Grava o catálogo e o mapa numa versão nova, com o que foi aprovado na página; sem API (seção 7.6). Construído no brief 043 |
+| `python -m fabrica elementos --classificar-variantes --rodada bNN` | Pede à IA a variante das partes já escritas; mostra as chamadas e o custo e pede confirmação (seção 7.10). Construído no brief 038 |
+| `python -m fabrica elementos --propor-variantes` | Pede à IA as variantes dos elementos marcados na página; mostra as chamadas e o custo e pede confirmação (seção 7.10). Construído no brief 038 |
 | `python -m fabrica base --rodada bNN --refazer` | Refaz, numa rodada nova, as petições da lista "a refazer" (seção 7.7). Construído no brief 035 |
 | `python -m fabrica revisao --preparar --rodada bNN` | Grava `peticoes_para_aprovar/<rodada>/` de uma rodada já feita; sem API (seção 7.7). Construído no brief 035 |
 | `python -m fabrica revisao --aplicar --rodada bNN` | Aplica as decisões dos formulários de revisão: modelos aprovados, correções classificadas pela IA e reconferência (seção 7.7). Brief 036: mostra a estimativa e pede confirmação; aplica a versão correta e atualiza as petições parecidas por trecho (seção 7.8). Construído no brief 035 |
@@ -944,7 +1062,7 @@ Um só ponto de entrada: `python -m fabrica <comando>`. `fabrica/__main__.py` n�
 | `python -m fabrica revisar --rodada bNN` | Abre no navegador a página de revisão das petições-modelo (seção 7.8); `Ctrl+C` encerra. Construído no brief 036 |
 | Um comando para cada um dos demais fluxos de 1.4 | Preparação, ensaio, erros plantados, teste dos conferentes, publicação e relatório. O nome de cada um é fixado no brief da fase que constrói o módulo e registrado aqui no mesmo brief |
 
-**Rede:** a fábrica não escuta em nenhuma porta. Só faz conexões de saída para a API da Claude e para o Ollama em `127.0.0.1:11434`.
+**Rede:** a fábrica não abre porta, salvo a página de revisão, só em 127.0.0.1 e só enquanto o comando `revisar --rodada` está aberto. Só faz conexões de saída para a API da Claude e para o Ollama em `127.0.0.1:11434`.
 
 ---
 

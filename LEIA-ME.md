@@ -1,6 +1,6 @@
 # LEIA-ME — Petições Sintéticas
 
-Este arquivo é a versão inicial (brief 001). O detalhe de cada ponto está nos documentos de `docs/`, citados em cada seção.
+O detalhe de cada ponto está nos documentos de `docs/`, citados em cada seção.
 
 ## O que é a fábrica
 
@@ -31,7 +31,7 @@ uv sync
 ```
 
 - **Conferir o código (o gate):** `scripts/verificar.sh`. Não gasta nada: nenhum teste chama a API da Claude nem o modelo local.
-- **Comandos da fábrica:** `python -m fabrica <comando>`. Nesta versão inicial nenhum comando existe ainda: o programa recusa qualquer comando. Os comandos previstos (preparação, fichas, avançar, revisar, ensaio, erros plantados, teste dos conferentes, publicação e relatório) entram um a um, nos briefs que os constroem, e cada um é registrado em `docs/ARQUITETURA.md`, seção 8, e neste arquivo.
+- **Comandos da fábrica:** `python -m fabrica <comando>`. A lista completa está em `docs/ARQUITETURA.md`, seção 8; o passo a passo do ensaio, em `docs/roteiros/`. Um comando por vez: o segundo é recusado enquanto o primeiro roda.
 - **Base de petições-modelo (brief 032):** `python -m fabrica base --rodada b01 [--casos B01,B11]` escreve e confere pelo Opus as 20 petições-modelo de `dados/base/`, fora da esteira; o resultado fica em `saida/base/<rodada>/`. Desde o brief 033, as partes das petições aprovadas ficam no banco de exemplos, em `saida/banco_exemplos/`, e `--reprovar B03 --motivo "..."` tira do banco as partes de uma petição reprovada.
 - **Revisão por trechos (brief 035):** `python -m fabrica revisao --preparar --rodada b01` grava em `peticoes_para_aprovar/b01/` as petições aprovadas, cada uma com o formulário de revisão, sem gastar API.
 - **Página de revisão (brief 036):** `uv run python -m fabrica revisar --rodada b01` abre no navegador a revisão por trechos, com aprovar, reprovar (motivo, versão correta ou os dois) e "Aplicar revisão"; `Ctrl+C` no Terminal fecha.
@@ -39,23 +39,31 @@ uv sync
 - **Classificar as variantes das petições já feitas (brief 038):** `uv run python -m fabrica elementos --classificar-variantes --rodada b01` pede à IA a variante de cada parte de elemento com variantes (mostra o custo e pede confirmação).
 - **Propor variantes novas (brief 038):** `uv run python -m fabrica elementos --propor-variantes` pede à IA as variantes dos elementos marcados na página com "Este elemento tem tipos diferentes"; a validação é na página, no filtro "Variantes a validar".
 - **Cobrir as variantes sem exemplo (brief 038):** `uv run python -m fabrica base --rodada b01 --cobrir-variantes` gera as petições que faltam na tabela de cobertura (mostra quantas e o custo, e pede confirmação).
+- **Trocar o endereçamento das petições já feitas (brief 043):** `uv run python -m fabrica base --trocar-enderecamento` põe a fórmula fixa do endereçamento (`dados/base/enderecamentos.json`) nas petições já aprovadas de todas as rodadas e tira do banco os exemplos fora dela. Não gasta API. Grava uma versão nova de cada petição e mantém as decisões já marcadas; o endereçamento reprovado volta a "a revisar", com aviso. Rode com a página de revisão fechada.
 - **Aplicar a revisão (brief 035):** `python -m fabrica revisao --aplicar --rodada b01` lê os formulários: trecho aprovado vira modelo; reprovado vira correção para todas as petições, classificada pela IA (centavos por trecho).
 - **Refazer as petições com erro (brief 035):** `python -m fabrica base --rodada b02 --refazer` refaz, numa rodada nova, as petições da lista "a refazer".
-- **Catálogo de elementos (brief 033):** `python -m fabrica elementos --importar docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md` grava `dados/elementos/catalogo_v7.json`.
+- **Catálogo de elementos (brief 033):** `python -m fabrica elementos --importar docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md --data 2026-12-02 --dono "nome de quem aprovou"` grava `dados/elementos/catalogo_v7.json`.
+- **Consolidar o catálogo (brief 043):** `uv run python -m fabrica elementos --consolidar --versao 8 --data AAAA-MM-DD --dono "nome de quem aprovou"` grava uma versão nova do catálogo e do mapa, com os elementos aprovados na página. Para usá-la, troque as duas linhas da seção `[elementos]` do `config/config.toml`. Não gasta API; não roda com rodada aberta.
 - A chave da API da Claude fica numa variável de ambiente da máquina, nunca num arquivo do repositório.
 
 ## Convivência com o Ollama (modelo local)
 
 O modelo local roda no Ollama, que pode ser compartilhado com outros projetos. A regra, copiada do plano:
 
-- antes de usar o modelo local, a fábrica consulta o `porteiro` pelo comando completo, com os dois caminhos do `config.toml` (brief 030): `/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe gemma4:26b-mlx --porta 11434 --json`;
-- consulta uma vez por `avancar`, na primeira conferência local, e reusa a resposta nas peças seguintes do mesmo comando;
+- antes de cada conferência local, a fábrica lê no Ollama quais modelos estão na memória (`/api/ps`, só leitura). Se o `gemma4:26b-mlx` já está carregado, envia o pedido; se não está, ou se a leitura falha, consulta antes o `porteiro` (brief 043);
+- a consulta ao `porteiro` é pelo comando completo, com os dois caminhos do `config.toml` (brief 030): `/opt/homebrew/bin/python3 /Users/sidarta48/github/porteiro_local/bin/porteiro cabe gemma4:26b-mlx --porta 11434 --json`;
+- é, portanto, uma consulta por carga do modelo, e não por peça. Depois de um "não cabe" até o fim da espera, o mesmo comando não consulta outra vez;
 - lê a resposta pelo campo `codigo_de_saida` do JSON: 0 roda; 1 espera 60 segundos e consulta de novo, por até 15 minutos; 2 e 3 deixam o modelo local indisponível. JSON ilegível, porteiro ausente ou sem resposta em 30 segundos contam como 3, com ocorrência registrada;
 - confere, na lista de modelos do Ollama, que o digest do `gemma4:26b-mlx` é o do `config.toml`;
 - se o modelo local ficar indisponível, vale a válvula de escape (`docs/ARQUITETURA.md`, seção 5.12.4);
+- o modelo pode ocupar até 33 GiB de memória numa rodada longa;
 - a fábrica **nunca** inicia, para, reinicia ou descarrega o Ollama nem um modelo dele.
 
 O Ollama e o `porteiro` são desejáveis, não obrigatórios.
+
+## Rede
+
+A fábrica não abre porta, salvo a página de revisão, só em 127.0.0.1 e só enquanto o comando `revisar --rodada` está aberto. Fora isso, só faz conexões de saída para a API da Claude e para o Ollama da própria máquina.
 
 ## A semente não refaz o texto
 
