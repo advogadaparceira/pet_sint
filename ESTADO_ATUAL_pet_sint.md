@@ -2,7 +2,7 @@
 
 **Nome do arquivo:** `ESTADO_ATUAL_pet_sint.md`.
 
-**Versão:** 7 · **Data:** 2026-12-23 · **Medido em:** a data de cada linha; o gate, em 2026-12-23
+**Versão:** 8 · **Data:** 2026-12-24 · **Medido em:** a data de cada linha; o gate, em 2026-12-24
 
 Situação de hoje. Cada versão nova substitui esta; as anteriores ficam no histórico do git. Todo número vem com a data da medição. Substitui, desde o brief 030, as seções vivas de `docs/PLAN.md`, que fica no lugar só porque testes e briefs antigos o citam. O histórico dos briefs está em `CONTEXT_pet_sint.md`.
 
@@ -21,7 +21,8 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; aberta no Mac com a rodada `b01`, sem aplicar nada | 3 petições, 56 trechos na página (2026-12-03) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033 | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 68 eventos (2026-12-02) |
-| Gate | `scripts/verificar.sh` | Em uso | 1483 testes passando no Mac (2026-12-23, brief 041) |
+| Gate | `scripts/verificar.sh` | Em uso | 1512 testes passando no Mac (2026-12-24, brief 039) |
+| Medição do modelo local, só para o responsável rodar | `scripts/medir_modelo_local.py`, `scripts/medicao_039/`; resultados em `saida/medicoes/` (fora do git) | Construída no brief 039; ainda não rodada | — |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
 | Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
@@ -32,15 +33,17 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | O quê | Brief | Situação |
 |---|---|---|
-| Correções para integrar o `base-032` | 041 | Entregue em 2026-12-23, no ramo `base-032`; espera a integração pelo responsável |
-| Auditoria do ramo `base-032` | 040 | Feita em 2026-12-23: integra depois das nove correções do 041; os outros defeitos ficaram no 042 |
-| Regras de comparação e os outros defeitos da auditoria | 042 | Escrito, com as decisões do responsável de 2026-12-23; não executado; roda depois da integração |
-| Base de 20 petições-modelo pelo Opus | 032 | Entregue em 2026-12-01, no ramo `base-032`; espera a integração |
-| Catálogo de elementos e banco de exemplos na base | 033 (versão 2) | Entregue em 2026-12-02, no mesmo ramo `base-032`; espera a integração e o responsável rodar as 10 primeiras petições |
-| Variantes de elemento, com exemplos de cada uma na base | 038 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --classificar-variantes --rodada b01` e, depois de ver a tabela de cobertura, `base --rodada b01 --cobrir-variantes` |
-| Sugestão de elemento validada pelo responsável | 037 | Entregue no mesmo ramo `base-032`; espera o responsável rodar `elementos --sugerir --rodada b01` e validar as sugestões |
-| Interface de revisão e correção em dois campos | 036 | Entregue no mesmo ramo `base-032`; espera a integração e a revisão das 3 petições pela página |
-| Revisão por trechos e pasta de aprovação | 035 | Entregue no mesmo ramo `base-032`; espera a integração e a revisão das 3 petições de `peticoes_para_aprovar/b01/` |
+| Medição do `gemma4:26b-mlx` no conferente local | 039 | Programa entregue em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; espera o responsável rodar a medição |
+| Página, banco de exemplos, catálogo, origem e documentos | 043 | Escrito em 2026-12-24; não executado; roda depois do 042 |
+| Correções para integrar o `base-032` | 041 | Integrado ao `main` em 2026-12-24 (`0d4f6b7`) |
+| Auditoria do ramo `base-032` | 040 | Feita em 2026-12-23: integra depois das nove correções do 041; os outros defeitos ficaram no 042 e no 043 |
+| O que afeta o ensaio: comparação, envio, leitura integral, proteção dos pedidos e modelo local | 042 | Reescrito em 2026-12-24, com as decisões do responsável; não executado; roda depois da medição do 039 |
+| Base de 20 petições-modelo pelo Opus | 032 | Entregue em 2026-12-01; integrado ao `main` em 2026-12-24 |
+| Catálogo de elementos e banco de exemplos na base | 033 (versão 2) | Entregue em 2026-12-02, integrado ao `main` em 2026-12-24; espera o responsável rodar as 10 primeiras petições |
+| Variantes de elemento, com exemplos de cada uma na base | 038 | Integrado ao `main` em 2026-12-24; espera o responsável rodar `elementos --classificar-variantes --rodada b01` e, depois de ver a tabela de cobertura, `base --rodada b01 --cobrir-variantes` |
+| Sugestão de elemento validada pelo responsável | 037 | Integrado ao `main` em 2026-12-24; espera o responsável rodar `elementos --sugerir --rodada b01` e validar as sugestões |
+| Interface de revisão e correção em dois campos | 036 | Integrado ao `main` em 2026-12-24; espera a revisão das 3 petições pela página |
+| Revisão por trechos e pasta de aprovação | 035 | Integrado ao `main` em 2026-12-24; espera a revisão das 3 petições de `peticoes_para_aprovar/b01/` |
 | Endereçamento do CPC de 2015, regras fixas (guardrails) e pasta de aprovação | 034 | Escrito e não executado, substituído pelo 035 |
 | Base de petições (versão anterior) | 031 | Escrito e não executado, substituído pelo 032 |
 | Ensaio de três peças | 024 | Rodado (`e01`, 2026-11-28); as três peças descartadas na terceira versão |
@@ -73,7 +76,9 @@ As nove correções do brief 041 (A1 a A9 do relatório do 040):
 8. "Aplicar revisão" não começa com texto não salvo, e o fim da aplicação não o apaga.
 9. Segundo pedido de tipos do mesmo elemento, com outro texto, é recusado com aviso.
 
-Próximo passo: o responsável integra o `base-032` em `main`; depois, o brief 042.
+Próximo passo: o responsável roda a medição do 039 (roteiro no relatório `docs/docs/doc_039_medicao_do_gemma4_26b_2026-12-24.md`); a sessão do Project escreve a conclusão de viabilidade; depois, os briefs 042 e 043 e um ensaio novo.
+
+**O ensaio não pode começar antes disso:** o `gemma3:27b` do `config.toml` não está mais instalado no Mac (lista de modelos do Ollama, 2026-12-24).
 
 ## 4. Parado
 
@@ -224,7 +229,8 @@ As regras do executor estão em `AGENTS_pet_sint.md`. Exceções ao padrão comu
 
 Pendências de Sidarta Borges abertas pelos briefs 032 e 033 (2026-12-02):
 
-- **Aceitar o pedido de integração do ramo `base-032` em `main`** (briefs 032 a 041; as correções que a auditoria do 040 exigia estão feitas) e depois rodar `python -m fabrica base --rodada b01 --casos B01,B03,B11` (cerca de US$ 1,50); se os três saírem bem, as 10 petições da decisão 12 (US$ 6 a 9); ler as versões limpas, reprovar com `--reprovar` as que não servirem e só então rodar os outros 10 casos. Roteiro no relatório do 033, que substitui o do 032.
+- **Rodar a medição do modelo local** (brief 039, 2026-12-24), pelo roteiro do relatório.
+- Integração do `base-032`: feita em 2026-12-24 (`0d4f6b7`). Depois dela, rodar `python -m fabrica base --rodada b01 --casos B01,B03,B11` (cerca de US$ 1,50); se os três saírem bem, as 10 petições da decisão 12 (US$ 6 a 9); ler as versões limpas, reprovar com `--reprovar` as que não servirem e só então rodar os outros 10 casos. Roteiro no relatório do 033, que substitui o do 032.
 
 Pendências de Sidarta Borges, como estavam em `docs/PLAN.md`:
 
