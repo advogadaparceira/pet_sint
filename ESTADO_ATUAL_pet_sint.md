@@ -2,7 +2,7 @@
 
 **Nome do arquivo:** `ESTADO_ATUAL_pet_sint.md`.
 
-**Versão:** 11 · **Data:** 2026-12-24 · **Medido em:** a data de cada linha; o gate, em 2026-12-24
+**Versão:** 12 · **Data:** 2026-12-24 · **Medido em:** a data de cada linha; o gate, em 2026-12-24
 
 Situação de hoje. Cada versão nova substitui esta; as anteriores ficam no histórico do git. Todo número vem com a data da medição. Substitui, desde o brief 030, as seções vivas de `docs/PLAN.md`, que fica no lugar só porque testes e briefs antigos o citam. O histórico dos briefs está em `CONTEXT_pet_sint.md`.
 
@@ -14,14 +14,14 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | Peça | Onde está | Estado | Medição |
 |---|---|---|---|
-| Fábrica, com os comandos `preparar`, `ensaio`, `fichas`, `avancar`, `revisar`, `erros`, `testar`, `publicar`, `relatorio` | `fabrica/` (ponto de entrada `fabrica/__main__.py`) | Ensaio `e01` rodado em 2026-11-28: 42 chamadas, US$ 0,67; as três peças descartadas na terceira versão, sobretudo pelas regras de comparação de forma (`saida/conferencias/e01_*_v3.json`, no Mac) | 45 arquivos de código no mypy (2026-12-24, brief 044) |
+| Fábrica, com os comandos `preparar`, `ensaio`, `fichas`, `avancar`, `revisar`, `erros`, `testar`, `publicar`, `relatorio` | `fabrica/` (ponto de entrada `fabrica/__main__.py`) | Ensaio `e01` rodado em 2026-11-28: 42 chamadas, US$ 0,67; as três peças descartadas na terceira versão, sobretudo pelas regras de comparação de forma (`saida/conferencias/e01_*_v3.json`, no Mac) | 46 arquivos de código no mypy (2026-12-24, brief 046). Ensaio `e02` aberto, com duas das três petições já com veredito final (2026-12-24) |
 | Base de petições-modelo: comando `base`, fora da esteira | `fabrica/base.py`, `dados/base/`, `instrucoes/base_*.md` | Construído no brief 032; catálogo de elementos e banco de exemplos no brief 033; `--refazer` e pasta de aprovação no brief 035; endereçamento fixo por tipo no brief 043; rodada `b01` completa no Mac, com o código do brief 042 | 20 casos, 20 aprovadas; US$ 10,54 na rodada (2026-12-24, 4h25) |
 | Revisão por trechos e correções do revisor: comando `revisao` | `fabrica/revisao_trechos.py`; `peticoes_para_aprovar/` e `saida/correcoes/` (fora do git) | Construído no brief 035; revisão da `b01` começada pelo responsável, no Mac | 20 petições, 328 trechos nos formulários, 23 com decisão, 22 da B01 e 1 da B02; a revisar, pela regra do brief 044, 76 (2026-12-24, 4h34); no banco, 22 aprovações e 1 reprovação (2026-12-24, 4h25) |
 | Sugestões de elemento validadas pelo responsável: `elementos --sugerir` e o filtro da página | `fabrica/sugestao_elemento.py`; `saida/elementos/` (fora do git) | Construído no brief 037; em uso na `b01` | 3 sugestões aprovadas, 14 trechos ligados a um elemento (2026-12-24, 4h25) |
-| Página de revisão e atualização por trecho: `revisar --rodada` | `fabrica/interface/`, `fabrica/atualizacao.py`, `fabrica/pendencia.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; uma aplicação feita na `b01`; desde o brief 044, os números contam só o que falta o responsável ler | versões `B01_r2` e `B11_r2`; dos trechos olhados pelo agente, 1 atualizado e 1 a revisar (2026-12-24, 4h25) |
+| Página de revisão e atualização por trecho: `revisar` | `fabrica/interface/`, `fabrica/atualizacao.py`, `fabrica/pendencia.py`, `fabrica/revisao_fabrica.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; uma aplicação feita na `b01`; desde o brief 044, os números contam só o que falta o responsável ler; desde o 046, abre também o ensaio e a rodada | versões `B01_r2` e `B11_r2`; dos trechos olhados pelo agente, 1 atualizado e 1 a revisar (2026-12-24, 4h25) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033; o brief 043 permite consolidar os elementos novos numa versão nova, escolhida no `config.toml` | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 627 eventos, dos quais 212 exemplos criados (2026-12-24, 4h25) |
-| Gate | `scripts/verificar.sh` | Em uso | 1819 testes passando no Mac (2026-12-24, brief 044) |
+| Gate | `scripts/verificar.sh` | Em uso | 1877 testes passando no Mac (2026-12-24, brief 046) |
 | Medição do modelo local, só para o responsável rodar | `scripts/medir_modelo_local.py`, `scripts/medicao_039/`; resultados em `saida/medicoes/` (fora do git) | Rodada pelo responsável em 2026-12-24, completa | 14 de 14 chamadas; resultado na seção 2 do relatório do 039 |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
@@ -34,6 +34,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | O quê | Brief | Situação |
 |---|---|---|
 | Medição do `gemma4:26b-mlx` no conferente local | 039 | Medido em 2026-12-24; a conclusão de viabilidade, da mesma data, aprova a troca |
+| A página de correção abre as petições da fábrica | 046 | Executado em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; relatório em `docs/docs/doc_046_pagina_de_correcao_das_peticoes_da_fabrica_2026-12-24.md` |
 | Números da página mostram o trabalho pendente | 044 | Executado em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; relatório em `docs/docs/doc_044_contagem_do_trabalho_pendente_2026-12-24.md` |
 | Página, banco de exemplos, catálogo, origem, endereçamento, porteiro e documentos | 043 | Executado em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; relatório em `docs/docs/doc_043_pagina_banco_catalogo_e_documentos_2026-12-24.md` |
 | Correções para integrar o `base-032` | 041 | Integrado ao `main` em 2026-12-24 (`0d4f6b7`) |
@@ -77,7 +78,7 @@ As nove correções do brief 041 (A1 a A9 do relatório do 040):
 8. "Aplicar revisão" não começa com texto não salvo, e o fim da aplicação não o apaga.
 9. Segundo pedido de tipos do mesmo elemento, com outro texto, é recusado com aviso.
 
-Próximo passo: integrar o ramo `correcoes-antes-do-ensaio`; rodar `base --trocar-enderecamento` (19 das 20 petições da `b01` têm o endereçamento fora da fórmula, em 2026-12-24); terminar a revisão da `b01`; e um ensaio novo, rodado pelo responsável com o roteiro `docs/roteiros/roteiro_ensaio_2026-11-21.md`.
+Próximo passo: trazer o brief 046 a `~/github/pet_sint`; revisar o `e02` na página; rodar `base --trocar-enderecamento` (19 das 20 petições da `b01` têm o endereçamento fora da fórmula, em 2026-12-24); terminar a revisão da `b01`; e um ensaio novo, rodado pelo responsável com o roteiro `docs/roteiros/roteiro_ensaio_2026-11-21.md`.
 
 Em estudo, a pedido do responsável: a API escrevendo várias petições da base ao mesmo tempo (`docs/docs/relatorio_api_claude_em_paralelo_2026-12-24.md`). Se aprovado, vira o brief 044, antes do ensaio.
 
@@ -101,6 +102,14 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 - 025 · Rodada do MVP: roteiro para o responsável e leitura do relatório (Fase 13) · não iniciado · — · —
 
 ## 5. Decisões em vigor
+
+Decisões do responsável de 2026-12-24, aplicadas pelo brief 046:
+
+1. **Toda resposta do responsável é dada na página de revisão**, também a do ensaio e a da rodada. As perguntas no Terminal ficam só em `revisar --terminal`.
+2. **O texto de uma petição da fábrica nunca muda.** A correção vale para as petições seguintes e para as petições-modelo.
+3. **A fábrica escreve com o que ele validou:** as correções e os modelos aprovados entram no pedido de redação, congelados na abertura do ensaio ou da rodada.
+4. **O endereçamento das petições da fábrica é escrito pelo programa**, pela fórmula do rito.
+5. **A página abre em "A revisar"**, e o trecho que não precisa de revisão mostra só o Reprovar.
 
 Decisões do responsável de 2026-12-23 e 2026-12-24, aplicadas pelo brief 043:
 
@@ -245,12 +254,14 @@ Nas armadilhas abaixo, que são texto literal, "16.384 no MVP" é o valor antigo
 
 ## 7. Pendências
 
-Pendências de Sidarta Borges abertas pelos briefs 032 a 044:
+Pendências de Sidarta Borges abertas pelos briefs 032 a 046:
 
 - **Decidir sobre a base em paralelo** (2026-12-24): trocar ou não a decisão 11 de 2026-12-02, pelo relatório `docs/docs/relatorio_api_claude_em_paralelo_2026-12-24.md`.
 - **Atualizar os mapas de outros repositórios** (`llm_offline_por_projeto.md` e o mapa de portas do porteiro): pet_sint, `gemma4:26b-mlx`, porta 11434.
 - Integração do `base-032`: feita em 2026-12-24 (`0d4f6b7`). As 20 petições da `b01` já foram escritas.
-- **Integrar o ramo `correcoes-antes-do-ensaio`** (briefs 042 a 044) no `main`.
+- **Trazer o brief 046 a `~/github/pet_sint`**, com a página fechada. O ensaio `e02` para de avançar com o código novo: é esperado.
+- **Revisar o `e02` na página** (`uv run python -m fabrica revisar --rodada e02`) e aplicar.
+- **Decidir o brief 045** e, depois, abrir o ensaio novo.
 - **Rodar `uv run python -m fabrica base --trocar-enderecamento`**, sem custo de API, depois da integração e com a página de revisão fechada. Ele tira do banco também o endereçamento da B01 já aprovado, que é o da vara cível.
 - **Terminar a revisão da `b01`** pela página: 76 trechos a revisar, em 20 petições (2026-12-24, 4h34).
 

@@ -18,7 +18,7 @@
 - Arquivos que não pode tocar: `fabrica/estado.py` e `fabrica/comum/modelo_local.py` (são do 045); `config/`; o resto de `dados/` e de `instrucoes/`; `saida/` e `peticoes_para_aprovar/`; briefs e relatórios anteriores; `~/github/pet_sint` (só leitura) e qualquer outro repositório.
 - Teste de aceite: os da seção "Testes de aceite", escritos **antes** do código, com dados falsos e pasta temporária.
 - Critério de conclusão: testes passando, gate verde, também na cópia só com os arquivos do git, e entrega por `scripts/entregar.sh 046`.
-- Fora do escopo: mudar o layout da página; rodar comando da fábrica, a API ou o modelo local; mudar o texto de uma petição da fábrica já escrita; trocar os documentos fictícios (CPF, CNPJ, CEP) por campos; abrir ensaio ou rodada.
+- Fora do escopo: mudar o layout da página, salvo a parte e; rodar comando da fábrica, a API ou o modelo local; mudar o texto de uma petição da fábrica já escrita; trocar os documentos fictícios (CPF, CNPJ, CEP) por campos; abrir ensaio ou rodada.
 - Depende de: 044.
 
 ---
@@ -103,6 +103,14 @@ Hoje só as petições-modelo usam as correções e o banco. A fábrica passa a 
 4. **Local e data repetidos** no fim da manifestação. `instrucoes/redacao.md` ganha: `Local, data, nome e OAB do advogado aparecem uma vez só, no bloco Encerramento.` O programa reprova, no item `estrutura`, a linha de local e data que apareça mais de uma vez ou fora do Encerramento.
 5. **Nome da ação lido como nome de pessoa.** "AÇÃO DE REPETIÇÃO DE INDÉBITO C/C INDENIZAÇÃO POR DANO MORAL" foi tomado por dado real e custou uma refação. Em `dados_reais.py`, a linha em maiúsculas que começa por "AÇÃO" é o nome da ação e fica fora da busca de nomes. As outras buscas (documento, telefone, endereço) continuam nela.
 
+## Parte e — Filtro inicial e botão Aprovar (pedido do responsável de 24/12/2026, com o brief já em execução)
+
+1. A página abre no filtro "A revisar", não em "Todos", em qualquer rodada.
+2. O trecho que não está a revisar e não tem decisão do responsável (por exemplo, "Já validado na B01") não mostra o botão Aprovar. Continua só o Reprovar, para o caso de ele discordar.
+3. No filtro "A revisar" sem nenhum trecho, a mensagem é "Nada a revisar nesta petição."
+
+Nada mais muda no layout. Se um teste do 044 exigir o contrário, só esse teste é ajustado, com registro no relatório.
+
 ## Testes de aceite
 
 1. `revisar --rodada e01`, com dados falsos, abre a página: petições certas, última versão, trechos por bloco e os dois cartões gerais. Sem veredito final, a petição não aparece.
@@ -125,7 +133,10 @@ Hoje só as petições-modelo usam as correções e o banco. A fábrica passa a 
 18. Local e data duas vezes: reprova. Uma vez, no Encerramento: passa.
 19. O nome da ação do item d.5 não é dado real; um nome de pessoa na linha seguinte continua sendo.
 20. Página: `revisar` com outro comando rodando, e outro comando com a página aberta, mostram as frases certas.
-21. O layout da página não muda: os testes de estrutura do 044 passam sem alteração.
+21. O layout da página não muda: os testes de estrutura do 044 passam sem alteração, salvo o que a parte e contrariar.
+22. A página abre no filtro "A revisar", e trocar de rodada volta a ele.
+23. O trecho sem decisão e que não está a revisar não tem o botão Aprovar e tem o Reprovar; o trecho a revisar tem os dois; o aprovado e o reprovado continuam com os de hoje.
+24. No filtro "A revisar" vazio, a mensagem é "Nada a revisar nesta petição."; nos outros filtros, a de hoje.
 
 ## Divergências com o plano v15
 

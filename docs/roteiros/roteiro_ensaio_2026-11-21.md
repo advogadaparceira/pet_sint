@@ -100,7 +100,7 @@ A segunda linha precisa mostrar o serviço.
 
 ## 2. Os comandos, na ordem
 
-Rode **um comando por vez, num Terminal só**. Se um segundo comando for disparado enquanto outro roda, a fábrica recusa com "outro comando da fábrica está rodando": espere o primeiro terminar.
+Rode **um comando por vez, num Terminal só**. Se um segundo comando for disparado enquanto outro roda, a fábrica recusa com "outro comando da fábrica está rodando": espere o primeiro terminar. Se a mensagem for "a página de revisão está aberta", feche-a com Control+C na janela dela.
 
 O `avancar` escreve uma linha `passo: <peça> — <etapa>` a cada passo, para se ver que ele está trabalhando. Um passo de redação ou de conferência local pode levar alguns minutos.
 
@@ -108,13 +108,13 @@ Todo comando pode ser interrompido com Control+C, e isso é seguro: o estado est
 
 | # | Comando | O que faz | O que esperar |
 |---|---|---|---|
-| 1 | `python -m fabrica preparar` | Confere todos os dados e monta a estrutura de cada tipo. Não gasta nada | Termina sem erro e grava `saida/preparacao/`. Pode ser rodado de novo, quantas vezes quiser |
+| 1 | `python -m fabrica preparar` | Confere todos os dados e monta a estrutura de cada tipo. Não gasta nada | Termina sem erro e grava `saida/preparacao/`. Pode ser rodado de novo, quantas vezes quiser, mas só antes do passo 2: depois, ele apagaria a lista das suas correções e modelos que vale no ensaio |
 | 2 | `python -m fabrica ensaio` | Abre o ensaio `e01` e grava a impressão digital do código e dos dados | Mostra a rodada `e01` aberta e os três pedidos de ficha. Rodado de novo por engano, recusa: o ensaio aberto não se duplica |
 | 3 | `python -m fabrica avancar` | Leva cada peça ao próximo passo: ficha, redação, conferência e refação | Começa a gastar API. Termina com a linha `avancar: N passo(s).` **Repita até aparecer `avancar: 0 passo(s).`** |
-| 4 | `python -m fabrica revisar` | Mostra um cartão do ensaio por vez | **Repita até aparecer `Nenhum cartão pendente.`** Veja a seção 3 abaixo |
+| 4 | `python -m fabrica revisar --rodada e01` | Abre a página com as petições do ensaio | **Decida os trechos e os cartões até "a revisar" chegar a 0, clique em "Aplicar revisão" e feche com Control+C.** Veja a seção 3 abaixo |
 | 5 | `python -m fabrica erros --rodada e01` | Cria as cópias com erro das três peças | Grava a cópia por programa e os pedidos das cópias do Opus |
 | 6 | `python -m fabrica avancar`, e depois `python -m fabrica erros --rodada e01` de novo | Coleta as cópias e a verificação, e sorteia as amostras | Repita os dois, nessa ordem, até o `erros` mostrar a linha `erros: amostras sorteadas em ...` |
-| 7 | `python -m fabrica revisar` | Mostra as amostras reduzidas de cópias, uma por vez | **Repita até aparecer `Nenhum cartão pendente.`** Veja a seção 3 abaixo |
+| 7 | `python -m fabrica revisar --rodada e01` | Abre a página com as amostras reduzidas de cópias | **O mesmo do passo 4: até "a revisar" chegar a 0, "Aplicar revisão" e Control+C.** Veja a seção 3 abaixo |
 | 8 | `python -m fabrica testar --rodada e01` | Fecha o banco de cópias e registra o teste dos conferentes | Diz quantas conferências faltam |
 | 9 | `python -m fabrica avancar` | Leva as cópias e as peças pela conferência, às cegas | Repita até aparecer `avancar: 0 passo(s).` |
 | 10 | `python -m fabrica testar --rodada e01` | Calcula o resultado do teste | Mostra `testar: resultado em ...`. Se disser que faltam conferências, volte ao passo 9 |
@@ -122,20 +122,23 @@ Todo comando pode ser interrompido com Control+C, e isso é seguro: o estado est
 | 12 | `python -m fabrica relatorio --rodada e01` | Escreve o relatório do ensaio | Grava `saida/relatorios/relatorio_e01.md`, com o aviso "ensaio: sem valor de medida". Só depois do passo 10 mostrar o resultado: antes disso, o programa recusa |
 | 13 | `python -m fabrica ensaio --fechar e01` | Aplica a regra de passa ou para | Diz "aprovado" ou lista cada motivo da reprovação |
 
-Se o `avancar` mostrar uma linha `esperando: ...`, alguma peça espera uma resposta sua num cartão ou o modelo local: siga para o passo seguinte do roteiro.
+Se o `avancar` mostrar uma linha `esperando: ...`, alguma peça espera uma resposta sua na página ou o modelo local: siga para o passo seguinte do roteiro.
 
 Se um comando disser o que falta (por exemplo, `testar` antes das amostras respondidas), faça o que falta e rode o comando de novo.
 
-## 3. Os cartões (`revisar`)
+## 3. A página de revisão (`revisar`)
 
-O comando mostra um cartão por vez, faz as perguntas e, no fim, mostra as suas respostas juntas e pede confirmação. **Antes de confirmar, dá para corrigir qualquer resposta; depois, ela não muda.**
+Desde o brief 046, as respostas são dadas na página, a mesma das petições-modelo. O comando abre o navegador; para fechar, Control+C na janela do Terminal em que ele roda. **Enquanto a página está aberta, nenhum outro comando da fábrica roda**: feche-a antes do passo seguinte.
 
-- **Cartões do ensaio (passo 4), um por peça.** Mostram a peça e o veredito da fábrica juntos, porque o ensaio não é às cegas. Perguntas:
-  - **tudo saiu no formato certo?** Responda "não" se faltar um bloco, se um campo vier vazio ou trocado, se houver texto cortado ou estranho, e diga o que saiu errado;
-  - **há algum nome, número ou dado que pareça real?**
+- **Petições do ensaio (passo 4).** À esquerda, uma por peça. No centro, um cartão por trecho e, no fim, dois cartões gerais:
+  - **Formato da petição:** reprove se faltar um bloco, se um campo vier vazio ou trocado, se houver texto cortado ou estranho, e escreva o que saiu errado;
+  - **Dado que pareça real:** aprove se não há nenhum; reprove se há, com o trecho no motivo.
 
-  A pergunta é sobre o formato, não sobre a qualidade jurídica.
-- **Amostras reduzidas (passo 7).** Para cada cópia com erro aceita, diga se o erro existe e se é o que o gabarito diz. Na cópia descartada, se houver, diga se o erro pedido existe nela.
+  O trecho reprovado por conteúdo não reprova o formato: o motivo e a versão correta valem para as próximas petições, e o texto desta não muda.
+- **Amostras reduzidas (passo 7).** Cada cópia é um item à esquerda. Aprovar é "sim", Reprovar é "não". Na cópia aceita: o erro existe? É o erro do gabarito? Na descartada, se houver: o erro pedido existe?
+- **Aplicar revisão.** Mostra a estimativa de custo e pede confirmação. A petição que não tem mais nada a revisar é respondida nessa hora, e **a resposta não muda depois**. Até lá, qualquer decisão pode ser mudada.
+
+As perguntas antigas, uma a uma no Terminal, continuam em `python -m fabrica revisar --terminal`.
 
 ## 4. O que nunca fazer durante o ensaio
 
