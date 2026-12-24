@@ -154,6 +154,7 @@ const estado = {
   filtro: "todos", escolhido: null, porParte: false, parecidos: null,
   abertos: {}, rascunhos: {}, mensagens: {},
   sujos: {}, salvosEm: {}, confirmando: {},
+  lidos: {}, nomes: {},  // brief 041: o que o servidor tinha em cada trecho quando a página o leu
   sugestoes: [], pendentesSug: 0, observacoes: {},
   propostas: [], pendentesVar: 0, cobertura: [], trocandoVariante: {}, pedindoTipos: {}, tipos: {}, filtroVariante: "",  // brief 038  // brief 037  // alterações não salvas e o horário do último salvamento
 };
@@ -195,11 +196,32 @@ async function pegar(caminho) {
 async function enviar(caminho, corpo) {
   const r = await fetch(caminho, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
   const dados = await r.json();
-  if (!r.ok) throw new Error(dados.erro || "falha");
+  if (!r.ok) throw Object.assign(new Error(dados.erro || "falha"), { mudou: !!dados.mudou });
   return dados;
 }
 const q = (s) => encodeURIComponent(s);
 const chave = (rodada, id, trecho) => rodada + "|" + id + "|" + trecho;
+
+// Brief 041: guarda o que o servidor tem em cada trecho, para mandar junto com a decisão.
+// O trecho com texto não salvo fica com o que foi lido antes de o senhor começar a escrever:
+// é assim que o servidor percebe que outra aba, ou o Terminal, mudou o formulário.
+function anotarLidos(trechos, rodada, id) {
+  for (const t of trechos) {
+    const k = chave(rodada || t.rodada, id || t.id, t.trecho);
+    estado.nomes[k] = (rodada || t.rodada) + ", " + (id || t.id) + ", trecho " + t.numero + " (" + t.nome + ")";
+    if (estado.sujos[k] && estado.lidos[k]) continue;
+    estado.lidos[k] = { decisao: t.decisao || "", motivo: t.motivo || "", versao: t.versao || "" };
+    if (!estado.sujos[k]) delete estado.rascunhos[k];
+  }
+}
+// Uma gravação de cada vez: a seguinte já leva o que a anterior deixou no servidor.
+let fila = Promise.resolve();
+function naFila(acao) {
+  const feita = fila.then(acao);
+  fila = feita.catch(() => {});
+  return feita;
+}
+const comTexto = (r) => !!(r && (r.motivo.trim() || r.versao.trim()));
 
 // --- carga ----------------------------------------------------------------------------
 
@@ -234,6 +256,7 @@ async function carregarRodada() {
 
 async function carregarPeticao() {
   estado.peticao = estado.atual ? await pegar("/api/peticao?rodada=" + q(estado.rodada) + "&id=" + q(estado.atual)) : null;
+  if (estado.peticao) anotarLidos(estado.peticao.trechos, estado.peticao.rodada, estado.peticao.id);
   if (estado.escolhido) await carregarParecidos(estado.escolhido);
   desenhar();
 }
@@ -241,6 +264,7 @@ async function carregarPeticao() {
 async function carregarParecidos(trecho) {
   estado.escolhido = trecho;
   estado.parecidos = await pegar("/api/parecidos?trecho=" + q(trecho));
+  anotarLidos(estado.parecidos.trechos);
 }
 
 async function recarregar() {
@@ -271,23 +295,29 @@ function temSelecao() {
   return !!s && !s.isCollapsed && s.toString().trim() !== "";
 }
 
-async function salvar(t, rodada, id, decisao) {
+function salvar(t, rodada, id, decisao) {
+  return naFila(() => salvarAgora(t, rodada, id, decisao));
+}
+
+async function salvarAgora(t, rodada, id, decisao) {
   const k = chave(rodada, id, t.trecho);
-  const rascunho = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
+  const enviado = estado.rascunhos[k];
+  const lido = estado.lidos[k] || { decisao: t.decisao || "", motivo: t.motivo || "", versao: t.versao || "" };
+  const rascunho = enviado || lido;
   // O texto escrito vai sempre junto: trocar ou desfazer a decisão nunca o apaga.
-  const corpo = { rodada, id, trecho: t.trecho, decisao, motivo: rascunho.motivo, versao: rascunho.versao };
-  if (decisao === "reprovo") {
-    delete estado.sujos[k];  // o campo pode mudar de novo enquanto o pedido vai
-    if (!corpo.motivo.trim() && !corpo.versao.trim()) {
-      estado.abertos[k] = true;
-      estado.mensagens[k] = { erro: true, texto: "Preencha o motivo, a versão correta ou os dois; sem eles, a reprovação não é salva." };
-      desenhar();
-      return;
-    }
+  const corpo = { rodada, id, trecho: t.trecho, decisao, motivo: rascunho.motivo, versao: rascunho.versao, lido: lido };
+  if (decisao === "reprovo" && !comTexto(corpo)) {
+    estado.abertos[k] = true;
+    estado.mensagens[k] = { erro: true, texto: "Preencha o motivo, a versão correta ou os dois; sem eles, a reprovação não é salva." };
+    desenhar();
+    return;
   }
   const antes = t.decisao;
   try {
-    await enviar("/api/decisao", corpo);
+    const r = await enviar("/api/decisao", corpo);
+    estado.lidos[k] = r.lido;
+    // O campo pode ter mudado de novo enquanto o pedido ia: aí o texto novo continua não salvo.
+    if (estado.rascunhos[k] === enviado) { delete estado.rascunhos[k]; delete estado.sujos[k]; }
     if (decisao === "reprovo") {
       delete estado.mensagens[k];
       estado.salvosEm[k] = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
@@ -296,10 +326,12 @@ async function salvar(t, rodada, id, decisao) {
         : antes === "reprovo" ? "Reprovação desfeita. O motivo e a versão correta continuam no formulário."
         : "Aprovação desfeita.";
       estado.mensagens[k] = { erro: false, texto };
-      delete estado.abertos[k]; delete estado.salvosEm[k]; delete estado.sujos[k];  // o texto foi junto
+      delete estado.salvosEm[k];
+      if (!estado.sujos[k]) delete estado.abertos[k];  // o texto foi junto
     }
   } catch (falha) {
-    if (decisao === "reprovo") estado.sujos[k] = true;
+    // Recusado: o que o senhor digitou fica no campo, como não salvo.
+    if (falha.mudou) delete estado.lidos[k];  // a recarga abaixo lê de novo o trecho
     estado.mensagens[k] = { erro: true, texto: falha.message };
   }
   delete estado.confirmando[k];
@@ -333,7 +365,8 @@ function pedirDesfazer(t, rodada, id) {
 
 function cartao(t, rodada, id, compacto) {
   const k = chave(rodada, id, t.trecho);
-  const aberto = t.decisao === "reprovo" || estado.abertos[k];
+  // Brief 041: o bloco com erro de preenchimento, e o texto não salvo, ficam à vista.
+  const aberto = t.decisao === "reprovo" || estado.abertos[k] || !!t.erro || (estado.sujos[k] && comTexto(estado.rascunhos[k]));
   const rascunho = estado.rascunhos[k] || { motivo: t.motivo || "", versao: t.versao || "" };
   const classe = "cartao" + (t.decisao === "aprovo" ? " aprovado" : aberto ? " reprovado" : "") + (!compacto && estado.escolhido === t.trecho ? " escolhido" : "");
   const temTexto = (r) => !!(r.motivo.trim() || r.versao.trim());
@@ -404,6 +437,7 @@ function cartao(t, rodada, id, compacto) {
     t.atualizado && t.troca ? null : el("p", { class: "texto" }, t.texto),
     t.troca && t.troca.origem === "versao_correta" && t.troca.avisos.length ? el("div", { class: "alerta" }, "Versão correta aplicada como o senhor escreveu. Avisos do programa:\n" + t.troca.avisos.map((a) => "• " + a).join("\n")) : null,
     t.a_revisar ? el("div", { class: "alerta" }, "O agente não conseguiu atualizar este trecho (" + t.a_revisar.origem + "); fica para o senhor revisar:\n" + t.a_revisar.motivo) : null,
+    t.erro ? el("div", { class: "alerta" }, "Erro de preenchimento no formulário (" + t.erro + "). O texto escrito está abaixo; escolha Aprovar ou Reprovar.") : null,
     t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
     aberto ? el("div", { class: "reprovar" },
       el("div", { style: "font-size: 13px; color: #4A4943" }, "Preencha um dos campos ou os dois."),
@@ -738,11 +772,25 @@ function janela(...filhos) {
 }
 function fecharJanela() { document.getElementById("janela").replaceChildren(); }
 
+// Brief 041: a revisão não começa com texto não salvo; aqui o senhor vê onde ele está.
+function avisarNaoSalvos(chaves) {
+  janela(el("h2", null, "Há texto não salvo"),
+    el("div", { class: "alerta" }, "Salve ou descarte antes de aplicar a revisão:"),
+    ...chaves.map((k) => el("div", { class: "item" }, el("strong", null, estado.nomes[k] || k),
+      el("div", { class: "linhas" }, [estado.rascunhos[k].motivo, estado.rascunhos[k].versao].filter((s) => s.trim()).join("\n\n")),
+      el("button", { type: "button", class: "ligacao", onclick: () => { delete estado.rascunhos[k]; delete estado.sujos[k]; delete estado.mensagens[k]; fecharJanela(); recarregar(); } }, "Descartar este texto"))),
+    el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Voltar e salvar")));
+}
+
 async function aoAplicar() {
+  await fila;  // o que já foi mandado salvar termina antes
+  const naoSalvos = Object.keys(estado.sujos).filter((k) => estado.sujos[k] && comTexto(estado.rascunhos[k]));
+  if (naoSalvos.length) { avisarNaoSalvos(naoSalvos); return; }
   let e;
   try { e = await enviar("/api/estimar", { rodada: estado.rodada }); }
   catch (falha) { janela(el("h2", null, "Não dá para aplicar"), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
-  if (!e.decisoes) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
+  const avisos = e.avisos.length ? el("div", { class: "alerta" }, e.avisos.map((a) => "• " + a).join("\n")) : null;
+  if (!e.decisoes) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
   janela(el("h2", null, "Aplicar a revisão da rodada " + estado.rodada + "?"),
     el("ul", null,
       el("li", null, e.decisoes + " decisão(ões) nova(s)"),
@@ -751,6 +799,7 @@ async function aoAplicar() {
       el("li", null, e.trechos + " trecho(s) para o agente olhar nas petições parecidas"),
       el("li", null, "Custo estimado: US$ " + e.dolares.toFixed(2))),
     e.aviso ? el("div", { class: "destaque" }, "Atenção: a estimativa passa de US$ " + e.limite_dolares.toFixed(2) + ".") : null,
+    avisos,
     el("div", { class: "pequeno" }, "A estimativa é pessimista: conta o teto de saída de cada pedido e uma conferência por trecho."),
     el("div", { class: "acoes" },
       el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
@@ -777,15 +826,18 @@ async function acompanhar() {
     a.erro ? el("div", { class: "alerta" }, a.erro) : null,
     r ? el("ul", null,
       el("li", null, r.aprovados + " trecho(s) aprovado(s) viram modelo"),
+      r.desfeitos ? el("li", null, r.desfeitos + " decisão(ões) desfeita(s)") : null,
       el("li", null, r.correcoes + " correção(ões) criada(s); " + r.versoes + " versão(ões) correta(s) aplicada(s)"),
       el("li", null, "Trechos olhados pelo agente: " + r.olhados + "; atualizados: " + r.atualizados + "; mantidos: " + r.mantidos + "; a revisar pelo senhor: " + r.a_revisar),
       el("li", null, "Petições a refazer inteiras: " + r.a_refazer),
       el("li", null, "Custo: US$ " + r.dolares.toFixed(2))) : null,
+    r && r.avisos.length ? el("div", { class: "alerta" }, r.avisos.map((a) => "• " + a).join("\n")) : null,
     r && r.arquivo ? el("div", { class: "pequeno" }, "Resultado completo em " + r.arquivo) : null,
     r && r.atualizados ? el("div", null, "Os trechos mudados aparecem no filtro “Atualizados pelo agente”, com o antes e o depois, para o senhor conferir.") : null,
     a.linhas.length ? el("div", { class: "linhas" }, a.linhas.join("\n")) : null,
     el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Fechar")));
-  estado.abertos = {}; estado.rascunhos = {};
+  // Brief 041: o que está como não salvo fica no campo.
+  for (const k of Object.keys(estado.abertos)) if (!estado.sujos[k]) delete estado.abertos[k];
   await carregarTudo();
 }
 

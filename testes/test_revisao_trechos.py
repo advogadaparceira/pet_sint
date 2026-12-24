@@ -529,3 +529,206 @@ def test_recusa_na_classificacao_vira_orientacao(
     assert correcao.rebaixada == porque
     resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
     assert f"virou orientação ao redator: {porque}" in resultado
+
+
+# Brief 041 ----------------------------------------------------------------
+
+
+def _bloco_do_trecho(amb: Ambiente, caso: str, trecho: str, rodada: str = RODADA) -> str:
+    """O bloco do trecho no formulário, do título ao título seguinte."""
+    formulario = (_pasta(amb, rodada) / f"{caso}_revisao.md").read_text("utf-8")
+    [bloco] = [b for b in formulario.split("### Trecho ") if f"<!-- trecho: {trecho} -->" in b]
+    return bloco
+
+
+def _escrever(
+    amb: Ambiente,
+    caso: str,
+    trecho: str,
+    decisao: str,
+    motivo: str = "",
+    versao: str = "",
+    rodada: str = RODADA,
+) -> None:
+    """Escreve no formulário à mão, sem as conferências da página."""
+    caminho = _pasta(amb, rodada) / f"{caso}_revisao.md"
+    antigo = _bloco_do_trecho(amb, caso, trecho, rodada)
+    cabeca, _, _ = antigo.rpartition("Decisão:")
+    novo = f"{cabeca}Decisão: {decisao}\nMotivo: {motivo}\nVersão correta: {versao}\n\n"
+    caminho.write_text(caminho.read_text("utf-8").replace(antigo, novo), "utf-8")
+
+
+def _salvar(amb: Ambiente, decisao: str, motivo: str = "", versao: str = "") -> None:
+    revisao_trechos.salvar_decisao(amb.arquivos, RODADA, "B01", C11_B01, decisao, motivo, versao)
+
+
+def _oferecidos_c11(amb: Ambiente) -> list[str]:
+    escolhidos = elementos.Banco(amb.arquivos).escolher(INICIAL, "outra", _mapa(INICIAL))
+    return [e.id for e in escolhidos.get("C11", [])]
+
+
+# A1
+
+
+def test_bloco_com_erro_continua_no_formulario_regravado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    base.rodar("b02", ["B03"], amb.servicos)
+    c12 = "C12_b02_B03_5"
+    _escrever(amb, "B03", c12, "reprovado", "O fundamento\nestá raso.", "Outro texto.", "b02")
+    amb.api.atualizacoes.append(
+        texto({"decisao": "atualiza", "trecho_novo": "Fatos novos.", "justificativa": "j"})
+    )
+    _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.")})
+    assert _aplicar(amb) == 0
+    formulario = (_pasta(amb, "b02") / "B03_revisao.md").read_text("utf-8")
+    assert "Fatos novos." in formulario  # o formulário foi regravado
+    assert (
+        "Decisão: reprovado\nMotivo: O fundamento\nestá raso.\nVersão correta: Outro texto.\n"
+        in _bloco_do_trecho(amb, "B03", c12, "b02")
+    )
+    # O erro continua sendo acusado ao aplicar, e nada é aplicado.
+    argumentos = ["revisao", "--aplicar", "--rodada", "b02"]
+    assert principal.executar(argumentos, amb.servicos, lambda pergunta: "s") == 2
+
+
+def test_clique_sobre_bloco_com_erro_mantem_o_texto(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _escrever(amb, "B01", C11_B01, "reprovado", "Os fatos estão vagos.", "Texto certo.")
+    _salvar(amb, "aprovo")
+    bloco = _bloco_do_trecho(amb, "B01", C11_B01)
+    assert "Decisão: aprovo\nMotivo: Os fatos estão vagos.\nVersão correta: Texto certo." in bloco
+
+
+def test_bloco_sem_a_linha_decisao_nao_perde_o_texto(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    caminho = _pasta(amb) / "B01_revisao.md"
+    antigo = _bloco_do_trecho(amb, "B01", C11_B01)
+    novo = antigo.replace("Decisão: \nMotivo: ", "Motivo: Os fatos estão vagos.")
+    caminho.write_text(caminho.read_text("utf-8").replace(antigo, novo), "utf-8")
+    revisao_trechos.atualizar_pasta(RODADA, "B01", amb.servicos)
+    bloco = _bloco_do_trecho(amb, "B01", C11_B01)
+    assert bloco.count("descobriu em [DATA DA CONSULTA]") == 1
+    assert "Motivo: Os fatos estão vagos." in bloco
+
+
+# A3
+
+
+def test_reprovar_depois_de_aprovado_e_aplicado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "aprovo")
+    assert _aplicar(amb) == 0
+    amb.api.classificacoes.append(texto(_regra()))
+    _salvar(amb, "reprovo", "Os fatos não podem citar a lei.")
+    assert _aplicar(amb) == 0
+    [correcao] = _correcoes(amb)
+    # O próprio trecho, aprovado antes, não conta como aprovado contra a regra nova.
+    assert correcao.classificada.tipo == "regra_do_programa" and correcao.rebaixada == ""
+    [pedido] = amb.pedidos("*_classificar_correcao_t1.json")
+    conteudo = _parte(amb.pedido(Path(pedido).stem), "conteudo") or ""
+    assert conteudo.endswith("aprovados pelo revisor\n\n(nenhum)\n")
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+    assert C11_B01 not in _oferecidos_c11(amb)
+
+
+def test_desfazer_aprovacao_aplicada(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "aprovo")
+    assert _aplicar(amb) == 0
+    assert elementos.Banco(amb.arquivos).historico(C11_B01).aprovado
+    _salvar(amb, "")
+    assert _aplicar(amb) == 0
+    assert _eventos(amb)[-1].evento == "decisao_desfeita"
+    historico = elementos.Banco(amb.arquivos).historico(C11_B01)
+    assert not historico.aprovado and not historico.reprovado and historico.oferecido
+    resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
+    assert f"- B01, trecho 4 (`{C11_B01}`): a aprovação foi desfeita" in resultado
+    base.rodar("b02", ["B03"], amb.servicos)
+    conteudo = _parte(amb.pedido("b02_B03_v1_base_redacao_t1"), "conteudo") or ""
+    assert C11_B01 in conteudo and elementos.MODELO_APROVADO not in conteudo
+
+
+def test_ultima_decisao_vale_na_ida_e_na_volta(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "reprovo", "Os fatos estão vagos.")
+    assert _aplicar(amb) == 0
+    assert C11_B01 not in _oferecidos_c11(amb)
+    _salvar(amb, "aprovo")
+    assert _aplicar(amb) == 0
+    assert C11_B01 in _oferecidos_c11(amb)
+    # A correção criada pela reprovação continua valendo, e o resultado diz isso.
+    resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
+    assert "K0001 continua valendo" in resultado
+    _salvar(amb, "reprovo")  # o motivo é o mesmo, que ficou no formulário
+    classificadas = _classificacoes_enviadas(amb)
+    assert _aplicar(amb) == 0
+    assert C11_B01 not in _oferecidos_c11(amb)
+    assert len(_correcoes(amb)) == 1 and _classificacoes_enviadas(amb) == classificadas
+
+
+def test_reprovar_de_novo_com_outro_motivo_cria_outra_correcao(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "reprovo", "Os fatos estão vagos.")
+    assert _aplicar(amb) == 0
+    _salvar(amb, "aprovo")
+    assert _aplicar(amb) == 0
+    _salvar(amb, "reprovo", "Falta a data da consulta.")
+    assert _aplicar(amb) == 0
+    assert [c.motivo for c in _correcoes(amb)] == [
+        "Os fatos estão vagos.",
+        "Falta a data da consulta.",
+    ]
+    enviado = json.dumps(
+        [
+            a
+            for a in amb.api.enviados
+            if "padrao_proibido" in a["output_config"]["format"]["schema"]["properties"]
+        ][-1],
+        ensure_ascii=False,
+    )
+    assert "Falta a data da consulta." in enviado
+
+
+def test_peticao_reprovada_inteira_nao_volta_pelo_formulario(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "aprovo")
+    assert _aplicar(amb) == 0
+    argumentos = ["base", "--rodada", RODADA, "--reprovar", "B01", "--motivo", "tese errada"]
+    assert principal.executar(argumentos, amb.servicos, lambda pergunta: "s") == 0
+    eventos = _eventos(amb)
+    assert _aplicar(amb) == 0
+    assert _eventos(amb) == eventos
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+
+
+def test_motivo_mudado_depois_de_aplicado_avisa(
+    amb: Ambiente, capsys: pytest.CaptureFixture[str]
+) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "reprovo", "Os fatos estão vagos.")
+    assert _aplicar(amb) == 0
+    capsys.readouterr()
+    assert _aplicar(amb) == 0
+    assert "não foi aplicado" not in capsys.readouterr().out  # nada mudou: nenhum aviso
+    _salvar(amb, "reprovo", "Falta a data da consulta.", "Outro texto.")
+    enviados, eventos = len(amb.api.enviados), _eventos(amb)
+    estimativa = revisao_trechos.estimar(RODADA, amb.servicos)
+    assert estimativa.decisoes == 0
+    [aviso] = estimativa.avisos
+    assert "B01, trecho 4" in aviso and "não foi aplicado" in aviso
+    assert _aplicar(amb) == 0
+    assert aviso in capsys.readouterr().out
+    assert len(amb.api.enviados) == enviados and _eventos(amb) == eventos
+    assert "Falta a data da consulta." in _bloco_do_trecho(amb, "B01", C11_B01)
+
+
+def test_formulario_refeito_do_zero_nao_desfaz_o_que_foi_aplicado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    _salvar(amb, "aprovo")
+    assert _aplicar(amb) == 0
+    (_pasta(amb) / "B01_revisao.md").unlink()
+    revisao_trechos.preparar(RODADA, amb.servicos)
+    eventos = _eventos(amb)
+    assert _aplicar(amb) == 0
+    assert _eventos(amb) == eventos
+    assert "Decisão: aprovo" in _bloco_do_trecho(amb, "B01", C11_B01)

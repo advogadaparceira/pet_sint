@@ -70,6 +70,18 @@ OFERECIDOS_POR_CODIGO = 2  # brief 033: no máximo 2 por código
 ERROS_PARA_SAIR = 2  # decisão 10: com dois erros apontados, deixa de ser oferecido
 MODELO_APROVADO = "modelo aprovado pelo responsável"  # brief 035
 _ID_CORRECAO = re.compile(r"^K\d{4}$")
+# Brief 041: os eventos que mudam o estado de um trecho, por grupo. Em cada grupo vale o
+# último; por isso o evento só é repetido se for igual ao último, e não a qualquer outro.
+DECISAO = "decisao"
+_GRUPO_DO_EVENTO = {
+    "aprovado_pelo_responsavel": DECISAO,
+    "reprovado_pelo_responsavel": DECISAO,
+    "decisao_desfeita": DECISAO,
+    "variante_atribuida": "variante",
+    "variante_corrigida_pelo_responsavel": "variante",
+    "elemento_atribuido": "elemento",
+    "atribuicao_desfeita": "elemento",
+}
 
 # Conferência da importação (brief 033, seção "Importação").
 TOTAL = 213
@@ -480,10 +492,14 @@ class Historico:
     substituido: bool = False  # brief 036: trocado pelo agente por um trecho novo
 
     @property
+    def retirado(self) -> bool:
+        """Reprovado, com erro de correção ou substituído: saiu do banco."""
+        return self.reprovado or self.violou_correcao or self.substituido
+
+    @property
     def oferecido(self) -> bool:
-        """Reprovado, com erro de correção ou substituído, sai; aprovado não conta o limite
-        de erros."""
-        if self.reprovado or self.violou_correcao or self.substituido:
+        """O retirado sai; aprovado não conta o limite de erros."""
+        if self.retirado:
             return False
         return self.aprovado or self.erros_apontados < ERROS_PARA_SAIR
 
@@ -560,16 +576,47 @@ class Banco:
         return True
 
     def registrar(self, evento: EventoExemplo) -> bool:
-        """Acrescenta o evento, salvo se um igual (fora o horário) já está gravado."""
-        chave = _chave(evento)
-        if any(_chave(e) == chave for e in self.eventos()):
+        """Acrescenta o evento, salvo se repetido (a retomada não grava de novo)."""
+        if self._repetido(evento):
             return False
         self.arquivos.acrescentar_linha(EVENTOS, evento)
         return True
 
+    def _repetido(self, evento: EventoExemplo) -> bool:
+        """Igual (fora o horário) a um já gravado. Brief 041: o evento que muda o estado
+        do trecho, só se for igual ao último do grupo dele para a mesma petição."""
+        chave = _chave(evento)
+        grupo = _GRUPO_DO_EVENTO.get(evento.evento)
+        if grupo is None:
+            return any(_chave(e) == chave for e in self.eventos())
+        do_grupo = [
+            e
+            for e in self.eventos()
+            if e.exemplo == evento.exemplo and _GRUPO_DO_EVENTO.get(e.evento) == grupo
+        ]
+        da_peticao = [e for e in do_grupo if (e.rodada, e.caso) == (evento.rodada, evento.caso)]
+        if not da_peticao or _chave(da_peticao[-1]) != chave:
+            return False
+        # A variante e o elemento valem para o trecho, em todas as petições: se outra
+        # petição mudou o valor depois, o evento não é repetido.
+        return grupo == DECISAO or do_grupo[-1].item == evento.item
+
+    def ultimas_decisoes(self) -> dict[tuple[str, str, str], EventoExemplo]:
+        """Brief 041: (trecho, rodada, petição) → a última decisão aplicada."""
+        return {
+            (e.exemplo, e.rodada, e.caso): e
+            for e in self.eventos()
+            if _GRUPO_DO_EVENTO.get(e.evento) == DECISAO
+        }
+
     def historicos(self) -> dict[str, Historico]:
+        """O histórico de cada exemplo. Brief 041: de cada petição vale a última decisão
+        do responsável; na divergência entre petições, a reprovação tira o trecho."""
         contagem: dict[str, dict[str, int]] = {}
         violados: set[str] = set()
+        ultimas: dict[str, set[str]] = {}
+        for (exemplo, _, _), ultima in self.ultimas_decisoes().items():
+            ultimas.setdefault(exemplo, set()).add(ultima.evento)
         for e in self.eventos():
             por_evento = contagem.setdefault(e.exemplo, {})
             por_evento[e.evento] = por_evento.get(e.evento, 0) + 1
@@ -580,8 +627,9 @@ class Banco:
                 usos_aceitos=c.get("usado", 0) + c.get("adaptado", 0),
                 recusas=c.get("recusado", 0),
                 erros_apontados=c.get("erro_apontado", 0),
-                reprovado=c.get("reprovado_pelo_responsavel", 0) > 0,
-                aprovado=c.get("aprovado_pelo_responsavel", 0) > 0,
+                reprovado="reprovado_pelo_responsavel" in ultimas.get(exemplo, ()),
+                aprovado="aprovado_pelo_responsavel" in ultimas.get(exemplo, ())
+                and "reprovado_pelo_responsavel" not in ultimas.get(exemplo, ()),
                 violou_correcao=exemplo in violados,
                 substituido=c.get("atualizado_por_correcao", 0) > 0,
             )

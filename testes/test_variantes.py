@@ -518,3 +518,61 @@ def test_correcao_de_alcance_variante_so_atualiza_a_mesma_variante(
     linhas = amb.arquivos.ler_linhas("saida/correcoes/atualizacoes.jsonl", AtualizacaoTrecho)
     assert sorted(a.caso for a in linhas) == olhados
     assert all(a.trecho.startswith("C04_") for a in linhas)
+
+
+# Brief 041 ----------------------------------------------------------------
+
+
+# A4
+
+
+def test_trocar_voltar_e_trocar_de_novo_vale(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    for variante in (ESPECIAIS, GERAIS, ESPECIAIS):
+        variantes.trocar(RODADA, "B01", C04_B01, variante, amb.servicos)
+        assert elementos.Banco(amb.arquivos).variante_de(C04_B01) == variante
+    eventos = _eventos(amb)
+    variantes.trocar(RODADA, "B01", C04_B01, ESPECIAIS, amb.servicos)
+    assert _eventos(amb) == eventos
+
+
+def test_troca_do_mesmo_trecho_por_duas_peticoes(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])  # o trecho é um só no banco: vale a última troca
+    trocas = (("B03", ESPECIAIS), ("B01", GERAIS), ("B03", ESPECIAIS))
+    for caso, variante in trocas:
+        variantes.trocar(RODADA, caso, C04_B01, variante, amb.servicos)
+        assert elementos.Banco(amb.arquivos).variante_de(C04_B01) == variante
+
+
+def test_troca_que_nao_foi_gravada_e_erro(amb: Ambiente, monkeypatch: pytest.MonkeyPatch) -> None:
+    amb.rodar(["B01"])
+    monkeypatch.setattr(elementos.Banco, "registrar", lambda self, evento: False)
+    pagina = Pagina(amb)
+    try:
+        corpo = {"rodada": RODADA, "id": "B01", "trecho": C04_B01, "variante": ESPECIAIS}
+        status, resposta = pagina.post("/api/variante", corpo)
+        assert status == 400 and "não foi gravada" in resposta["erro"]
+    finally:
+        pagina.fechar()
+
+
+# A9
+
+
+def test_segundo_pedido_de_tipos_com_outro_texto_e_recusado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    pagina = Pagina(amb)
+    corpo = {"rodada": RODADA, "id": "B01", "trecho": f"C11_{RODADA}_B01_4"}
+    try:
+        status, primeiro = pagina.post("/api/variantes/pedir", {**corpo, "tipos": "com data"})
+        assert status == 200 and primeiro["id"] == "V0001"
+        status, recusa = pagina.post("/api/variantes/pedir", {**corpo, "tipos": "sem data"})
+        assert status == 400
+        assert "V0001" in recusa["erro"] and "com data" in recusa["erro"]
+        # O mesmo texto, ou nenhum, devolve o pedido aberto.
+        for tipos in (" com data ", ""):
+            status, igual = pagina.post("/api/variantes/pedir", {**corpo, "tipos": tipos})
+            assert status == 200 and igual["id"] == "V0001"
+        assert len(variantes.ler_eventos(amb.arquivos)) == 1
+    finally:
+        pagina.fechar()

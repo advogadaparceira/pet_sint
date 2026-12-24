@@ -58,6 +58,7 @@ __all__ = [
     "origens_da_peticao",
     "pendentes",
     "peticoes",
+    "reprovada_inteira",
     "trocados",
     "versao_atual",
 ]
@@ -391,6 +392,11 @@ def pendentes(arquivos: Arquivos) -> list[Origem]:
     return lista
 
 
+def reprovada_inteira(arquivos: Arquivos, rodada: str, caso: str) -> bool:
+    """O responsável reprovou a petição inteira (`base --reprovar`)."""
+    return arquivos.existe(f"{PASTA_BASE}/{rodada}/aprovadas/{caso}_reprovada_pelo_responsavel.md")
+
+
 def peticoes(arquivos: Arquivos) -> list[tuple[str, FichaEscolha]]:
     """As petições aprovadas pela conferência, de todas as rodadas, menos as reprovadas
     pelo responsável (`base --reprovar`)."""
@@ -398,8 +404,7 @@ def peticoes(arquivos: Arquivos) -> list[tuple[str, FichaEscolha]]:
     for caminho in arquivos.listar(PASTA_BASE, "*/aprovadas/*_ficha_escolha.json"):
         ficha = arquivos.ler_json(caminho, FichaEscolha)
         rodada = PurePosixPath(caminho).parts[2]
-        nota = f"{PASTA_BASE}/{rodada}/aprovadas/{ficha.id}_reprovada_pelo_responsavel.md"
-        if not arquivos.existe(nota):
+        if not reprovada_inteira(arquivos, rodada, ficha.id):
             achadas.append((rodada, ficha))
     return sorted(achadas, key=lambda par: (par[0], par[1].id))
 
@@ -640,6 +645,7 @@ class Andamento:
 
     linhas: list[AtualizacaoTrecho] = field(default_factory=list)
     trocas: list[OrigemVersao] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)  # brief 041: decisão não aplicada
 
 
 def _registrar(
@@ -689,7 +695,9 @@ def _um_trecho(
 
     versao = versao_atual(arquivos, rodada, ficha.id)
     caso = _caso(arquivos, ficha.id)
-    peca = f"{rodada}_{ficha.id}_{origem.id}_p{alvo.bloco.parte}"
+    # Brief 041: o trecho entra no nome dos pedidos; se o responsável o trocar antes da
+    # retomada, a resposta dada sobre o texto antigo não é usada no novo.
+    peca = f"{rodada}_{ficha.id}_{origem.id}_p{alvo.bloco.parte}_{alvo.bloco.trecho}"
     partes = {
         "instrucoes": arquivos.ler_texto(INSTRUCAO),
         "estrutura": _estrutura(origem, ficha, servicos),
@@ -778,7 +786,7 @@ def _um_trecho(
     )
     _gravar_versao(arquivos, origem_versao, nova)
     andamento.trocas.append(origem_versao)
-    revisao_trechos.atualizar_pasta(rodada, ficha.id, servicos)
+    andamento.avisos += revisao_trechos.atualizar_pasta(rodada, ficha.id, servicos)
     return linha("atualizado", resposta.justificativa, versao=origem_versao.numero)
 
 
@@ -797,11 +805,14 @@ def atualizar_parecidos(
             atual = next((b for b in lista if b.parte == alvo.bloco.parte), None)
             if atual is None or atual.trecho != alvo.bloco.trecho:
                 continue
+            ditos = len(andamento.avisos)
             feita = _um_trecho(origem, alvo, servicos, contextos, andamento)
             avisar(
                 f"{feita.rodada} {feita.caso}, trecho {alvo.bloco.codigo}: {feita.situacao} "
                 f"({origem.id})"
             )
+            for aviso in andamento.avisos[ditos:]:
+                avisar(aviso)
         arquivos.acrescentar_linha(
             CONCLUIDAS, OrigemConcluida(origem=origem.id, quando=servicos.relogio())
         )

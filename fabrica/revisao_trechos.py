@@ -66,6 +66,7 @@ __all__ = [
     "ErroRevisao",
     "Estimativa",
     "Parada",
+    "TrechoMudou",
     "aplicar",
     "a_refazer_abertas",
     "atualizar_pasta",
@@ -116,10 +117,18 @@ NOMES_DOS_TIPOS = {
 }
 
 Decisao = Literal["aprovo", "reprovo"]
+_DECISAO_DO_EVENTO: dict[str, Decisao] = {
+    "aprovado_pelo_responsavel": "aprovo",
+    "reprovado_pelo_responsavel": "reprovo",
+}
 
 
 class ErroRevisao(Exception):
     """Pedido que não faz sentido: rodada fora do padrão, formulário com erro."""
+
+
+class TrechoMudou(ErroRevisao):
+    """Brief 041: o formulário mudou depois que a página leu o trecho."""
 
 
 class Cancelada(Exception):
@@ -462,10 +471,13 @@ def formulario(
     catalogo: CatalogoElementos,
     decisoes: Mapping[str, DecisaoLida] | None = None,
     atualizados: Iterable[str] = (),
+    com_erro: Mapping[str, BlocoLido] | None = None,
 ) -> str:
     """O formulário; brief 036: com as decisões já escritas e os trechos trocados pelo
-    agente marcados no título."""
+    agente marcados no título. Brief 041: o bloco com erro de preenchimento (`com_erro`)
+    volta como o responsável o escreveu."""
     decisoes = decisoes or {}
+    com_erro = com_erro or {}
     marcados = set(atualizados)
     linhas = [
         f"# Revisão de {ficha.id} — {ficha.rotulo}",
@@ -478,16 +490,21 @@ def formulario(
     ]
     for bloco in lista:
         lida = decisoes.get(bloco.trecho)
+        escritas = (
+            com_erro[bloco.trecho].linhas_escritas(bloco.texto)
+            if bloco.trecho in com_erro
+            else _linhas_da_decisao(
+                lida.decisao or "" if lida else "",
+                lida.motivo if lida else "",
+                lida.versao if lida else "",
+            )
+        )
         linhas += [
             _titulo_do_bloco(bloco, catalogo, bloco.trecho in marcados),
             "",
             bloco.texto,
             "",
-            *_linhas_da_decisao(
-                lida.decisao or "" if lida else "",
-                lida.motivo if lida else "",
-                lida.versao if lida else "",
-            ),
+            *escritas,
             "",
         ]
     return "\n".join(linhas)
@@ -502,6 +519,40 @@ class DecisaoLida:
     versao: str = ""  # brief 036: a versão correta escrita pelo responsável
 
 
+@dataclass(frozen=True)
+class BlocoLido:
+    """Brief 041: um bloco do formulário como está escrito, mesmo com erro."""
+
+    numero: int
+    trecho: str
+    decisao: Decisao | None
+    motivo: str
+    versao: str
+    erro: str  # vazio: bloco sem erro
+    linhas: tuple[str, ...]  # o bloco inteiro, sem o título
+
+    def linhas_escritas(self, texto: str) -> list[str]:
+        """O que vem depois do texto do trecho: a decisão, o motivo e a versão correta,
+        sem mudar nada."""
+        linhas = list(self.linhas)
+        while linhas and not linhas[0].strip():
+            linhas = linhas[1:]
+        do_texto = texto.splitlines()
+        if linhas[: len(do_texto)] == do_texto:
+            linhas = linhas[len(do_texto) :]
+        elif (onde := _linha_da_decisao(linhas)) is not None:
+            linhas = linhas[onde:]
+        while linhas and not linhas[0].strip():
+            linhas = linhas[1:]
+        while linhas and not linhas[-1].strip():
+            linhas = linhas[:-1]
+        return linhas
+
+
+def _linha_da_decisao(linhas: Sequence[str]) -> int | None:
+    return next((i for i in range(len(linhas) - 1, -1, -1) if linhas[i].startswith(_DECISAO)), None)
+
+
 def texto_invalido(texto: str) -> str:
     """Vazio se o motivo ou a versão correta pode ir ao formulário; senão, o porquê."""
     for linha in texto.split("\n"):
@@ -512,8 +563,17 @@ def texto_invalido(texto: str) -> str:
 
 def ler_formulario(texto: str, nome: str) -> tuple[list[DecisaoLida], list[str]]:
     """As decisões do formulário e os erros, cada um com o trecho indicado."""
-    lidas: list[DecisaoLida] = []
-    erros: list[str] = []
+    lidos = ler_blocos(texto, nome)
+    lidas = [
+        DecisaoLida(b.numero, b.trecho, b.decisao, b.motivo, b.versao) for b in lidos if not b.erro
+    ]
+    return lidas, [b.erro for b in lidos if b.erro]
+
+
+def ler_blocos(texto: str, nome: str) -> list[BlocoLido]:
+    """Todos os blocos do formulário, também os com erro (brief 041): o motivo e a versão
+    correta são lidos mesmo quando a decisão não é reconhecida."""
+    lidos: list[BlocoLido] = []
     atual: tuple[int, str] | None = None
     linhas: list[str] = []
 
@@ -521,17 +581,12 @@ def ler_formulario(texto: str, nome: str) -> tuple[list[DecisaoLida], list[str]]
         if atual is None:
             return
         numero, trecho = atual
-        onde = next(
-            (i for i in range(len(linhas) - 1, -1, -1) if linhas[i].startswith(_DECISAO)), None
-        )
-        if onde is None:
-            erros.append(f"{nome}, trecho {numero}: falta a linha {_DECISAO}")
-            return
-        palavra = linhas[onde][len(_DECISAO) :].strip()
+        onde = _linha_da_decisao(linhas)
+        palavra = linhas[onde][len(_DECISAO) :].strip() if onde is not None else ""
         motivo_linhas: list[str] = []
         versao_linhas: list[str] = []
         onde_esta = ""
-        for linha in linhas[onde + 1 :]:
+        for linha in linhas[onde + 1 if onde is not None else 0 :]:
             if linha.startswith(_VERSAO):
                 onde_esta = "versao"
                 versao_linhas.append(linha[len(_VERSAO) :])
@@ -545,24 +600,30 @@ def ler_formulario(texto: str, nome: str) -> tuple[list[DecisaoLida], list[str]]
         motivo = "\n".join(motivo_linhas).strip()
         versao = "\n".join(versao_linhas).strip()
         chave = palavra.lower().rstrip(".!")
-        decisao: Decisao | None
-        if not chave:
-            decisao = None
+        decisao: Decisao | None = None
+        erro = ""
+        if onde is None:
+            erro = f"falta a linha {_DECISAO}"
         elif chave in APROVO:
             decisao = "aprovo"
         elif chave in REPROVO:
             decisao = "reprovo"
-        else:
-            erros.append(f"{nome}, trecho {numero}: decisão {palavra!r} não é aprovo nem reprovo")
-            return
+        elif chave:
+            erro = f"decisão {palavra!r} não é aprovo nem reprovo"
         if decisao == "reprovo" and not motivo and not versao:
-            erros.append(f"{nome}, trecho {numero}: reprovo sem motivo e sem versão correta")
-            return
-        if decisao == "reprovo" and (porque := texto_invalido(versao)):
-            erros.append(f"{nome}, trecho {numero}: versão correta com erro ({porque})")
-            return
-        lidas.append(
-            DecisaoLida(numero=numero, trecho=trecho, decisao=decisao, motivo=motivo, versao=versao)
+            erro = "reprovo sem motivo e sem versão correta"
+        elif decisao == "reprovo" and (porque := texto_invalido(versao)):
+            erro = f"versão correta com erro ({porque})"
+        lidos.append(
+            BlocoLido(
+                numero=numero,
+                trecho=trecho,
+                decisao=None if erro else decisao,
+                motivo=motivo,
+                versao=versao,
+                erro=f"{nome}, trecho {numero}: {erro}" if erro else "",
+                linhas=tuple(linhas),
+            )
         )
 
     for linha in texto.splitlines():
@@ -573,7 +634,7 @@ def ler_formulario(texto: str, nome: str) -> tuple[list[DecisaoLida], list[str]]
         elif atual is not None:
             linhas.append(linha)
     fechar()
-    return lidas, erros
+    return lidos
 
 
 # ---------------------------------------------------------------------------
@@ -662,11 +723,33 @@ def preparar(rodada: str, servicos: Servicos) -> Preparo:
                 _gravar(pasta / A_REFAZER / nome, limpa)
         elif not (pasta / A_REFAZER / nome).exists():
             _gravar(pasta / nome, limpa)
-        texto = _formulario_da_versao(arquivos, rodada, ficha, lista, catalogo, {})
+        aplicadas = (
+            {}
+            if atualizacao.reprovada_inteira(arquivos, rodada, ficha.id)
+            else _decisoes_do_banco(banco, rodada, ficha.id, lista)
+        )
+        texto = _formulario_da_versao(arquivos, rodada, ficha, lista, catalogo, aplicadas)
         if _gravar(pasta / nome_do_formulario(ficha.id), texto):
             novos += 1
     _leia_me(rodada, fichas, pasta, abertas)
     return Preparo(pasta=pasta, peticoes=len(fichas), formularios_novos=novos)
+
+
+def _decisoes_do_banco(
+    banco: elementos.Banco, rodada: str, caso: str, lista: Sequence[Bloco]
+) -> dict[str, DecisaoLida]:
+    """Brief 041: as decisões já aplicadas, para o formulário gravado do zero. Sem elas,
+    as linhas vazias contariam como decisões desfeitas pelo responsável."""
+    ultimas = banco.ultimas_decisoes()
+    lidas: dict[str, DecisaoLida] = {}
+    for bloco in lista:
+        ultima = ultimas.get((bloco.trecho, rodada, caso))
+        if ultima is None:
+            continue
+        decisao = _DECISAO_DO_EVENTO.get(ultima.evento)
+        motivo = ultima.motivo if decisao == "reprovo" else ""
+        lidas[bloco.trecho] = DecisaoLida(bloco.numero, bloco.trecho, decisao, motivo)
+    return lidas
 
 
 def _formulario_da_versao(
@@ -676,6 +759,7 @@ def _formulario_da_versao(
     lista: Sequence[Bloco],
     catalogo: CatalogoElementos,
     anteriores: Mapping[str, DecisaoLida],
+    com_erro: Mapping[str, BlocoLido] | None = None,
 ) -> str:
     """O formulário da versão mais nova: decisões mantidas, a versão correta do
     responsável aprovada e os trechos do agente marcados (brief 036)."""
@@ -685,33 +769,108 @@ def _formulario_da_versao(
         if o.origem == "versao_correta" and o.trecho_novo not in decisoes:
             decisoes[o.trecho_novo] = DecisaoLida(0, o.trecho_novo, "aprovo", "")
     atualizados = [o.trecho_novo for o in origens if o.origem == "correcao"]
-    return formulario(ficha, lista, catalogo, decisoes, atualizados)
+    return formulario(ficha, lista, catalogo, decisoes, atualizados, com_erro)
 
 
-def atualizar_pasta(rodada: str, caso: str, servicos: Servicos) -> None:
+def atualizar_pasta(rodada: str, caso: str, servicos: Servicos) -> list[str]:
     """Brief 036: a petição e o formulário da pasta de aprovação na versão mais nova.
 
-    Trechos que não mudaram mantêm a decisão; os trocados voltam a "a revisar".
+    Trechos que não mudaram mantêm a decisão, também a escrita com erro; os trocados pelo
+    agente voltam a "a revisar". Brief 041: o motivo e a versão correta escritos no trecho
+    trocado passam para o novo, com a decisão vazia. Devolve um aviso por trecho trocado
+    que tinha decisão ou texto ainda não aplicados.
     """
     arquivos = servicos.arquivos
     pasta = pasta_de_aprovacao(arquivos, rodada)
     if not pasta.is_dir():
-        return
+        return []
     ficha = _ficha(arquivos, rodada, caso)
     banco = elementos.Banco(arquivos)
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     versao, lista = atualizacao.blocos_atuais(arquivos, rodada, caso, banco)
     caminho = pasta / nome_do_formulario(caso)
     anteriores: dict[str, DecisaoLida] = {}
+    com_erro: dict[str, BlocoLido] = {}
+    avisos: list[str] = []
     if caminho.exists():
-        lidas, _ = ler_formulario(caminho.read_text(encoding="utf-8"), caminho.name)
-        anteriores = {d.trecho: d for d in lidas}
-    texto = _formulario_da_versao(arquivos, rodada, ficha, lista, catalogo, anteriores)
+        escritos = {
+            b.trecho: b for b in ler_blocos(caminho.read_text(encoding="utf-8"), caminho.name)
+        }
+        for b in escritos.values():
+            if b.erro:
+                com_erro[b.trecho] = b
+            else:
+                anteriores[b.trecho] = DecisaoLida(
+                    b.numero, b.trecho, b.decisao, b.motivo, b.versao
+                )
+        origens = atualizacao.origens_da_peticao(arquivos, rodada, caso)
+        ultimas = banco.ultimas_decisoes()
+        for bloco in lista:
+            antigo = _escrito_antes_da_troca(bloco.trecho, escritos, origens)
+            if antigo is None:
+                continue
+            anteriores[bloco.trecho] = DecisaoLida(
+                bloco.numero, bloco.trecho, None, antigo.motivo, antigo.versao
+            )
+            pendente = _nao_aplicado(antigo, ultimas.get((antigo.trecho, rodada, caso)), origens)
+            if pendente:
+                avisos.append(
+                    f"rodada {rodada}, {caso}, trecho {bloco.numero} (`{bloco.trecho}`): o "
+                    f"agente trocou o trecho, que tinha {pendente}, não aplicada; confira de novo"
+                    + (
+                        " (o texto escrito continua no formulário)"
+                        if antigo.motivo or antigo.versao
+                        else ""
+                    )
+                )
+    texto = _formulario_da_versao(arquivos, rodada, ficha, lista, catalogo, anteriores, com_erro)
     _guardar_copia(caminho, servicos.relogio())
     _gravar(caminho, texto, sobrescrever=True)
     nome = nome_da_peticao(ficha)
     destino = pasta / A_REFAZER / nome if (pasta / A_REFAZER / nome).exists() else pasta / nome
     _gravar(destino, f"{MARCA}\n\n{elementos.sem_marcadores(versao.marcada)}", sobrescrever=True)
+    return avisos
+
+
+def _escrito_antes_da_troca(
+    trecho: str, escritos: Mapping[str, BlocoLido], origens: Sequence[OrigemVersao]
+) -> BlocoLido | None:
+    """O bloco do formulário que o trecho novo substitui, se o agente o trocou. A versão
+    correta do responsável não herda nada: o texto dele já foi aplicado."""
+    por_novo = {o.trecho_novo: o for o in origens}
+    atual = trecho
+    while atual not in escritos:
+        origem = por_novo.get(atual)
+        if origem is None or origem.origem != "correcao":
+            return None
+        atual = origem.trecho_antigo
+    return escritos[atual] if atual != trecho else None
+
+
+def _texto_nao_aplicado(
+    lida: BlocoLido | DecisaoLida, ultima: EventoExemplo | None, origens: Sequence[OrigemVersao]
+) -> bool:
+    """O motivo ou a versão correta escritos não são os da última decisão aplicada."""
+    motivo_aplicado = ultima.motivo if ultima is not None else ""
+    if lida.motivo and lida.motivo != motivo_aplicado:
+        return True
+    return bool(lida.versao) and not any(
+        o.origem == "versao_correta" and o.trecho_antigo == lida.trecho for o in origens
+    )
+
+
+def _nao_aplicado(
+    b: BlocoLido, ultima: EventoExemplo | None, origens: Sequence[OrigemVersao]
+) -> str:
+    """O que havia de não aplicado no bloco, para o aviso; vazio se nada."""
+    aplicada = _DECISAO_DO_EVENTO.get(ultima.evento) if ultima is not None else None
+    if b.erro:
+        return "decisão com erro de preenchimento"
+    if b.decisao is not None and b.decisao != aplicada:
+        return f"a decisão {b.decisao}"
+    if _texto_nao_aplicado(b, ultima, origens):
+        return "correção escrita"
+    return ""
 
 
 def salvar_decisao(
@@ -722,7 +881,8 @@ def salvar_decisao(
     decisao: str,
     motivo: str,
     versao: str,
-) -> None:
+    lido: tuple[str, str, str] | None = None,
+) -> tuple[str, str, str]:
     """Brief 036: grava uma decisão no formulário, na hora (a página usa isto).
 
     `decisao` vazia desfaz a decisão do trecho. Reprovar exige o motivo, a versão
@@ -730,6 +890,9 @@ def salvar_decisao(
     decisão nunca apaga o texto escrito; sem motivo e sem versão no pedido, ficam os
     do formulário. Antes de gravar, a versão anterior do formulário vai para
     `.historico/`.
+
+    Brief 041: `lido` é a decisão, o motivo e a versão que a página leu; se o formulário
+    já tem outra coisa, nada é gravado (`TrechoMudou`). Devolve os três como ficaram.
     """
     _rodada(rodada)
     if not CASO.match(caso):
@@ -741,11 +904,17 @@ def salvar_decisao(
     if not caminho.is_file():
         raise ErroRevisao(f"{caso}: não há formulário de revisão na rodada {rodada}")
     texto_atual = caminho.read_text(encoding="utf-8")
-    if not motivo and not versao:
-        lidas, _ = ler_formulario(texto_atual, caminho.name)
-        escrita = next((d for d in lidas if d.trecho == trecho), None)
-        if escrita is not None:
-            motivo, versao = escrita.motivo, escrita.versao
+    escrita = next((b for b in ler_blocos(texto_atual, caminho.name) if b.trecho == trecho), None)
+    if escrita is not None and lido is not None:
+        agora = (escrita.decisao or "", escrita.motivo, escrita.versao)
+        if agora != lido:
+            raise TrechoMudou(
+                "este trecho mudou depois que a página foi aberta; nada foi gravado. No "
+                f"formulário agora: decisão: {agora[0] or '(vazia)'}; motivo: "
+                f"{agora[1] or '(vazio)'}; versão correta: {agora[2] or '(vazia)'}"
+            )
+    if not motivo and not versao and escrita is not None:
+        motivo, versao = escrita.motivo, escrita.versao
     if decisao == "reprovo" and not motivo and not versao:
         raise ErroRevisao("ao reprovar, preencha o motivo do erro, a versão correta ou os dois")
     for nome_campo, texto in (("motivo", motivo), ("versão correta", versao)):
@@ -770,6 +939,7 @@ def salvar_decisao(
     novas = linhas[:onde] + _linhas_da_decisao(decisao, motivo, versao) + [""] + linhas[fim:]
     _guardar_copia(caminho, arquivos.relogio())
     _gravar(caminho, "\n".join(novas), sobrescrever=True)
+    return decisao, motivo, versao
 
 
 HISTORICO = ".historico"
@@ -894,23 +1064,42 @@ class ResultadoRevisao:
     correcoes: list[Correcao] = field(default_factory=list)
     a_refazer: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     exemplos_retirados: list[tuple[str, str]] = field(default_factory=list)  # exemplo, correção
+    # Brief 041: caso, nº, trecho e a decisão que foi desfeita; as correções que continuam
+    # valendo depois de a reprovação que as criou ser trocada ou desfeita; e os avisos.
+    desfeitos: list[tuple[str, int, str, Decisao]] = field(default_factory=list)
+    mantidas: list[tuple[str, int, str]] = field(default_factory=list)  # + id da correção
+    avisos: list[str] = field(default_factory=list)
     versoes: list[OrigemVersao] = field(default_factory=list)  # brief 036
     atualizacoes: list[AtualizacaoTrecho] = field(default_factory=list)  # brief 036
     custo_milionesimos: int = 0  # brief 036: o gasto desta aplicação
     arquivo: Path | None = None
 
 
-def _ja_decididos(banco: elementos.Banco) -> set[tuple[str, str, str]]:
-    return {
-        (e.exemplo, e.rodada, e.caso)
-        for e in banco.eventos()
-        if e.evento in ("aprovado_pelo_responsavel", "reprovado_pelo_responsavel")
-    }
+@dataclass(frozen=True)
+class Novidades:
+    """O que há de novo nos formulários. Decisão None: a já aplicada foi desfeita."""
+
+    decisoes: list[tuple[str, DecisaoLida]]
+    avisos: list[str]
 
 
-def _decisoes_novas(
-    pasta: Path, rodada: str, banco: elementos.Banco
-) -> list[tuple[str, DecisaoLida]]:
+def _uma_por_trecho(decisoes: Sequence[DecisaoLida]) -> list[DecisaoLida]:
+    """Uma decisão por trecho: a petição que usa o mesmo exemplo em duas partes tem dois
+    blocos com o mesmo id. A reprovação vale sobre a aprovação, e as duas sobre a vazia."""
+    peso = {"reprovo": 2, "aprovo": 1, None: 0}
+    por_trecho: dict[str, DecisaoLida] = {}
+    for d in decisoes:
+        outra = por_trecho.get(d.trecho)
+        if outra is None or peso[d.decisao] > peso[outra.decisao]:
+            por_trecho[d.trecho] = d
+    return list(por_trecho.values())
+
+
+def _novidades(rodada: str, arquivos: Arquivos, banco: elementos.Banco) -> Novidades:
+    """Brief 041: é nova a decisão diferente da última aplicada para o mesmo trecho,
+    rodada e petição, e também a decisão aplicada que o responsável desfez. A petição
+    reprovada inteira (`base --reprovar`) fica fora."""
+    pasta = pasta_de_aprovacao(arquivos, rodada)
     formularios = sorted(pasta.glob("B[0-9][0-9]*_revisao.md"))  # brief 038: B01-C04-…
     if not formularios:
         raise ErroRevisao(
@@ -923,11 +1112,27 @@ def _decisoes_novas(
         caso = caminho.name.split("_", 1)[0]
         decisoes, achados = ler_formulario(caminho.read_text(encoding="utf-8"), caminho.name)
         erros += achados
-        lidas += [(caso, d) for d in decisoes if d.decisao is not None]
+        if not atualizacao.reprovada_inteira(arquivos, rodada, caso):
+            lidas += [(caso, d) for d in _uma_por_trecho(decisoes)]
     if erros:
         raise ErroRevisao("formulário com erro, nada foi aplicado:\n" + "\n".join(erros))
-    feitos = _ja_decididos(banco)
-    return [(caso, d) for caso, d in lidas if (d.trecho, rodada, caso) not in feitos]
+    ultimas = banco.ultimas_decisoes()
+    novas: list[tuple[str, DecisaoLida]] = []
+    avisos: list[str] = []
+    for caso, d in lidas:
+        ultima = ultimas.get((d.trecho, rodada, caso))
+        aplicada = _DECISAO_DO_EVENTO.get(ultima.evento) if ultima is not None else None
+        if d.decisao != aplicada:
+            novas.append((caso, d))
+        elif d.decisao == "reprovo" and _texto_nao_aplicado(
+            d, ultima, atualizacao.origens_da_peticao(arquivos, rodada, caso)
+        ):
+            avisos.append(
+                f"{caso}, trecho {d.numero} (`{d.trecho}`): o motivo ou a versão correta mudou "
+                "depois de a reprovação ser aplicada, e o texto novo não foi aplicado; ele "
+                "continua no formulário"
+            )
+    return Novidades(novas, avisos)
 
 
 def _evento(
@@ -966,6 +1171,11 @@ def _aprovados_pelo_responsavel(banco: elementos.Banco) -> list[ExemploElemento]
     ]
 
 
+def _sem_os(aprovados: Sequence[ExemploElemento], fora: Iterable[str]) -> list[ExemploElemento]:
+    ids = set(fora)
+    return [a for a in aprovados if a.id not in ids]
+
+
 def _conteudo_da_classificacao(
     reprovado: ExemploElemento,
     motivo: str,
@@ -997,8 +1207,13 @@ def _classificar(
     aprovados: Sequence[ExemploElemento],
     versao: str = "",
     variante_do_trecho: str | None = None,
+    vez: int = 1,
 ) -> tuple[CorrecaoClassificada | None, str]:
-    """A classificação da IA, ou None e o porquê (recusa, fora do formato depois do t2)."""
+    """A classificação da IA, ou None e o porquê (recusa, fora do formato depois do t2).
+
+    `vez` (brief 041): a da correção deste trecho; da segunda em diante, com outro motivo,
+    o pedido tem outro nome, para não reaproveitar a resposta dada ao motivo antigo.
+    """
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     estrutura = elementos.ficha_do_elemento(reprovado.codigo, catalogo)
     if variante_do_trecho:  # brief 038: as variantes do elemento e a do trecho
@@ -1018,7 +1233,7 @@ def _classificar(
         "ficha": f"tipo: {ficha.rotulo}\nmatéria: {ficha.materia}\ntese: {ficha.tese}\n",
         "conteudo": _conteudo_da_classificacao(reprovado, motivo, aprovados, versao),
     }
-    peca = f"{rodada}_{caso}_{reprovado.id}"
+    peca = f"{rodada}_{caso}_{reprovado.id}" + (f"_n{vez}" if vez > 1 else "")
     caminho = api.gravar_pedido(rodada, peca, None, TAREFA, partes, CorrecaoClassificada)
     for tentativa in (1, 2):
         situacao = api.coletar(caminho)
@@ -1055,11 +1270,11 @@ def _criar_correcao(
 ) -> Correcao:
     arquivos = servicos.arquivos
     existentes = ler_correcoes(arquivos)
-    ja = next(
-        (c for c in existentes if (c.rodada, c.caso, c.trecho) == (rodada, caso, reprovado.id)),
-        None,
-    )
-    if ja is not None:  # retomada: a correção foi gravada antes da interrupção
+    do_trecho = [
+        c for c in existentes if (c.rodada, c.caso, c.trecho) == (rodada, caso, reprovado.id)
+    ]
+    ja = next((c for c in do_trecho if c.motivo == motivo), None)
+    if ja is not None:  # retomada, ou reprovado de novo pelo mesmo motivo (brief 041)
         return ja
     if servicos.api_claude is None:
         raise ErroRevisao("há trecho reprovado e falta a chave da API (variável ANTHROPIC_API_KEY)")
@@ -1076,6 +1291,7 @@ def _criar_correcao(
         aprovados,
         versao,
         variante,
+        len(do_trecho) + 1,
     )
     if classificada is not None and classificada.alcance == "variante" and variante is None:
         classificada = classificada.model_copy(update={"alcance": "elemento"})
@@ -1192,6 +1408,7 @@ class Estimativa:
     trechos: int
     custo_milionesimos: int
     limite_centavos: int
+    avisos: tuple[str, ...] = ()  # brief 041: texto mudado que não é aplicado de novo
 
     @property
     def dolares(self) -> float:
@@ -1206,25 +1423,24 @@ MILIONESIMOS_POR_CENTAVO = 1_000_000
 MILIONESIMOS_POR_DOLAR = 100 * MILIONESIMOS_POR_CENTAVO
 
 
-def estimar(
-    rodada: str, servicos: Servicos, novas: Sequence[tuple[str, DecisaoLida]] | None = None
-) -> Estimativa:
+def estimar(rodada: str, servicos: Servicos, novidades: Novidades | None = None) -> Estimativa:
     """A estimativa da aplicação das decisões novas da rodada, sem chamar a API."""
     _rodada(rodada)
     arquivos = servicos.arquivos
     banco = elementos.Banco(arquivos)
-    if novas is None:
-        novas = _decisoes_novas(pasta_de_aprovacao(arquivos, rodada), rodada, banco)
+    if novidades is None:
+        novidades = _novidades(rodada, arquivos, banco)
+    novas = novidades.decisoes
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     instrucao = arquivos.ler_texto(INSTRUCAO)
-    existentes = {(c.rodada, c.caso, c.trecho) for c in ler_correcoes(arquivos)}
+    existentes = {(c.rodada, c.caso, c.trecho, c.motivo) for c in ler_correcoes(arquivos)}
     todos = atualizacao.todos_os_trechos(arquivos, banco)
     custo = classificacoes = versoes = trechos = 0
     for caso, d in novas:
         reprovado = banco.exemplo(d.trecho) if d.decisao == "reprovo" else None
         if reprovado is None:
             continue
-        if d.motivo and (rodada, caso, d.trecho) not in existentes:
+        if d.motivo and (rodada, caso, d.trecho, d.motivo) not in existentes:
             classificacoes += 1
             texto = instrucao + elementos.ficha_do_elemento(reprovado.codigo, catalogo)
             custo += atualizacao.custo_previsto(
@@ -1248,6 +1464,7 @@ def estimar(
         trechos=trechos,
         custo_milionesimos=custo,
         limite_centavos=servicos.config.geral.revisao.aviso_estimativa_centavos,
+        avisos=tuple(novidades.avisos),
     )
 
 
@@ -1266,17 +1483,37 @@ def aplicar(
     arquivos = servicos.arquivos
     pasta = pasta_de_aprovacao(arquivos, rodada)
     banco = elementos.Banco(arquivos)
-    novas = _decisoes_novas(pasta, rodada, banco)
-    estimativa = estimar(rodada, servicos, novas)
+    novidades = _novidades(rodada, arquivos, banco)
+    novas = novidades.decisoes
+    estimativa = estimar(rodada, servicos, novidades)
     if estimativa.custo_milionesimos > 0 and not confirmar(estimativa):
         raise Cancelada("o responsável não confirmou a estimativa; nada foi aplicado")
     inicio = servicos.gasto.total_gasto()
-    resultado = ResultadoRevisao()
+    resultado = ResultadoRevisao(avisos=list(novidades.avisos))
+    for aviso in novidades.avisos:
+        avisar(aviso)
+    ultimas = banco.ultimas_decisoes()
+    correcoes_antigas = ler_correcoes(arquivos)
     # Primeiro as aprovações: o trecho aprovado agora já protege contra regra insegura.
     for caso, d in novas:
+        if d.decisao == "reprovo":
+            continue
+        ultima = ultimas.get((d.trecho, rodada, caso))
+        aplicada = _DECISAO_DO_EVENTO.get(ultima.evento) if ultima is not None else None
         if d.decisao == "aprovo":
             _evento(banco, d.trecho, "aprovado_pelo_responsavel", rodada, caso, servicos)
             resultado.aprovados.append((caso, d.numero, d.trecho))
+        elif aplicada is not None:  # brief 041: a decisão aplicada foi desfeita
+            _evento(banco, d.trecho, "decisao_desfeita", rodada, caso, servicos)
+            resultado.desfeitos.append((caso, d.numero, d.trecho, aplicada))
+            avisar(f"{caso}, trecho {d.numero}: decisão desfeita ({aplicada})")
+        if aplicada == "reprovo":
+            for c in correcoes_antigas:
+                if (c.rodada, c.caso, c.trecho) == (rodada, caso, d.trecho):
+                    resultado.mantidas.append((caso, d.numero, c.id))
+                    avisar(f"{caso}, trecho {d.numero}: a correção {c.id} continua valendo")
+    # O trecho reprovado agora, mesmo aprovado antes, não vai como modelo à classificação.
+    reprovados_agora = [d.trecho for _, d in novas if d.decisao == "reprovo"]
     for caso, d in novas:
         if d.decisao != "reprovo":
             continue
@@ -1285,7 +1522,7 @@ def aplicar(
             raise ErroRevisao(f"{caso}, trecho {d.numero}: {d.trecho} não está no banco")
         correcao: Correcao | None = None
         if d.motivo:
-            aprovados = _aprovados_pelo_responsavel(banco)
+            aprovados = _sem_os(_aprovados_pelo_responsavel(banco), reprovados_agora)
             correcao = _criar_correcao(
                 rodada, caso, reprovado, d.motivo, servicos, aprovados, d.versao
             )
@@ -1313,7 +1550,9 @@ def aplicar(
         )
         resultado.reprovados.append((caso, d.numero, d.trecho, motivo))
     # Brief 036, seção 3: as petições parecidas, trecho a trecho.
-    resultado.atualizacoes = atualizacao.atualizar_parecidos(servicos, avisar).linhas
+    andamento = atualizacao.atualizar_parecidos(servicos, avisar)
+    resultado.atualizacoes = andamento.linhas
+    resultado.avisos += andamento.avisos
     mudadas = _reconferir(rodada, servicos, resultado) | {rodada}
     abertas = a_refazer_abertas(arquivos)
     resultado.a_refazer = abertas
@@ -1338,6 +1577,19 @@ def _resultado_markdown(rodada: str, r: ResultadoRevisao) -> str:
     linhas += [
         f"- {caso}, trecho {n} (`{t}`): {motivo}" for caso, n, t, motivo in r.reprovados
     ] or ["- nenhum novo"]
+    if r.desfeitos:  # brief 041
+        nomes = {"aprovo": "a aprovação foi desfeita", "reprovo": "a reprovação foi desfeita"}
+        linhas += ["", "## Decisões desfeitas", ""]
+        linhas += [f"- {caso}, trecho {n} (`{t}`): {nomes[d]}" for caso, n, t, d in r.desfeitos]
+    if r.mantidas:
+        linhas += ["", "## Correções que continuam valendo", ""]
+        linhas += [
+            f"- {caso}, trecho {n}: a reprovação mudou, mas a correção {k} continua valendo"
+            for caso, n, k in r.mantidas
+        ]
+    if r.avisos:
+        linhas += ["", "## Texto escrito e ainda não aplicado", ""]
+        linhas += [f"- {a}" for a in r.avisos]
     linhas += ["", "## Correções criadas", ""]
     for c in r.correcoes:
         k = c.classificada

@@ -420,7 +420,7 @@ def trocar(rodada: str, caso: str, trecho: str, variante: str, servicos: Servico
         raise ErroVariantes(f"variante {variante} não existe para {codigo}")
     if banco.variante_de(trecho) == variante:
         return
-    banco.registrar(
+    gravou = banco.registrar(
         EventoExemplo(
             exemplo=trecho,
             evento="variante_corrigida_pelo_responsavel",
@@ -433,6 +433,8 @@ def trocar(rodada: str, caso: str, trecho: str, variante: str, servicos: Servico
             quando=servicos.relogio(),
         )
     )
+    if not gravou:  # brief 041: nunca dizer "trocada" sem ter gravado
+        raise ErroVariantes(f"a troca da variante de {trecho} não foi gravada")
 
 
 # ---------------------------------------------------------------------------
@@ -472,7 +474,8 @@ def pedir(
     codigo: str, tipos: str, rodada: str, caso: str, trecho: str, servicos: Servicos
 ) -> Proposta:
     """ "Este elemento tem tipos diferentes": grava o pedido; a proposta é do comando
-    `elementos --propor-variantes`. Pedido aberto do mesmo elemento não se repete."""
+    `elementos --propor-variantes`. Pedido aberto do mesmo elemento não se repete; com
+    outro texto, é recusado, para o texto novo não se perder calado (brief 041)."""
     arquivos = servicos.arquivos
     revisao_trechos._rodada(rodada)
     catalogo = {e.codigo for e in elementos.ler_catalogo_gravado(arquivos).elementos}
@@ -484,7 +487,14 @@ def pedir(
         if p.codigo == codigo and p.situacao in ("pedida", "pendente")
     ]
     if abertos:
-        return abertos[0]
+        aberto = abertos[0]
+        novo = elementos.normalizar(tipos)
+        if novo and novo != elementos.normalizar(aberto.tipos):
+            raise ErroVariantes(
+                f"já há o pedido {aberto.id} aberto para o elemento {codigo}, com o texto: "
+                f"“{aberto.tipos or '(vazio)'}”. O texto novo não foi gravado"
+            )
+        return aberto
     numeros = [int(m.group(1)) for e in ler_eventos(arquivos) if (m := _ID.match(e.id))]
     p = Proposta(f"V{max(numeros, default=0) + 1:04d}", codigo, tipos.strip(), rodada, caso, trecho)
     _evento(servicos, p, "pedida")

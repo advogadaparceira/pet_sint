@@ -18,7 +18,7 @@ import anthropic
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import base
+from fabrica import base, elementos, revisao_trechos
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude
 from fabrica.comum.arquivos import Arquivos
@@ -28,6 +28,7 @@ from fabrica.comum.formatos import (
     CasosBase,
     CatalogoTipos,
     FichaEscolha,
+    OferecidosBase,
     Pedido,
 )
 from fabrica.comum.gasto import ControleGasto
@@ -771,3 +772,130 @@ def test_relatorio_novo_nao_sobrescreve(amb: Ambiente) -> None:
     assert (amb.pasta() / "relatorio.md").is_file()
     segundo = (amb.pasta() / "relatorio_2.md").read_text("utf-8")
     assert "B01: aprovada" in segundo and "B02: aprovada" in segundo
+
+
+# Brief 041, A5 --------------------------------------------------------------
+
+C11_B01 = f"C11_{RODADA}_B01_4"
+
+
+def _cair(argumentos: dict[str, Any]) -> anthropic.types.Message:
+    raise erro_rede()
+
+
+def _reprovar_o_c11_da_b01(amb: Ambiente) -> None:
+    revisao_trechos.salvar_decisao(
+        amb.arquivos, RODADA, "B01", C11_B01, "reprovo", "Erro jurídico.", ""
+    )
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    assert not elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+
+
+def _redacoes(amb: Ambiente, desde: int = 0) -> list[str]:
+    """O texto de cada pedido de redação enviado à API, a partir de `desde`."""
+    return [
+        json.dumps(a, ensure_ascii=False)
+        for a in amb.api.enviados[desde:]
+        if "peticao" in a["output_config"]["format"]["schema"]["properties"]
+    ]
+
+
+def _lista(amb: Ambiente, nome: str) -> list[str]:
+    caminho = f"saida/base/b02/{nome}_oferecidos.json"
+    return amb.arquivos.ler_json(caminho, OferecidosBase).exemplos
+
+
+def test_versao_2_nao_leva_trecho_reprovado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    amb.api.conferencias += [_cair] * 4
+    assert base.rodar("b02", ["B03"], amb.servicos).parada == "pausa"
+    lista_v1 = _lista(amb, "B03_v1")
+    assert C11_B01 in lista_v1
+    _reprovar_o_c11_da_b01(amb)
+    enviados = len(amb.api.enviados)
+    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "x"}))
+    base.rodar("b02", ["B03"], amb.servicos)
+    [v2] = _redacoes(amb, enviados)  # a versão 1 já tinha resposta: não foi pedida de novo
+    fatos = elementos.Banco(amb.arquivos).exemplo(C11_B01)
+    assert fatos is not None
+    conteudo = _parte(amb.pedido("b02_B03_v2_base_redacao_t1"), "conteudo") or ""
+    assert C11_B01 not in v2 and fatos.texto not in conteudo
+    assert _lista(amb, "B03_v1") == lista_v1
+    assert _lista(amb, "B03_v2") == [i for i in lista_v1 if i != C11_B01]
+
+
+def test_lista_gravada_sem_pedido_e_filtrada(
+    amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    amb.rodar(["B01"])
+
+    def interrompe(*argumentos: Any) -> str:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(ApiClaude, "gravar_pedido", interrompe)
+        with pytest.raises(KeyboardInterrupt):
+            base.rodar("b02", ["B03"], amb.servicos)
+    lista = _lista(amb, "B03_v1")
+    assert C11_B01 in lista
+    _reprovar_o_c11_da_b01(amb)
+    enviados = len(amb.api.enviados)
+    assert base.rodar("b02", ["B03"], amb.servicos).desfechos["B03"].situacao == "aprovada"
+    [enviado] = _redacoes(amb, enviados)
+    assert C11_B01 not in enviado
+    assert _lista(amb, "B03_v1") == lista  # o arquivo antigo não é sobrescrito
+
+
+def test_pedido_gravado_e_nao_enviado_e_trocado(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    amb.api.redacoes += [_cair] * 4
+    assert base.rodar("b02", ["B03"], amb.servicos).parada == "pausa"
+    antigo = amb.raiz / "saida/pedidos/b02_B03_v1_base_redacao_t1.json"
+    antes = antigo.read_bytes()
+    assert C11_B01.encode() in antes
+    _reprovar_o_c11_da_b01(amb)
+    enviados = len(amb.api.enviados)
+    assert base.rodar("b02", ["B03"], amb.servicos).desfechos["B03"].situacao == "aprovada"
+    [enviado] = _redacoes(amb, enviados)
+    assert C11_B01 not in enviado
+    assert antigo.read_bytes() == antes
+    # O banco registra só o que foi de fato oferecido: nenhum evento do trecho reprovado.
+    eventos = elementos.Banco(amb.arquivos).eventos()
+    assert not [e for e in eventos if e.exemplo == C11_B01 and e.rodada == "b02"]
+    # Retomada: nada de novo.
+    enviados, pedidos = len(amb.api.enviados), amb.pedidos()
+    base.rodar("b02", ["B03"], amb.servicos)
+    assert len(amb.api.enviados) == enviados and amb.pedidos() == pedidos
+
+
+@pytest.mark.parametrize("segunda_boa", [True, False])
+def test_segundo_pedido_igual_tambem_e_trocado(amb: Ambiente, segunda_boa: bool) -> None:
+    amb.rodar(["B01"])
+    amb.api.redacoes += [malformada(), *[_cair] * 4]
+    assert base.rodar("b02", ["B03"], amb.servicos).parada == "pausa"  # o t2 não foi
+    assert amb.pedidos("b02_B03_v1_base_redacao_t2.json")
+    _reprovar_o_c11_da_b01(amb)
+    enviados = len(amb.api.enviados)
+    if not segunda_boa:
+        amb.api.redacoes.append(malformada())
+    desfecho = base.rodar("b02", ["B03"], amb.servicos).desfechos["B03"]
+    [enviado] = _redacoes(amb, enviados)  # é a segunda tentativa: não há terceira
+    assert C11_B01 not in enviado
+    assert (desfecho.situacao, desfecho.causa) == (
+        ("aprovada", None) if segunda_boa else ("descartada", "formato")
+    )
+
+
+def test_pedido_novo_continua_valendo_se_o_trecho_volta(amb: Ambiente) -> None:
+    amb.rodar(["B01"])
+    amb.api.redacoes += [_cair] * 4
+    base.rodar("b02", ["B03"], amb.servicos)
+    _reprovar_o_c11_da_b01(amb)
+    amb.api.conferencias += [_cair] * 4
+    assert base.rodar("b02", ["B03"], amb.servicos).parada == "pausa"  # já redigida
+    revisao_trechos.salvar_decisao(amb.arquivos, RODADA, "B01", C11_B01, "aprovo", "", "")
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    assert elementos.Banco(amb.arquivos).historico(C11_B01).oferecido
+    enviados = len(amb.api.enviados)
+    assert base.rodar("b02", ["B03"], amb.servicos).desfechos["B03"].situacao == "aprovada"
+    assert _redacoes(amb, enviados) == []  # o primeiro pedido não volta a valer

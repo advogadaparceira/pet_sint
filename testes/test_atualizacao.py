@@ -12,8 +12,9 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import atualizacao, elementos, revisao_trechos
+from fabrica import atualizacao, base, elementos, revisao_trechos
 from fabrica.comum.formatos import AtualizacaoTrecho, EventoExemplo, Pedido
+from testes.test_api_claude import erro_rede
 from testes.test_base import (
     CLASSIFICACAO_PADRAO,
     MARCA,
@@ -367,3 +368,99 @@ def test_peticao_reprovada_pelo_responsavel_fica_de_fora(amb: Ambiente) -> None:
     assert _aplicar(amb) == 0
     assert _pedidos(amb, "atualizar_trecho") == []
     assert _log(amb) == []
+
+
+# Brief 041 ----------------------------------------------------------------
+
+
+def _formulario_de(amb: Ambiente, rodada: str, caso: str) -> str:
+    pasta = amb.raiz / "peticoes_para_aprovar" / rodada
+    return (pasta / f"{caso}_revisao.md").read_text("utf-8")
+
+
+def _bloco(formulario: str, trecho: str) -> str:
+    [bloco] = [b for b in formulario.split("### Trecho ") if f"<!-- trecho: {trecho} -->" in b]
+    return bloco
+
+
+# A2
+
+
+@pytest.mark.parametrize("palavra", ["reprovo", "reprovado"])
+def test_decisao_pendente_passa_para_o_trecho_novo(
+    amb: Ambiente, capsys: pytest.CaptureFixture[str], palavra: str
+) -> None:
+    amb.rodar(["B01"])
+    base.rodar("b02", ["B03"], amb.servicos)
+    antigo, novo = "C11_b02_B03_4", "C11_b02r2_B03_4"
+    revisao_trechos.salvar_decisao(
+        amb.arquivos, "b02", "B03", antigo, "reprovo", "Motivo pendente.", "Texto pendente."
+    )
+    caminho = amb.raiz / "peticoes_para_aprovar" / "b02" / "B03_revisao.md"
+    texto_ = caminho.read_text("utf-8").replace("Decisão: reprovo", f"Decisão: {palavra}")
+    caminho.write_text(texto_, "utf-8")
+    amb.api.atualizacoes.append(_atualiza())
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
+    capsys.readouterr()
+    assert _aplicar(amb) == 0
+    formulario = _formulario_de(amb, "b02", "B03")
+    assert f"<!-- trecho: {antigo} -->" not in formulario
+    bloco = _bloco(formulario, novo)
+    assert "— atualizado pelo agente" in bloco and NOVO in bloco
+    assert "Decisão: \nMotivo: Motivo pendente.\nVersão correta: Texto pendente.\n" in bloco
+    # O andamento e o resultado dizem onde havia decisão não aplicada.
+    saida = capsys.readouterr().out
+    resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
+    for dito in (saida, resultado):
+        [aviso] = [li for li in dito.splitlines() if "não aplicada" in li]
+        assert "rodada b02, B03, trecho 4" in aviso and novo in aviso
+
+
+def test_texto_guardado_depois_de_desfazer_passa_na_mesma_rodada(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    for decisao in ("reprovo", ""):
+        revisao_trechos.salvar_decisao(
+            amb.arquivos, RODADA, "B03", C11_B03, decisao, "Motivo guardado.", ""
+        )
+    amb.api.atualizacoes.append(_atualiza())
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
+    assert _aplicar(amb) == 0
+    bloco = _bloco(_formulario(amb, "B03"), C11_B03_R2)
+    assert "Decisão: \nMotivo: Motivo guardado.\n" in bloco
+
+
+# A6
+
+
+def _cair(argumentos: dict[str, Any]) -> Any:
+    raise erro_rede()
+
+
+def test_retomada_olha_a_versao_nova_do_responsavel(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    amb.api.atualizacoes.append(_atualiza())
+    amb.api.conferencias += [_cair] * 4
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
+    assert _aplicar(amb) == 1  # parou na conferência, depois da resposta do agente
+    literal = "[NOME DA PARTE AUTORA] escreveu este texto."
+    _decidir(amb, "B03", {4: ("reprovo", "", literal)})
+    assert _aplicar(amb) == 0
+    atuais = [
+        (_parte(p, "conteudo") or "").split("## Trecho atual\n\n", 1)[1].split("\n\n## ", 1)[0]
+        for p in _pedidos(amb, "atualizar_trecho")
+        if p.peca.startswith(f"{RODADA}_B03_K0001")
+    ]
+    assert len(atuais) == 2 and literal in atuais
+    versao = atualizacao.versao_atual(amb.arquivos, RODADA, "B03")
+    assert literal in versao.marcada and NOVO not in versao.marcada
+
+
+def test_retomada_sem_mudanca_nao_pede_de_novo(amb: Ambiente) -> None:
+    amb.rodar(["B01", "B03"])
+    amb.api.atualizacoes.append(_atualiza())
+    amb.api.conferencias += [_cair] * 4
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
+    assert _aplicar(amb) == 1
+    assert _aplicar(amb) == 0
+    assert len(_enviados(amb, "trecho_novo")) == 1
+    assert NOVO in atualizacao.versao_atual(amb.arquivos, RODADA, "B03").marcada

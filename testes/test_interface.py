@@ -387,3 +387,166 @@ def test_situacao_por_escrito_e_so_as_acoes_possiveis(pagina: Pagina) -> None:
     assert "Reprovar abre os dois campos, com o texto já escrito" in html
     sugestao = html.split("function cartaoSugestao(", 1)[1].split("\n}", 1)[0]
     assert "rotulo-estado" in sugestao and "ACOES_DA_SUGESTAO" in sugestao
+
+
+# Brief 041 ----------------------------------------------------------------
+
+
+def _trechos(pagina: Pagina) -> list[dict[str, Any]]:
+    lidos: list[dict[str, Any]] = pagina.get(f"/api/peticao?rodada={RODADA}&id=B01")["trechos"]
+    return lidos
+
+
+def _funcao(html: str, nome: str) -> str:
+    return html.split(f"async function {nome}(", 1)[1].split("\n}", 1)[0]
+
+
+# A1
+
+
+def test_pagina_mostra_o_bloco_com_erro(amb: Ambiente, pagina: Pagina) -> None:
+    pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos.", versao="Texto certo."))
+    caminho = amb.raiz / "peticoes_para_aprovar" / RODADA / "B01_revisao.md"
+    caminho.write_text(_formulario(amb).replace("Decisão: reprovo", "Decisão: reprovado"), "utf-8")
+    trecho = _trechos(pagina)[3]
+    assert trecho["decisao"] is None
+    assert (trecho["motivo"], trecho["versao"]) == ("Os fatos estão vagos.", "Texto certo.")
+    assert "'reprovado' não é aprovo nem reprovo" in trecho["erro"]
+    assert _trechos(pagina)[0]["erro"] == ""
+    assert "t.erro" in pagina.get("/").split("function cartao(", 1)[1]
+
+
+# A7
+
+
+def test_decisoes_simultaneas_nao_se_perdem(amb: Ambiente, pagina: Pagina) -> None:
+    trechos = [t["trecho"] for t in _trechos(pagina)]
+    assert len(trechos) == 9
+    for volta in range(10):
+        decisao = "aprovo" if volta % 2 == 0 else ""
+        respostas: list[int] = []
+
+        def decidir(trecho: str, decisao: str = decisao, feitas: list[int] = respostas) -> None:
+            corpo = _decisao(trecho=trecho, decisao=decisao)
+            feitas.append(pagina.post("/api/decisao", corpo)[0])
+
+        linhas = [threading.Thread(target=decidir, args=(t,)) for t in trechos]
+        for linha in linhas:
+            linha.start()
+        for linha in linhas:
+            linha.join()
+        assert respostas == [200] * 9
+        assert _formulario(amb).count("Decisão: aprovo") == (9 if decisao else 0)
+
+
+def test_decisao_com_texto_lido_antigo_e_recusada(amb: Ambiente, pagina: Pagina) -> None:
+    lido = {"decisao": "", "motivo": "", "versao": ""}
+    corpo: dict[str, Any] = {**_decisao(motivo="Motivo mais novo."), "lido": lido}
+    status, resposta = pagina.post("/api/decisao", corpo)
+    assert status == 200
+    assert resposta["lido"] == {
+        "decisao": "reprovo",
+        "motivo": "Motivo mais novo.",
+        "versao": "",
+    }
+    antes = _formulario(amb)
+    corpo = {**_decisao(motivo="Motivo da outra aba."), "lido": lido}
+    status, resposta = pagina.post("/api/decisao", corpo)
+    assert status == 400 and resposta["mudou"] is True
+    assert "este trecho mudou depois que a página foi aberta" in resposta["erro"]
+    assert "Motivo mais novo." in resposta["erro"]
+    assert _formulario(amb) == antes
+    html = pagina.get("/")
+    salvar = _funcao(html, "salvarAgora")
+    assert "lido: lido" in salvar and "falha.mudou" in salvar
+
+
+def test_com_a_aplicacao_em_andamento_nada_grava(
+    amb: Ambiente, pagina: Pagina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    comecou, pode_acabar = threading.Event(), threading.Event()
+
+    def aplicar_devagar(*argumentos: Any, **opcoes: Any) -> revisao_trechos.ResultadoRevisao:
+        comecou.set()
+        assert pode_acabar.wait(10)
+        return revisao_trechos.ResultadoRevisao()
+
+    monkeypatch.setattr(revisao_trechos, "aplicar", aplicar_devagar)
+    antes = _formulario(amb)
+    assert pagina.post("/api/aplicar", {"rodada": RODADA})[0] == 200
+    try:
+        assert comecou.wait(10)
+        gravam = set(servidor.ROTAS_POST) - {"/api/estimar"}
+        assert len(gravam) == 6
+        for rota in sorted(gravam):
+            status, resposta = pagina.post(rota, _decisao(decisao="aprovo"))
+            assert status == 400 and "sendo aplicada" in resposta["erro"], rota
+        assert _formulario(amb) == antes
+    finally:
+        pode_acabar.set()
+    for _ in range(200):
+        if not pagina.get("/api/andamento")["rodando"]:
+            break
+        time.sleep(0.05)
+    assert pagina.post("/api/decisao", _decisao(decisao="aprovo"))[0] == 200
+
+
+def test_aplicar_espera_a_decisao_que_esta_sendo_gravada(
+    amb: Ambiente, pagina: Pagina, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gravando, pode_acabar = threading.Event(), threading.Event()
+    ordem: list[str] = []
+    salvar = revisao_trechos.salvar_decisao
+
+    def salvar_devagar(*argumentos: Any) -> Any:
+        gravando.set()
+        assert pode_acabar.wait(10)
+        feito = salvar(*argumentos)
+        ordem.append("decisão")
+        return feito
+
+    def aplicar(*argumentos: Any, **opcoes: Any) -> revisao_trechos.ResultadoRevisao:
+        ordem.append("aplicar")
+        return revisao_trechos.ResultadoRevisao()
+
+    monkeypatch.setattr(revisao_trechos, "salvar_decisao", salvar_devagar)
+    monkeypatch.setattr(revisao_trechos, "aplicar", aplicar)
+    pedidos = [("/api/decisao", _decisao(decisao="aprovo")), ("/api/aplicar", {"rodada": RODADA})]
+    linhas = [threading.Thread(target=pagina.post, args=p) for p in pedidos]
+    linhas[0].start()
+    assert gravando.wait(10)
+    linhas[1].start()
+    linhas[1].join(timeout=0.3)  # sem a trava, a aplicação já teria começado
+    pode_acabar.set()
+    for linha in linhas:
+        linha.join(timeout=10)
+    for _ in range(200):
+        if len(ordem) == 2:
+            break
+        time.sleep(0.02)
+    assert ordem == ["decisão", "aplicar"]
+
+
+# A8
+
+
+def test_aplicar_nao_joga_fora_texto_nao_salvo(pagina: Pagina) -> None:
+    html = pagina.get("/")
+    aplicar = _funcao(html, "aoAplicar")
+    assert aplicar.index("estado.sujos") < aplicar.index("/api/estimar")
+    acompanhar = _funcao(html, "acompanhar")
+    assert "estado.rascunhos = {}" not in acompanhar and "estado.abertos = {}" not in acompanhar
+
+
+# A3 na página
+
+
+def test_estimativa_leva_os_avisos_a_pagina(amb: Ambiente, pagina: Pagina) -> None:
+    pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos."))
+    revisao_trechos.aplicar(RODADA, amb.servicos)
+    pagina.post("/api/decisao", _decisao(motivo="Outro motivo."))
+    status, estimativa = pagina.post("/api/estimar", {"rodada": RODADA})
+    assert status == 200 and estimativa["decisoes"] == 0
+    [aviso] = estimativa["avisos"]
+    assert "B01, trecho 4" in aviso
+    assert "e.avisos" in _funcao(pagina.get("/"), "aoAplicar")

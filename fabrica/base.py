@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import random
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -40,7 +40,7 @@ from fabrica import (
     sugestao_elemento,
     variantes,
 )
-from fabrica.comum.api_claude import RESPOSTAS, ApiClaude
+from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
     Acrescimo,
@@ -401,20 +401,51 @@ def _variantes_do_caso(caso: CasoBase, ctx: _Contexto) -> list[VariantePedida]:
     return pedidas
 
 
+def _sufixo(serie: int) -> str:
+    """Brief 041: o pedido de redação trocado antes do envio (`_n2`, `_n3`...)."""
+    return "" if serie == 1 else f"_n{serie}"
+
+
+def _caminho_dos_oferecidos(caso: CasoBase, versao: int, serie: int, ctx: _Contexto) -> str:
+    return f"{ctx.pasta}/{caso.id}_v{versao}{_sufixo(serie)}_oferecidos.json"
+
+
+def _ultima_serie(caso: CasoBase, versao: int, ctx: _Contexto) -> int:
+    """A última lista de exemplos gravada para a versão; 0 se não há nenhuma."""
+    serie = 0
+    while ctx.servicos.arquivos.existe(_caminho_dos_oferecidos(caso, versao, serie + 1, ctx)):
+        serie += 1
+    return serie
+
+
+def _retirados(ids: Sequence[str], ctx: _Contexto) -> set[str]:
+    """Brief 041: os exemplos que saíram do banco (reprovados, trocados, com erro)."""
+    historicos = ctx.banco.historicos()
+    return {i for i in ids if (h := historicos.get(i)) is not None and h.retirado}
+
+
 def _oferecidos(
-    caso: CasoBase, versao: int, ctx: _Contexto, pedidas: Sequence[VariantePedida] = ()
+    caso: CasoBase,
+    versao: int,
+    ctx: _Contexto,
+    pedidas: Sequence[VariantePedida] = (),
+    serie: int = 1,
 ) -> list[ExemploElemento]:
-    """Os exemplos escolhidos no primeiro pedido do caso; a versão 2 recebe os mesmos.
+    """Os exemplos escolhidos no primeiro pedido do caso; a versão 2 recebe os mesmos,
+    menos os que saíram do banco desde então (brief 041).
 
     Gravados em `<id>_v<k>_oferecidos.json` antes do pedido: a retomada lê o arquivo e
-    não escolhe de novo.
+    não escolhe de novo. A lista da `serie` seguinte é a anterior, filtrada.
     """
     arquivos = ctx.servicos.arquivos
-    caminho = f"{ctx.pasta}/{caso.id}_v{versao}_oferecidos.json"
+    caminho = _caminho_dos_oferecidos(caso, versao, serie, ctx)
     if arquivos.existe(caminho):
         ids = arquivos.ler_json(caminho, OferecidosBase).exemplos
     else:
-        if versao == 1:
+        if serie > 1:
+            anterior = _caminho_dos_oferecidos(caso, versao, serie - 1, ctx)
+            ids = arquivos.ler_json(anterior, OferecidosBase).exemplos
+        elif versao == 1:
             escolhidos = ctx.banco.escolher(
                 caso.tipo,
                 caso.materia,
@@ -423,9 +454,11 @@ def _oferecidos(
             )
             ids = [e.id for lista in escolhidos.values() for e in lista]
         else:
-            primeiro = f"{ctx.pasta}/{caso.id}_v1_oferecidos.json"
-            ids = arquivos.ler_json(primeiro, OferecidosBase).exemplos
-        arquivos.gravar_json(caminho, OferecidosBase(exemplos=list(ids)))
+            anterior = _caminho_dos_oferecidos(caso, 1, _ultima_serie(caso, 1, ctx), ctx)
+            ids = arquivos.ler_json(anterior, OferecidosBase).exemplos
+        fora = _retirados(ids, ctx)
+        ids = [i for i in ids if i not in fora]
+        arquivos.gravar_json(caminho, OferecidosBase(exemplos=ids))
     lidos = [ctx.banco.exemplo(i) for i in ids]
     return [e for e in lidos if e is not None]
 
@@ -477,23 +510,82 @@ def _pedir[M: BaseModel](
     aceita: Callable[[M], bool],
 ) -> M | _Descarte:
     """t1 e, se fora do formato, um t2 igual; recusa descarta na hora (brief 030)."""
-    caminho = caminho_t1
-    for tentativa in (1, 2):
-        situacao = ctx.api.coletar(caminho)
-        if situacao in ("pausa", "corte"):
-            raise _Parada(situacao)
-        if situacao == "recusa":
-            return _Descarte("recusa", f"{PurePosixPath(caminho).stem}: recusa da API")
-        if situacao == "ok":
-            try:
-                lida = modelo.model_validate_json(_conteudo(ctx, caminho))
-            except ValidationError:
-                lida = None
-            if lida is not None and aceita(lida):
-                return lida
-        if tentativa == 1:
-            caminho = ctx.api.gravar_pedido_igual(caminho)
+    lida = _coletar(ctx, caminho_t1, modelo, aceita)
+    if lida is not None:
+        return lida
+    caminho = ctx.api.gravar_pedido_igual(caminho_t1)
+    lida = _coletar(ctx, caminho, modelo, aceita)
+    return lida if lida is not None else _fora_do_formato(caminho)
+
+
+def _fora_do_formato(caminho: str) -> _Descarte:
     return _Descarte("formato", f"{PurePosixPath(caminho).stem}: resposta fora do formato")
+
+
+def _coletar[M: BaseModel](
+    ctx: _Contexto, caminho: str, modelo: type[M], aceita: Callable[[M], bool]
+) -> M | _Descarte | None:
+    """A resposta de um pedido; None se veio fora do formato."""
+    situacao = ctx.api.coletar(caminho)
+    if situacao in ("pausa", "corte"):
+        raise _Parada(situacao)
+    if situacao == "recusa":
+        return _Descarte("recusa", f"{PurePosixPath(caminho).stem}: recusa da API")
+    if situacao == "ok":
+        try:
+            lida = modelo.model_validate_json(_conteudo(ctx, caminho))
+        except ValidationError:
+            return None
+        if aceita(lida):
+            return lida
+    return None
+
+
+def _respondido(ctx: _Contexto, caminho: str) -> bool:
+    return ctx.servicos.arquivos.existe(f"{RESPOSTAS}/{PurePosixPath(caminho).name}")
+
+
+def _redigir(
+    caso: CasoBase,
+    versao: int,
+    ctx: _Contexto,
+    pedidas: Sequence[VariantePedida],
+    partes: Mapping[str, str],
+) -> tuple[RespostaBase | _Descarte, list[ExemploElemento]]:
+    """A redação de uma versão e os exemplos do pedido que foi de fato respondido.
+
+    Brief 041: nenhum pedido enviado leva exemplo que saiu do banco. O pedido ainda sem
+    resposta que traga um deles (o t1 ou o t2) fica como está, sem envio, e um pedido
+    novo, com outro nome, toma o lugar dele. O pedido respondido não muda. O limite de
+    duas tentativas continua: o que toma o lugar do t2 é a segunda.
+    """
+    ultima = _ultima_serie(caso, versao, ctx)
+    falhou = False  # a primeira tentativa já veio fora do formato
+    serie = 0
+    while True:
+        serie += 1
+        oferecidos = _oferecidos(caso, versao, ctx, pedidas, serie)
+        peca = f"{ctx.rodada}_{caso.id}{_sufixo(serie)}"
+        t1 = f"{PEDIDOS}/{nome_do_pedido(peca, versao, TAREFA_REDACAO, 1)}.json"
+        t2 = f"{PEDIDOS}/{nome_do_pedido(peca, versao, TAREFA_REDACAO, 2)}.json"
+        trocar = serie < ultima or bool(_retirados([e.id for e in oferecidos], ctx))
+        caminho = t1
+        for caminho in (t1,) if falhou else (t1, t2):
+            if trocar and not _respondido(ctx, caminho):
+                break
+            if caminho == t1:
+                conteudo = {"conteudo": _banco_markdown(oferecidos, ctx)}
+                ctx.api.gravar_pedido(
+                    ctx.rodada, peca, versao, TAREFA_REDACAO, {**partes, **conteudo}, RespostaBase
+                )
+            else:
+                ctx.api.gravar_pedido_igual(t1)
+            lida = _coletar(ctx, caminho, RespostaBase, lambda r: True)
+            if lida is not None:
+                return lida, oferecidos
+        else:
+            return _fora_do_formato(caminho), oferecidos
+        falhou = falhou or _respondido(ctx, t1)
 
 
 # ---------------------------------------------------------------------------
@@ -545,20 +637,15 @@ def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> Desfecho
     ficha = _ficha(caso)
     pedidas = _variantes_do_caso(caso, ctx)  # brief 038
     for versao in range(1, VERSOES + 1):
-        oferecidos = _oferecidos(caso, versao, ctx, pedidas)
         partes = {
             "instrucoes": instrucao,
             "estrutura": estrutura,
             "trecho": trecho,
             "ficha": _ficha_da_redacao(caso, pedidas),
-            "conteudo": _banco_markdown(oferecidos, ctx),
         }
         if motivo is not None:
             partes["motivo"] = motivo
-        pedido = ctx.api.gravar_pedido(
-            ctx.rodada, peca, versao, TAREFA_REDACAO, partes, RespostaBase
-        )
-        redigida = _pedir(ctx, pedido, RespostaBase, lambda r: True)
+        redigida, oferecidos = _redigir(caso, versao, ctx, pedidas, partes)
         if isinstance(redigida, _Descarte):
             return _descarte(caso, versao, redigida)
 

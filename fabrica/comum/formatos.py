@@ -1467,6 +1467,7 @@ EventoBanco = Literal[
     "atribuicao_desfeita",  # brief 037: o responsável desfez a validação
     "variante_atribuida",  # brief 038: a classificação da parte já escrita (item = variante)
     "variante_corrigida_pelo_responsavel",  # brief 038: troca na página (item = variante)
+    "decisao_desfeita",  # brief 041: o responsável desfez uma decisão já aplicada
 ]
 
 

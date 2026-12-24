@@ -49,6 +49,12 @@ def dentro_das_pastas(raiz: Path, caminho: Path) -> bool:
 class ErroPedido(Exception):
     """Pedido da página que não faz sentido: responde 400 com a frase."""
 
+    mudou = False  # brief 041: o trecho mudou depois que a página o leu
+
+
+class ErroTrechoMudou(ErroPedido):
+    mudou = True
+
 
 @dataclass
 class _Estado:
@@ -76,13 +82,13 @@ class _Trecho:
     decisao: str | None
     motivo: str
     versao: str
+    erro: str  # brief 041: o erro de preenchimento do bloco
 
 
 def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
     """Os trechos como estão no formulário agora (o Terminal pode tê-lo mudado)."""
     texto = caminho.read_text(encoding="utf-8")
-    lidas, _ = revisao_trechos.ler_formulario(texto, caminho.name)
-    decisoes = {d.trecho: d for d in lidas}
+    lidos = {b.trecho: b for b in revisao_trechos.ler_blocos(texto, caminho.name)}
     trechos: list[_Trecho] = []
     atual: tuple[int, int, str, str] | None = None
     corpo: list[str] = []
@@ -92,7 +98,7 @@ def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
             return
         numero, total, trecho, titulo = atual
         fim = next((i for i, li in enumerate(corpo) if li.startswith("Decisão:")), len(corpo))
-        d = decisoes.get(trecho)
+        d = lidos.get(trecho)
         trechos.append(
             _Trecho(
                 numero=numero,
@@ -103,6 +109,7 @@ def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
                 decisao=d.decisao if d else None,
                 motivo=d.motivo if d else "",
                 versao=d.versao if d else "",
+                erro=d.erro if d else "",
             )
         )
 
@@ -279,6 +286,7 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "decisao": t.decisao,
                 "motivo": t.motivo,
                 "versao": t.versao,
+                "erro": t.erro,
                 "atualizado": revisao_trechos.ATUALIZADO in t.titulo,
                 "troca": troca,
                 "a_revisar": {"origem": p.origem, "motivo": p.motivo} if p else None,
@@ -319,6 +327,7 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                             "decisao": t.decisao,
                             "motivo": t.motivo,
                             "versao": t.versao,
+                            "erro": t.erro,
                             "igual": t.trecho == trecho,
                             "variante": banco.variante_de(t.trecho) if do_elemento else None,
                         }
@@ -372,8 +381,6 @@ def _api_sugestoes(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
 
 
 def _post_sugestao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
-    if estado.rodando:
-        raise ErroPedido("a revisão está sendo aplicada; espere terminar")
     try:
         s = sugestao_elemento.validar(
             _texto(corpo, "id"),
@@ -430,8 +437,6 @@ def _api_variantes(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
 
 def _post_variante(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     """ "Trocar variante": vale como correção do banco, sem API."""
-    if estado.rodando:
-        raise ErroPedido("a revisão está sendo aplicada; espere terminar")
     try:
         variantes.trocar(
             _validar_rodada(_texto(corpo, "rodada")),
@@ -447,8 +452,6 @@ def _post_variante(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
 
 def _post_pedir_variantes(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     """ "Este elemento tem tipos diferentes": grava o pedido de proposta."""
-    if estado.rodando:
-        raise ErroPedido("a revisão está sendo aplicada; espere terminar")
     trecho = _texto(corpo, "trecho")
     codigo = elementos.Banco(estado.servicos.arquivos).codigo_de(trecho)
     try:
@@ -466,8 +469,6 @@ def _post_pedir_variantes(estado: _Estado, corpo: dict[str, Any]) -> dict[str, A
 
 
 def _post_validar_variantes(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
-    if estado.rodando:
-        raise ErroPedido("a revisão está sendo aplicada; espere terminar")
     try:
         p = variantes.validar(
             _texto(corpo, "id"),
@@ -497,16 +498,24 @@ def _texto(corpo: dict[str, Any], nome: str) -> str:
     return valor
 
 
+def _lido(corpo: dict[str, Any]) -> tuple[str, str, str] | None:
+    """Brief 041: a decisão, o motivo e a versão que a página leu do servidor."""
+    lido = corpo.get("lido")
+    if lido is None:
+        return None
+    if not isinstance(lido, dict):
+        raise ErroPedido("lido: objeto com decisao, motivo e versao")
+    return _texto(lido, "decisao"), _texto(lido, "motivo"), _texto(lido, "versao")
+
+
 def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
-    if estado.rodando:
-        raise ErroPedido("a revisão está sendo aplicada; espere terminar")
     rodada, caso = _texto(corpo, "rodada"), _texto(corpo, "id")
     raiz = estado.servicos.arquivos.raiz
     caminho = raiz / revisao_trechos.PASTA_APROVACAO / rodada / f"{caso}_revisao.md"
     if not dentro_das_pastas(raiz, caminho):
         raise ErroPedido("caminho fora de peticoes_para_aprovar/ e de saida/: recusado")
     try:
-        revisao_trechos.salvar_decisao(
+        decisao, motivo, versao = revisao_trechos.salvar_decisao(
             estado.servicos.arquivos,
             rodada,
             caso,
@@ -514,10 +523,13 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
             _texto(corpo, "decisao"),
             _texto(corpo, "motivo"),
             _texto(corpo, "versao"),
+            _lido(corpo),
         )
+    except revisao_trechos.TrechoMudou as erro:
+        raise ErroTrechoMudou(str(erro)) from None
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
-    return {"salvo": True}
+    return {"salvo": True, "lido": {"decisao": decisao, "motivo": motivo, "versao": versao}}
 
 
 def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
@@ -534,6 +546,7 @@ def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         "dolares": round(e.dolares, 2),
         "aviso": e.aviso,
         "limite_dolares": e.limite_centavos / 100,
+        "avisos": list(e.avisos),  # brief 041
     }
 
 
@@ -542,6 +555,8 @@ def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
     return {
         "aprovados": len(r.aprovados),
         "reprovados": len(r.reprovados),
+        "desfeitos": len(r.desfeitos),  # brief 041
+        "avisos": list(r.avisos),  # brief 041
         "correcoes": len(r.correcoes),
         "versoes": len(r.versoes),
         "olhados": len(feitas),
@@ -556,10 +571,7 @@ def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
 
 def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     rodada = _validar_rodada(_texto(corpo, "rodada"))
-    with estado.trava:
-        if estado.rodando:
-            raise ErroPedido("a revisão já está sendo aplicada")
-        estado.rodando, estado.linhas, estado.erro, estado.resultado = True, [], None, None
+    estado.rodando, estado.linhas, estado.erro, estado.resultado = True, [], None, None
 
     def anotar(linha: str) -> None:
         with estado.trava:
@@ -605,6 +617,22 @@ ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
 }
 
 
+# As que só leem; toda outra rota de ROTAS_POST grava e passa pela trava (brief 041).
+SO_LEITURA = frozenset({"/api/estimar"})
+
+
+def _atender_post(estado: _Estado, caminho: str, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Uma gravação por vez, e nenhuma com a revisão sendo aplicada: `rodando` é lido e
+    marcado dentro da mesma trava."""
+    rota = ROTAS_POST[caminho]
+    if caminho in SO_LEITURA:
+        return rota(estado, corpo)
+    with estado.trava:
+        if estado.rodando:
+            raise ErroPedido("a revisão está sendo aplicada; espere terminar")
+        return rota(estado, corpo)
+
+
 def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
     class Manipulador(BaseHTTPRequestHandler):
         def log_message(self, formato: str, *args: Any) -> None:  # sem barulho no Terminal
@@ -639,8 +667,8 @@ def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
                 self._json(400, {"erro": str(erro)})
 
         def do_POST(self) -> None:  # noqa: N802 - nome da biblioteca padrão
-            rota = ROTAS_POST.get(urlsplit(self.path).path)
-            if rota is None:
+            caminho = urlsplit(self.path).path
+            if caminho not in ROTAS_POST:
                 self._json(404, {"erro": "rota desconhecida"})
                 return
             tamanho = int(self.headers.get("Content-Length") or 0)
@@ -648,9 +676,9 @@ def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
                 corpo = json.loads(self.rfile.read(tamanho).decode("utf-8") or "{}")
                 if not isinstance(corpo, dict):
                     raise ErroPedido("o corpo do pedido é um objeto JSON")
-                self._json(200, rota(estado, corpo))
+                self._json(200, _atender_post(estado, caminho, corpo))
             except (ErroPedido, ValueError) as erro:
-                self._json(400, {"erro": str(erro)})
+                self._json(400, {"erro": str(erro), "mudou": getattr(erro, "mudou", False)})
 
     return Manipulador
 
