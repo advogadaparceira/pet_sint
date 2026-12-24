@@ -350,7 +350,7 @@ def test_erros_pula_peca_sem_extracao(integ: Integracao) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 14. Uma linha por passo; tempo limite no Ollama e no porteiro
+# 14. Uma linha por passo; tempo limite no Ollama
 # ---------------------------------------------------------------------------
 
 
@@ -376,15 +376,6 @@ def test_ollama_com_tempo_limite(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(TimeoutError):
         modelo_local._enviar_http("http://127.0.0.1:11434/api/chat", {})
     assert vistos["ollama"] == modelo_local.TEMPO_LIMITE_OLLAMA_SEGUNDOS == 900
-
-    def rodar(comando: Any, **opcoes: Any) -> Any:
-        vistos["porteiro"] = opcoes.get("timeout")
-        return SimpleNamespace(returncode=0, stdout='{"codigo_de_saida": 0}')
-
-    monkeypatch.setattr(subprocess, "run", rodar)
-    # Brief 030: o tempo limite do porteiro vem do config.toml e a saída é o JSON.
-    assert modelo_local._executar_processo(["porteiro"], 30) == '{"codigo_de_saida": 0}'
-    assert vistos["porteiro"] == 30
 
 
 # ---------------------------------------------------------------------------

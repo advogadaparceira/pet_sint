@@ -6,8 +6,7 @@ import dataclasses
 import datetime
 import json
 import shutil
-import urllib.request
-from collections.abc import Callable
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,8 @@ from fabrica.comum import config
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.config import Config
 from fabrica.comum.formatos import ParteDoPedido, Pedido, Resposta, RespostaLocal, esquema_resposta
-from fabrica.comum.modelo_local import ModeloLocal
+from fabrica.comum.modelo_local import ModeloLocal, Resultado
+from fabrica.comum.porteiro_cliente import SemVez
 from fabrica.comum.registro import Registro
 from testes import apoio_config
 
@@ -26,60 +26,75 @@ INICIO = datetime.datetime(2026, 11, 21, 23, 0, tzinfo=datetime.UTC)
 PECA = "e01_embargos_declaracao_001"
 ETIQUETA = "gemma3:27b"
 URL = "http://127.0.0.1:11434/api/chat"
-URL_PS = "http://localhost:11434/api/ps"
-COMANDO_PORTEIRO = [
-    "python-falso-do-teste",
-    "porteiro-falso-do-teste",
-    "cabe",
-    ETIQUETA,
-    "--porta",
-    "11434",
-    "--json",
-]
+CONCEDIDA = "concedida"
+SEM_FILA = "sem_fila"  # o arquivo do porteiro seguiu sem a fila: `na_fila` falso
 RESPOSTA_OK = {"itens": [{"item": "coerencia", "resposta": "passa", "trecho": "t"}]}
 
 
+class VezFalsa:
+    """O que `vez_do_modelo` devolve, sem processo nem rede (brief 045)."""
+
+    def __init__(self, porteiro: Porteiro, modelo: str) -> None:
+        self.porteiro = porteiro
+        self.modelo = modelo
+        self.na_fila = False
+        self.perguntas = 0
+
+    def __enter__(self) -> VezFalsa:
+        fila = self.porteiro
+        resposta = fila.respostas.pop(0) if fila.respostas else fila.sempre
+        if resposta not in (CONCEDIDA, SEM_FILA):
+            raise SemVez(resposta, self.modelo)
+        self.na_fila = fila.aberta = resposta == CONCEDIDA
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.porteiro.aberta = False
+        self.porteiro.devolvidas += 1
+
+    def deve_devolver(self) -> bool:
+        self.perguntas += 1
+        limites = self.porteiro.devolver_apos
+        if not limites or self.perguntas < limites[0]:
+            return False
+        limites.pop(0)
+        return True
+
+
 class Porteiro:
-    """Falso do processo `porteiro`: devolve, em ordem, o JSON com cada código preparado
-    (brief 030: o código vem do campo `codigo_de_saida`)."""
+    """Falso da fila do porteiro (brief 045). `respostas`, em ordem: CONCEDIDA, SEM_FILA ou a
+    razão do `SemVez`; acabada a lista, vale `sempre`. `devolver_apos`: na primeira vez da
+    lista, em qual pergunta o `deve_devolver` responde sim."""
 
-    def __init__(self, saidas: list[int | Exception]) -> None:
-        self.saidas = list(saidas)
-        self.comandos: list[list[str]] = []
+    def __init__(self, respostas: Sequence[str] = (), sempre: str = CONCEDIDA) -> None:
+        self.respostas = list(respostas)
+        self.sempre = sempre
+        self.devolver_apos: list[int] = []
+        self.pedidos: list[dict[str, Any]] = []
+        self.aberta = False
+        self.devolvidas = 0
 
-    def __call__(self, comando: list[str]) -> str:
-        self.comandos.append(list(comando))
-        saida = self.saidas.pop(0)
-        if isinstance(saida, Exception):
-            raise saida
-        return json.dumps({"codigo_de_saida": saida})
+    def __call__(self, modelo: str, **opcoes: Any) -> Any:
+        self.pedidos.append({"modelo": modelo, **opcoes})
+        return VezFalsa(self, modelo)
 
 
-def tags_do_config(lida: Any, na_memoria: Callable[[], bool] = lambda: False) -> Any:
-    """As leituras falsas do Ollama: `/api/tags`, com o modelo e o digest do config.toml do
-    teste (brief 030), e `/api/ps`, com o modelo só se `na_memoria` (brief 043)."""
+def tags_do_config(lida: Any) -> Any:
+    """A leitura falsa do `/api/tags`: o modelo e o digest do config.toml do teste."""
     local = lida.geral.modelo_local
     modelo = {"name": local.etiqueta_completa, "digest": local.digest}
-
-    def ler(url: str) -> dict[str, Any]:
-        if url.endswith("/api/ps") and not na_memoria():
-            return {"models": []}
-        return {"models": [modelo]}
-
-    return ler
+    return lambda url: {"models": [modelo]}
 
 
 class Ollama:
-    """Falso do HTTP do Ollama. Depois de um envio, o modelo fica na memória (brief 043)."""
+    """Falso do HTTP do Ollama."""
 
     def __init__(self, respostas: list[dict[str, Any] | Exception] | None = None) -> None:
         self.respostas = list(respostas or [])
         self.pedidos: list[tuple[str, dict[str, Any]]] = []
-        self.na_memoria = False
 
     def __call__(self, url: str, corpo: dict[str, Any]) -> dict[str, Any]:
         self.pedidos.append((url, corpo))
-        self.na_memoria = True
         resposta = self.respostas.pop(0)
         if isinstance(resposta, Exception):
             raise resposta
@@ -123,7 +138,6 @@ def com_local(lida: Config, **valores: Any) -> Config:
 
 class Ambiente:
     def __init__(self, raiz: Path, porteiro: Porteiro, ollama: Ollama) -> None:
-        self.esperas: list[float] = []
         self.porteiro = porteiro
         self.ollama = ollama
         relogio = Relogio()
@@ -137,12 +151,16 @@ class Ambiente:
             self.config,
             self.arquivos,
             self.registro,
-            executar=porteiro,
+            abrir_vez=porteiro,
             enviar=ollama,
             relogio=relogio,
-            dormir=self.esperas.append,
-            tags=tags_do_config(self.config, lambda: ollama.na_memoria),
+            tags=tags_do_config(self.config),
         )
+
+    def conferir(self, pedido: Pedido) -> Resultado:
+        """Uma conferência dentro de uma vez própria."""
+        with self.local.vez():
+            return self.local.conferir(pedido)
 
 
 def pedido(texto: str = "Confira a peça.", teto: int = 2000) -> Pedido:
@@ -172,42 +190,9 @@ def raiz(tmp_path: Path) -> Path:
 # 1 ------------------------------------------------------------------------
 
 
-def test_porteiro_zero_rodou(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama())
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa) == ("rodou", None)
-    assert amb.esperas == []
-
-
-def test_porteiro_um_espera_e_roda(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([1, 1, 1, 0]), Ollama())
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa) == ("esperou_e_rodou", None)
-    assert amb.esperas == [60, 60, 60]
-
-
-def test_porteiro_um_por_15_minutos_indisponivel(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([1] * 16), Ollama())
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa) == ("indisponivel", "porteiro")
-    assert amb.esperas == [60] * 15
-    assert sum(amb.esperas) == 15 * 60
-    assert len(amb.porteiro.comandos) == 16
-
-
-@pytest.mark.parametrize(
-    "saida", [2, 3, 7, -9, FileNotFoundError("porteiro"), OSError("falhou"), RuntimeError("x")]
-)
-def test_porteiro_outras_saidas_indisponivel(raiz: Path, saida: int | Exception) -> None:
-    amb = Ambiente(raiz, Porteiro([saida]), Ollama())
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa) == ("indisponivel", "porteiro")
-    assert amb.esperas == []
-
-
 def test_conferir_com_porteiro_indisponivel_nao_envia(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([2]), Ollama())
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(["vez_nao_veio"]), Ollama())
+    resultado = amb.conferir(pedido())
     assert (resultado.resultado, resultado.causa) == ("indisponivel", "porteiro")
     assert amb.ollama.pedidos == []
 
@@ -216,33 +201,33 @@ def test_conferir_com_porteiro_indisponivel_nao_envia(raiz: Path) -> None:
 
 
 def test_estimativa_pessimista(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([]), Ollama())
+    amb = Ambiente(raiz, Porteiro(), Ollama())
     assert amb.local.estimar_tokens("a" * 300, 100) == 200
     assert amb.local.estimar_tokens("a" * 301, 100) == 201  # arredonda para cima
 
 
 def test_pedido_maior_que_o_contexto_nao_e_enviado(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama())
+    amb = Ambiente(raiz, Porteiro(), Ollama())
     # 16384 de contexto: 3 * (16384 - 2000) + 3 caracteres dá 14385 + 2000 = 16385 tokens.
     texto = "a" * (3 * (16_384 - 2_000) + 3)
-    resultado = amb.local.conferir(pedido(texto, teto=2_000))
+    resultado = amb.conferir(pedido(texto, teto=2_000))
     assert (resultado.resultado, resultado.causa) == ("indisponivel", "contexto")
     assert resultado.fracao_contexto == pytest.approx(16_385 / 16_384)
     assert amb.ollama.pedidos == []
 
 
 def test_pedido_que_cabe_exatamente_e_enviado(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))]))
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))]))
     texto = "a" * (3 * (16_384 - 2_000))
-    resultado = amb.local.conferir(pedido(texto, teto=2_000))
+    resultado = amb.conferir(pedido(texto, teto=2_000))
     assert resultado.resultado == "rodou"
     assert resultado.fracao_contexto == pytest.approx(1.0)
 
 
 def test_fracao_do_contexto_informada(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))]))
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))]))
     texto = "a" * (3 * 10_288)  # 10288 + 2000 = 12288 = 75% de 16384
-    resultado = amb.local.conferir(pedido(texto, teto=2_000))
+    resultado = amb.conferir(pedido(texto, teto=2_000))
     assert resultado.fracao_contexto == pytest.approx(0.75)
 
 
@@ -250,8 +235,8 @@ def test_fracao_do_contexto_informada(raiz: Path) -> None:
 
 
 def test_num_ctx_explicito_e_esquema_no_formato(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))]))
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama(json.dumps(RESPOSTA_OK))]))
+    resultado = amb.conferir(pedido())
     assert resultado.resultado == "rodou" and resultado.situacao == "ok"
     url, corpo = amb.ollama.pedidos[0]
     assert url == URL
@@ -266,9 +251,9 @@ def test_num_ctx_explicito_e_esquema_no_formato(raiz: Path) -> None:
 
 def test_resposta_gravada_como_chegou(raiz: Path) -> None:
     conteudo = json.dumps(RESPOSTA_OK, indent=4) + "\n "
-    amb = Ambiente(raiz, Porteiro([1, 0]), Ollama([resposta_ollama(conteudo)]))
-    resultado = amb.local.conferir(pedido())
-    assert resultado.resultado == "esperou_e_rodou"
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama(conteudo)]))
+    resultado = amb.conferir(pedido())
+    assert resultado.resultado == "rodou"
     assert resultado.respostas == RespostaLocal.model_validate_json(conteudo)
     assert resultado.duracao_segundos > 0
     gravada = amb.arquivos.ler_json(f"saida/respostas/{PECA}_v1_conferente_local_t1.json", Resposta)
@@ -282,8 +267,8 @@ def test_resposta_gravada_como_chegou(raiz: Path) -> None:
 
 
 def test_encerrada_por_tamanho_e_fora_do_formato(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta_ollama('{"itens": [', "length")]))
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama('{"itens": [', "length")]))
+    resultado = amb.conferir(pedido())
     assert resultado.resultado == "rodou"
     assert resultado.situacao == "fora_do_formato"
     assert resultado.respostas is None
@@ -291,16 +276,16 @@ def test_encerrada_por_tamanho_e_fora_do_formato(raiz: Path) -> None:
 
 def test_fora_do_esquema_e_fora_do_formato(raiz: Path) -> None:
     ruim = json.dumps({"itens": [{"item": "estilo", "resposta": "passa", "trecho": "t"}]})
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta_ollama(ruim)]))
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama(ruim)]))
+    resultado = amb.conferir(pedido())
     assert resultado.situacao == "fora_do_formato"
     gravada = amb.arquivos.ler_json(f"saida/respostas/{PECA}_v1_conferente_local_t1.json", Resposta)
     assert gravada.conteudo == ruim
 
 
 def test_falha_do_ollama_indisponivel(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([OSError("conexão recusada")]))
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(), Ollama([OSError("conexão recusada")]))
+    resultado = amb.conferir(pedido())
     assert (resultado.resultado, resultado.causa) == ("indisponivel", "falha")
 
 
@@ -311,10 +296,10 @@ def test_falha_do_ollama_indisponivel(raiz: Path) -> None:
 def test_sem_etiqueta_ou_digest_indisponivel_sem_chamar(
     tmp_path: Path, etiqueta: str, digest: str
 ) -> None:
-    amb = Ambiente(preparar(tmp_path, etiqueta, digest), Porteiro([]), Ollama())
+    amb = Ambiente(preparar(tmp_path, etiqueta, digest), Porteiro(), Ollama())
     resultado = amb.local.conferir(pedido())
     assert resultado.resultado == "indisponivel"
-    assert amb.porteiro.comandos == [] and amb.ollama.pedidos == []
+    assert amb.porteiro.pedidos == [] and amb.ollama.pedidos == []
 
 
 def test_configuracao_com_etiqueta_e_digest_vazios_fica_indisponivel(tmp_path: Path) -> None:
@@ -322,35 +307,28 @@ def test_configuracao_com_etiqueta_e_digest_vazios_fica_indisponivel(tmp_path: P
     shutil.copy(RAIZ / "config/gasto.toml", tmp_path / "config/gasto.toml")
     texto = (RAIZ / "config/config.toml").read_text(encoding="utf-8")
     (tmp_path / "config/config.toml").write_text(apoio_config.provisorio(texto), "utf-8")
-    amb = Ambiente(tmp_path, Porteiro([]), Ollama())
+    amb = Ambiente(tmp_path, Porteiro(), Ollama())
     assert not amb.local.disponivel_na_configuracao()
 
 
 # 6 ------------------------------------------------------------------------
 
 
-def test_so_porteiro_cabe_e_conversa_no_127(raiz: Path) -> None:
+def test_so_conversa_no_127_e_sem_keep_alive(raiz: Path) -> None:
     amb = Ambiente(
         raiz,
-        Porteiro([1, 0, 2]),
+        Porteiro(),
         Ollama([resposta_ollama(json.dumps(RESPOSTA_OK)), resposta_ollama("{", "length")]),
     )
-    amb.local.conferir(pedido())
-    amb.local.conferir(pedido().model_copy(update={"nome": f"{PECA}_v2_conferente_local_t1"}))
-    # Brief 043: o segundo pedido achou o modelo na memória; o terceiro, não.
-    amb.ollama.na_memoria = False
-    amb.local.conferir(pedido().model_copy(update={"nome": f"{PECA}_v3_conferente_local_t1"}))
-    assert amb.porteiro.comandos == [COMANDO_PORTEIRO] * 3
-    assert {url for url, _ in amb.ollama.pedidos} == {URL}
-    proibidas = {"serve", "run", "stop", "pull", "rm", "unload", "kill", "keep_alive"}
-    for comando in amb.porteiro.comandos:
-        assert not proibidas & set(comando)
+    amb.conferir(pedido())
+    amb.conferir(pedido().model_copy(update={"nome": f"{PECA}_v2_conferente_local_t1"}))
+    assert [url for url, _ in amb.ollama.pedidos] == [URL] * 2
     for _, corpo in amb.ollama.pedidos:
-        assert "keep_alive" not in corpo
+        assert "keep_alive" not in json.dumps(corpo)
 
 
 def test_pedido_que_nao_e_local_recusado(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([]), Ollama())
+    amb = Ambiente(raiz, Porteiro(), Ollama())
     with pytest.raises(ValueError):
         amb.local.conferir(pedido().model_copy(update={"servico": "claude"}))
 
@@ -368,16 +346,16 @@ def com_tokens(tokens: object) -> dict[str, Any]:
 
 
 def test_janela_com_94_por_cento_passa(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([com_tokens(16_384 * 94 // 100)]))
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(), Ollama([com_tokens(16_384 * 94 // 100)]))
+    resultado = amb.conferir(pedido())
     assert resultado.situacao == "ok" and resultado.respostas is not None
     assert amb.registro.ocorrencias() == []
 
 
 @pytest.mark.parametrize("tokens", [16_384 * 95 // 100 + 1, 16_384, 0, None])
 def test_janela_cheia_ou_sem_contagem_e_fora_do_formato(raiz: Path, tokens: object) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([com_tokens(tokens)]))
-    resultado = amb.local.conferir(pedido())
+    amb = Ambiente(raiz, Porteiro(), Ollama([com_tokens(tokens)]))
+    resultado = amb.conferir(pedido())
     assert resultado.resultado == "rodou"
     assert resultado.situacao == "fora_do_formato" and resultado.respostas is None
     gravada = amb.arquivos.ler_json(f"saida/respostas/{PECA}_v1_conferente_local_t1.json", Resposta)
@@ -390,12 +368,12 @@ def test_janela_cheia_ou_sem_contagem_e_fora_do_formato(raiz: Path, tokens: obje
 def test_tokens_reaproveitados_nao_se_somam(raiz: Path) -> None:
     # Conclusão de viabilidade: vale o `prompt_eval_count` sozinho.
     resposta = com_tokens(9_000) | {"prompt_eval_cached_count": 8_500}
-    amb = Ambiente(raiz, Porteiro([0]), Ollama([resposta]))
-    assert amb.local.conferir(pedido()).situacao == "ok"
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta]))
+    assert amb.conferir(pedido()).situacao == "ok"
 
 
 def test_estimativa_com_divisor_quebrado(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([]), Ollama())
+    amb = Ambiente(raiz, Porteiro(), Ollama())
     local = ModeloLocal(
         com_local(amb.config, divisor_caracteres_por_token=2.7), amb.arquivos, amb.registro
     )
@@ -421,126 +399,14 @@ def test_pedido_leva_o_modelo_e_a_janela_do_config_real(tmp_path: Path) -> None:
         real,
         arquivos,
         Registro(arquivos),
-        executar=Porteiro([0]),
+        abrir_vez=Porteiro(),
         enviar=ollama,
         tags=tags_do_config(real),
     )
-    assert modelo.conferir(pedido()).situacao == "ok"
+    with modelo.vez():
+        assert modelo.conferir(pedido()).situacao == "ok"
     [(_, corpo)] = ollama.pedidos
     local = real.geral.modelo_local
     assert corpo["model"] == local.etiqueta_completa
     assert corpo["options"]["num_ctx"] == local.num_ctx
     assert corpo["think"] is False and "keep_alive" not in corpo
-
-
-# Brief 043, parte h: o porteiro por carga do modelo ------------------------------
-
-
-def _outro(n: int) -> Pedido:
-    return pedido().model_copy(update={"nome": f"{PECA}_v{n}_conferente_local_t1"})
-
-
-def _boas(quantas: int) -> Ollama:
-    return Ollama([resposta_ollama(json.dumps(RESPOSTA_OK)) for _ in range(quantas)])
-
-
-def test_modelo_carregado_nao_consulta_o_porteiro(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([]), _boas(1))
-    amb.ollama.na_memoria = True  # outro projeto já o tinha carregado
-    resultado = amb.local.conferir(pedido())
-    assert (resultado.resultado, resultado.situacao) == ("rodou", "ok")
-    assert amb.porteiro.comandos == [] and len(amb.ollama.pedidos) == 1
-
-
-def test_modelo_fora_da_memoria_consulta_uma_vez(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), _boas(3))
-    for n in range(1, 4):
-        assert amb.local.conferir(_outro(n)).resultado == "rodou"
-    assert amb.porteiro.comandos == [COMANDO_PORTEIRO] and len(amb.ollama.pedidos) == 3
-
-
-def test_modelo_que_sai_da_memoria_pede_nova_consulta(raiz: Path) -> None:
-    ordem: list[str] = []
-    amb = Ambiente(raiz, Porteiro([0, 1, 0]), _boas(2))
-    consultar, enviar = amb.porteiro, amb.ollama
-    amb.local._executar = lambda c: ordem.append("porteiro") or consultar(list(c))  # type: ignore[func-returns-value]
-    amb.local._enviar = lambda u, c: ordem.append("envio") or enviar(u, c)  # type: ignore[func-returns-value]
-    amb.local.conferir(_outro(1))
-    amb.ollama.na_memoria = False
-    resultado = amb.local.conferir(_outro(2))
-    assert ordem == ["porteiro", "envio", "porteiro", "porteiro", "envio"]
-    assert (resultado.resultado, amb.esperas) == ("esperou_e_rodou", [60])
-
-
-@pytest.mark.parametrize(
-    "leitura",
-    [
-        ConnectionError("sem resposta"),
-        ValueError("não é JSON"),
-        [],
-        {},
-        {"models": None},
-        {"models": "texto"},
-        {"models": ["texto", {"name": None}, {"name": "gemma3:12b", "model": "gemma3:12b"}]},
-    ],
-    ids=repr,
-)
-def test_leitura_da_memoria_com_erro_consulta_o_porteiro(raiz: Path, leitura: Any) -> None:
-    amb = Ambiente(raiz, Porteiro([0]), _boas(1))
-    das_tags = tags_do_config(amb.config)
-
-    def ler(url: str) -> Any:
-        if not url.endswith("/api/ps"):
-            return das_tags(url)
-        if isinstance(leitura, Exception):
-            raise leitura
-        return leitura
-
-    amb.local._tags = ler
-    assert amb.local.conferir(pedido()).situacao == "ok"
-    assert len(amb.porteiro.comandos) == 1
-
-
-def test_nao_cabe_esgotado_vale_ate_o_comando_seguinte(raiz: Path) -> None:
-    amb = Ambiente(raiz, Porteiro([1] * 16 + [0]), _boas(1))
-    for n in (1, 2):
-        resultado = amb.local.conferir(_outro(n))
-        assert (resultado.resultado, resultado.causa) == ("indisponivel", "porteiro")
-        assert len(amb.porteiro.comandos) == 16 and amb.esperas == [60] * 15
-    assert amb.ollama.pedidos == []
-    amb.local.nova_consulta()
-    assert amb.local.conferir(_outro(3)).resultado == "rodou"
-    assert len(amb.porteiro.comandos) == 17
-
-
-def test_leitura_da_memoria_e_um_get_sem_keep_alive(
-    raiz: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    vistos: list[tuple[str, str, Any]] = []
-
-    class Resposta200:
-        def __enter__(self) -> Resposta200:
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps({"models": [{"model": ETIQUETA, "digest": "abc"}]}).encode()
-
-    def abrir(self: Any, pedido_http: Any, data: Any = None, timeout: Any = None) -> Any:
-        if isinstance(pedido_http, str):
-            pedido_http = urllib.request.Request(pedido_http, data=data)
-        vistos.append((pedido_http.get_method(), pedido_http.full_url, pedido_http.data))
-        return Resposta200()
-
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", abrir)
-    amb = Ambiente(raiz, Porteiro([]), _boas(1))
-    local = ModeloLocal(
-        amb.config, amb.arquivos, amb.registro, executar=amb.porteiro, enviar=amb.ollama
-    )
-    local._modelo_conferido = True  # só a leitura da memória interessa aqui
-    assert local.conferir(pedido()).situacao == "ok"
-    assert vistos == [("GET", URL_PS, None)]
-    [(_, corpo)] = amb.ollama.pedidos
-    assert "keep_alive" not in json.dumps(corpo)

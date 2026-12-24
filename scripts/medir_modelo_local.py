@@ -5,10 +5,13 @@ Quem roda é só o responsável:
 
     .venv/bin/python scripts/medir_modelo_local.py --modelo gemma4:26b-mlx --num-ctx 32768
 
-Usa o caminho de verdade da fábrica (`ModeloLocal.conferir`: porteiro, digest e validação
+Usa o caminho de verdade da fábrica (`ModeloLocal`: a vez do porteiro, digest e validação
 do formato), com a configuração trocada só em memória. Lê os pedidos do ensaio `e01` e
-grava tudo numa pasta nova de `saida/medicoes/`. Não chama a API da Claude e não inicia,
-para nem descarrega modelo. Os textos corrigidos ficam em `scripts/medicao_039/`.
+grava tudo numa pasta nova de `saida/medicoes/`. Não chama a API da Claude.
+
+Só mede com a vez do porteiro, e não espera na fila: sem a vez, diz quem está com ela e
+termina. Ao devolver a vez, o arquivo do porteiro tira o modelo medido da memória, quando o
+porteiro manda. Os textos corrigidos ficam em `scripts/medicao_039/`.
 """
 
 from __future__ import annotations
@@ -21,7 +24,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -33,7 +35,7 @@ sys.path.insert(0, str(RAIZ))
 
 from fabrica.comum import config, modelo_local  # noqa: E402
 from fabrica.comum.arquivos import Arquivos, ErroArquivo  # noqa: E402
-from fabrica.comum.formatos import ParteDoPedido, Pedido  # noqa: E402
+from fabrica.comum.formatos import Ocorrencia, ParteDoPedido, Pedido  # noqa: E402
 from fabrica.comum.normalizacao import comparavel  # noqa: E402
 from fabrica.comum.registro import Registro  # noqa: E402
 
@@ -121,13 +123,13 @@ def memoria_no_limite(m: Memoria) -> str | None:
 class Mundo:
     """O que fala com o mundo de fora; os testes trocam por falsos."""
 
-    executar: modelo_local.Executar
     enviar: modelo_local.Enviar
     tags: modelo_local.Tags
     memoria: Callable[[], Memoria]
     agora: Callable[[], datetime.datetime]
     escrever: Callable[[str], None]
     intervalo: float = 1.0
+    abrir_vez: modelo_local.AbrirVez | None = None  # sem valor: a vez de verdade
 
 
 class Vigia:
@@ -632,16 +634,15 @@ def _acrescentar(caminho: Path, dados: dict[str, Any]) -> None:
         os.fsync(saida.fileno())
 
 
-def _pasta_nova(raiz: Path, modelo: str, agora: datetime.datetime) -> Path:
+def _pasta_livre(raiz: Path, modelo: str, agora: datetime.datetime) -> Path:
+    """Um caminho que ainda não existe; a pasta só é criada com a vez na mão."""
     base = f"{agora:%Y-%m-%d_%H%M}_{re.sub(r'[^A-Za-z0-9.-]+', '-', modelo)}"
     numero = 1
     while True:
         pasta = raiz / MEDICOES / (base if numero == 1 else f"{base}_{numero}")
-        try:
-            pasta.mkdir(parents=True)
+        if not pasta.exists():
             return pasta
-        except FileExistsError:
-            numero += 1
+        numero += 1
 
 
 def _config_em_memoria(
@@ -660,33 +661,16 @@ def _config_em_memoria(
     return dataclasses.replace(lida, geral=lida.geral.model_copy(update={"modelo_local": local}))
 
 
-def _porteiro_libera(lida: config.Config, saida: str, mundo: Mundo) -> bool:
-    """Lê a resposta do porteiro pela própria fábrica, sem gravar nada em `saida/`."""
-    with tempfile.TemporaryDirectory() as provisoria:
-        arquivos = Arquivos(Path(provisoria))
-        consulta = modelo_local.ModeloLocal(
-            lida, arquivos, Registro(arquivos), executar=lambda comando: saida
-        )
-        resposta = consulta.consultar_porteiro(lida.geral.modelo_local.nome)
-    if resposta.resultado != "indisponivel":
-        return True
-    try:
-        dados = json.loads(saida)
-    except ValueError:
-        dados = {}
-    dados = dados if isinstance(dados, dict) else {}
-    mundo.escrever(
-        f"O porteiro não liberou o modelo (código {dados.get('codigo_de_saida', 'ausente')}): "
-        f"{dados.get('razao') or saida.strip() or 'sem resposta'}."
-    )
-    if dados.get("mac_aviso"):
-        mundo.escrever(f"Aviso do Mac: {dados['mac_aviso']}")
-    mundo.escrever("Nada foi enviado ao Ollama.")
-    return False
+class RegistroDaMedicao(Registro):
+    """A recusa da vez só sai na tela: gravá-la criaria a pasta de uma medição que não houve."""
+
+    def ocorrencia(self, ocorrencia: Ocorrencia) -> None:
+        if ocorrencia.causa != "porteiro":
+            super().ocorrencia(ocorrencia)
 
 
 def medir(raiz: Path, modelo: str, num_ctx: int, mundo: Mundo) -> int:
-    """0: completa; 1: nem começou; 2: parou por memória; 130: interrompida."""
+    """0: completa; 1: nem começou; 2: parou por memória; 3: devolveu a vez; 130: interrompida."""
     try:
         pedidos = montar_pedidos(raiz, num_ctx)
     except ErroArquivo as erro:
@@ -694,15 +678,6 @@ def medir(raiz: Path, modelo: str, num_ctx: int, mundo: Mundo) -> int:
         return 1
     lida = _config_em_memoria(config.carregar(Arquivos(raiz)), modelo, None, num_ctx)
     local = lida.geral.modelo_local
-    comando = [local.porteiro_python, local.porteiro_caminho, "cabe", modelo]
-    comando += ["--porta", str(local.porta), "--json"]
-    try:
-        saida = mundo.executar(comando)
-    except (OSError, subprocess.SubprocessError) as erro:
-        saida = f"o porteiro não respondeu ({type(erro).__name__})"
-    if not _porteiro_libera(lida, saida, mundo):
-        return 1
-
     endereco = f"http://{modelo_local.ENDERECO_TAGS}:{local.porta}"
     try:
         tags = mundo.tags(f"{endereco}{modelo_local.CAMINHO_TAGS}")
@@ -716,58 +691,68 @@ def medir(raiz: Path, modelo: str, num_ctx: int, mundo: Mundo) -> int:
         return 1
     lida = _config_em_memoria(lida, modelo, digest, num_ctx)
 
-    pasta = _pasta_nova(raiz, modelo, mundo.agora())
+    pasta = _pasta_livre(raiz, modelo, mundo.agora())
     arquivos = Arquivos(pasta)
     envio = Envio(mundo.enviar)
     cliente = modelo_local.ModeloLocal(
         lida,
         arquivos,
-        Registro(arquivos),
-        executar=lambda comando: saida,  # o porteiro já respondeu; não consulta de novo
+        RegistroDaMedicao(arquivos),
+        abrir_vez=mundo.abrir_vez,
         enviar=envio,
         tags=lambda url: tags,
     )
-    mundo.escrever(f"Medição de {modelo}, {len(pedidos)} chamadas. Pasta: {pasta}")
-    medidas: list[Medida] = []
-    fim, codigo = "parou por erro do programa.", 1
-    ultima = Memoria(None, None, None)
-    try:
-        for numero, (grupo, pedido) in enumerate(pedidos, start=1):
-            limite = memoria_no_limite(pior([ultima, mundo.memoria()]))
-            if limite is not None:
-                fim, codigo = f"parou por memória antes da chamada {numero}: {limite}.", 2
-                if num_ctx > JANELA_MENOR:
-                    fim += f" Repita com `--num-ctx {JANELA_MENOR}`."
-                break
-            pedido = pedido.model_copy(update={"modelo": modelo})
-            arquivos.gravar_json(f"{PEDIDOS}/{pedido.nome}.json", pedido)
-            medida = _medir_uma(numero, grupo, pedido, cliente, envio, mundo, pasta)
-            ultima = Memoria(medida.memoria_pior, medida.troca_pior, medida.pressao_pior)
-            medidas.append(medida)
-            _acrescentar(pasta / "chamadas.jsonl", dataclasses.asdict(medida))
-            mundo.escrever(
-                f"{numero}/{len(pedidos)} {pedido.nome}: {medida.situacao}, "
-                f"{_mil(medida.caracteres)} caracteres, {_mil(medida.tokens_lidos)} tokens, "
-                f"{_num(medida.segundos_total, 1)} s, "
-                f"memória disponível no pior momento: {_gb(medida.memoria_pior)}"
-            )
-        else:
-            fim, codigo = "completa.", 0
-    except KeyboardInterrupt:
-        fim, codigo = f"interrompida na chamada {len(medidas) + 1}.", 130
-    finally:
-        cabecalho = {
-            "Modelo": modelo,
-            "Digest": digest,
-            "Ollama": versao,
-            "Janela (`num_ctx`)": _mil(num_ctx),
-            "Raciocínio": "desligado (`think: false`)",
-        }
-        with (pasta / "resumo.md").open("x", encoding="utf-8") as saida_resumo:
-            saida_resumo.write(montar_resumo(raiz, cabecalho, medidas, fim, len(pedidos)))
-    mundo.escrever(f"Fim: {fim}")
-    mundo.escrever(f"Resumo: {pasta / 'resumo.md'}")
-    return codigo
+    with cliente.vez() as concedida:
+        if not concedida:
+            mundo.escrever(f"O porteiro não deu a vez: {cliente.recusa}")
+            mundo.escrever("Nada foi enviado ao Ollama.")
+            return 1
+        pasta.mkdir(parents=True)
+        mundo.escrever(f"Medição de {modelo}, {len(pedidos)} chamadas. Pasta: {pasta}")
+        medidas: list[Medida] = []
+        fim, codigo = "parou por erro do programa.", 1
+        ultima = Memoria(None, None, None)
+        try:
+            for numero, (grupo, pedido) in enumerate(pedidos, start=1):
+                limite = memoria_no_limite(pior([ultima, mundo.memoria()]))
+                if limite is not None:
+                    fim, codigo = f"parou por memória antes da chamada {numero}: {limite}.", 2
+                    if num_ctx > JANELA_MENOR:
+                        fim += f" Repita com `--num-ctx {JANELA_MENOR}`."
+                    break
+                pedido = pedido.model_copy(update={"modelo": modelo})
+                arquivos.gravar_json(f"{PEDIDOS}/{pedido.nome}.json", pedido)
+                medida = _medir_uma(numero, grupo, pedido, cliente, envio, mundo, pasta)
+                ultima = Memoria(medida.memoria_pior, medida.troca_pior, medida.pressao_pior)
+                medidas.append(medida)
+                _acrescentar(pasta / "chamadas.jsonl", dataclasses.asdict(medida))
+                mundo.escrever(
+                    f"{numero}/{len(pedidos)} {pedido.nome}: {medida.situacao}, "
+                    f"{_mil(medida.caracteres)} caracteres, {_mil(medida.tokens_lidos)} tokens, "
+                    f"{_num(medida.segundos_total, 1)} s, "
+                    f"memória disponível no pior momento: {_gb(medida.memoria_pior)}"
+                )
+                if numero < len(pedidos) and cliente.deve_devolver():
+                    fim = f"parou para devolver a vez antes da chamada {numero + 1}. Rode de novo."
+                    codigo = 3
+                    break
+            else:
+                fim, codigo = "completa.", 0
+        except KeyboardInterrupt:
+            fim, codigo = f"interrompida na chamada {len(medidas) + 1}.", 130
+        finally:
+            cabecalho = {
+                "Modelo": modelo,
+                "Digest": digest,
+                "Ollama": versao,
+                "Janela (`num_ctx`)": _mil(num_ctx),
+                "Raciocínio": "desligado (`think: false`)",
+            }
+            with (pasta / "resumo.md").open("x", encoding="utf-8") as saida_resumo:
+                saida_resumo.write(montar_resumo(raiz, cabecalho, medidas, fim, len(pedidos)))
+        mundo.escrever(f"Fim: {fim}")
+        mundo.escrever(f"Resumo: {pasta / 'resumo.md'}")
+        return codigo
 
 
 def main() -> int:
@@ -775,9 +760,7 @@ def main() -> int:
     leitor.add_argument("--modelo", required=True)
     leitor.add_argument("--num-ctx", type=int, default=JANELA, choices=(JANELA, JANELA_MENOR))
     opcoes = leitor.parse_args()
-    limite = config.carregar(Arquivos(RAIZ)).geral.modelo_local.porteiro_tempo_limite_segundos
     mundo = Mundo(
-        executar=lambda comando: modelo_local._executar_processo(comando, limite),
         enviar=modelo_local._enviar_http,
         tags=modelo_local._consultar_tags,
         memoria=ler_memoria,

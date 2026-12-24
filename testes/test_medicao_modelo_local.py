@@ -17,6 +17,7 @@ import pytest
 from fabrica.comum.formatos import ParteDoPedido, Pedido, RespostaLocal, esquema_resposta
 from fabrica.comum.modelo_local import ModeloLocal
 from testes import apoio_config
+from testes.test_modelo_local import Porteiro
 
 RAIZ = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location(
@@ -125,15 +126,10 @@ class Cena:
     def __init__(self, raiz: Path) -> None:
         self.raiz = raiz
         self.ollama = Ollama()
-        self.codigo = 0
-        self.consultas = 0
+        self.porteiro = Porteiro()
         self.memoria: Callable[[], Any] = lambda: medir.Memoria(38 * GB, 0, 1)
         self.linhas: list[str] = []
         self.gets: list[str] = []
-
-    def _porteiro(self, comando: Any) -> str:
-        self.consultas += 1
-        return json.dumps({"codigo_de_saida": self.codigo, "razao": "razão do teste"})
 
     def _tags(self, url: str) -> dict[str, Any]:
         self.gets.append(url)
@@ -141,14 +137,18 @@ class Cena:
             return {"version": "0.0.teste"}
         return {"models": [{"name": MODELO, "digest": DIGEST}]}
 
+    def enviar(self, url: str, corpo: dict[str, Any]) -> dict[str, Any]:
+        assert self.porteiro.aberta, "envio ao Ollama fora da vez"
+        return self.ollama(url, corpo)
+
     def rodar(self, num_ctx: int = 32768) -> int:
         codigo: int = medir.medir(
             self.raiz,
             MODELO,
             num_ctx,
             medir.Mundo(
-                executar=self._porteiro,
-                enviar=self.ollama,
+                abrir_vez=self.porteiro,
+                enviar=self.enviar,
                 tags=self._tags,
                 memoria=lambda: self.memoria(),
                 agora=lambda: INICIO,
@@ -351,19 +351,43 @@ def test_respostas_ruins_sao_contadas_e_a_medicao_segue(cena: Cena) -> None:
 # --- 6 e 7: porteiro e memória --------------------------------------------------------
 
 
-@pytest.mark.parametrize("codigo", [1, 2, 3])
-def test_porteiro_que_nao_libera(cena: Cena, codigo: int) -> None:
-    cena.codigo = codigo
+@pytest.mark.parametrize("razao", ["vez_nao_veio", "sem_servidor", "outro_modelo_na_memoria"])
+def test_sem_a_vez_nao_mede(cena: Cena, razao: str) -> None:
+    cena.porteiro.sempre = razao
+    antes = _impressao(cena.raiz)
     assert cena.rodar() == 1
-    assert cena.consultas == 1
-    assert cena.ollama.corpos == [] and cena.gets == []
-    assert cena.pastas == []
-    assert any("razão do teste" in linha for linha in cena.linhas)
+    assert len(cena.porteiro.pedidos) == 1
+    assert cena.ollama.corpos == [] and cena.pastas == []
+    assert not (cena.raiz / "saida/medicoes").exists() and _impressao(cena.raiz) == antes
+    assert cena.linhas == [
+        f"O porteiro não deu a vez: sem a vez para usar {MODELO} ({razao})",
+        "Nada foi enviado ao Ollama.",
+    ]
 
 
-def test_porteiro_e_consultado_uma_vez(cena: Cena) -> None:
-    cena.rodar()
-    assert cena.consultas == 1
+def test_uma_vez_para_as_14_chamadas_sem_esperar(cena: Cena) -> None:
+    assert cena.rodar() == 0
+    [pedido] = cena.porteiro.pedidos
+    assert pedido == {"modelo": MODELO, "porta": 11434, "projeto": "pet_sint", "esperar_s": 0}
+    assert len(cena.ollama.corpos) == 14
+    assert cena.porteiro.devolvidas == 1 and not cena.porteiro.aberta
+    # As leituras do Ollama vêm antes da vez.
+    assert [g.rpartition("/")[2] for g in cena.gets] == ["tags", "version"]
+
+
+def test_vez_pedida_de_volta_para_e_grava_o_resumo(cena: Cena) -> None:
+    cena.porteiro.devolver_apos = [5]
+    assert cena.rodar() == 3
+    assert len(cena.ollama.corpos) == len(cena.chamadas()) == 5
+    frase = "Fim: parou para devolver a vez antes da chamada 6. Rode de novo."
+    assert frase in cena.linhas and frase in cena.resumo()
+    assert cena.porteiro.devolvidas == 1 and len(cena.porteiro.pedidos) == 1
+
+
+def test_vez_pedida_de_volta_depois_da_ultima_e_completa(cena: Cena) -> None:
+    cena.porteiro.devolver_apos = [14]
+    assert cena.rodar() == 0
+    assert "Fim: completa." in cena.linhas
 
 
 @pytest.mark.parametrize("ruim", [(1 * GB, 1), (30 * GB, 4)])
@@ -427,7 +451,7 @@ def test_grava_so_na_pasta_da_medicao(cena: Cena) -> None:
 def test_falta_pedido_do_e01(cena: Cena) -> None:
     (cena.raiz / f"saida/pedidos/{_nome('embargos_declaracao', 2)}.json").unlink()
     assert cena.rodar() == 1
-    assert cena.consultas == 0 and cena.ollama.corpos == []
+    assert cena.porteiro.pedidos == [] and cena.ollama.corpos == []
     assert any(_nome("embargos_declaracao", 2) in linha for linha in cena.linhas)
 
 

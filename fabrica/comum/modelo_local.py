@@ -1,20 +1,22 @@
-"""Único arquivo que fala com o Ollama e com o `porteiro` (ARQUITETURA §7.2 e §5.12.4).
+"""Único arquivo que fala com o Ollama (ARQUITETURA §7.2 e §5.12.4).
 
-Só informa o resultado (rodou, esperou e rodou, indisponível) e nunca decide o
-destino da peça: não sabe a classe de risco nem a janela. Nunca inicia, para ou
-descarrega o Ollama nem um modelo. O acesso ao processo e ao HTTP chega por
-parâmetro, para que os testes os troquem por falsos.
+Todo pedido ao modelo acontece com a vez do porteiro na mão, aberta por `ModeloLocal.vez()`
+uma vez por lote (brief 045). Quem pede, espera e devolve é `porteiro_cliente.py`, cópia sem
+edição do arquivo do porteiro, que só este módulo usa.
+
+Só informa o resultado (rodou, indisponível) e nunca decide o destino da peça: não sabe a
+classe de risco nem a janela. Nunca inicia, para ou reinicia o Ollama. A vez e o HTTP chegam
+por parâmetro, para que os testes os troquem por falsos.
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import math
-import subprocess
-import time
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +37,7 @@ from fabrica.comum.formatos import (
     SituacaoResposta,
     Tokens,
 )
+from fabrica.comum.porteiro_cliente import SemVez, Vez, vez_do_modelo
 from fabrica.comum.registro import Registro
 
 ENDERECO = "127.0.0.1"
@@ -42,33 +45,22 @@ CAMINHO_CONVERSA = "/api/chat"
 # Brief 030: o digest do modelo é conferido na lista de modelos do Ollama.
 ENDERECO_TAGS = "localhost"
 CAMINHO_TAGS = "/api/tags"
-CAMINHO_PS = "/api/ps"  # brief 043: os modelos que estão na memória
 RESPOSTAS = "saida/respostas"
-PORTEIRO_CABE = 0
-PORTEIRO_ESPERE = 1
-PORTEIRO_SEM_SERVIDOR = 2
-PORTEIRO_FALHA = 3  # erro de uso ou falha do porteiro; também a saída ilegível e o tempo limite
+PROJETO = "pet_sint"  # o nome da fábrica na fila do porteiro
+SEM_FILA = "porteiro sem resposta utilizável"  # o arquivo do porteiro seguiria sem a fila
 MOTIVO_TAMANHO = "length"
 LEITURA_INCOMPLETA = "leitura_incompleta"  # causa da ocorrência (brief 042, G1)
 # Brief 027: estourar o tempo é falha como qualquer outra (modelo local indisponível).
 TEMPO_LIMITE_OLLAMA_SEGUNDOS = 900
 TEMPO_LIMITE_TAGS_SEGUNDOS = 30
 
-Executar = Callable[[Sequence[str]], str]  # devolve a saída padrão do porteiro
+AbrirVez = Callable[..., Vez]  # `vez_do_modelo`, ou a falsa dos testes
 Enviar = Callable[[str, dict[str, Any]], dict[str, Any]]
 Tags = Callable[[str], dict[str, Any]]
 
 
-def _executar_processo(comando: Sequence[str], tempo_limite: float) -> str:
-    """Roda o `porteiro` e devolve a saída padrão; quem decide é o JSON (brief 030)."""
-    return subprocess.run(
-        list(comando), capture_output=True, text=True, check=False, timeout=tempo_limite
-    ).stdout
-
-
 def _consultar_tags(url: str) -> dict[str, Any]:
-    """GET no Ollama local, só leitura, sem proxy: a lista de modelos (brief 030) e a dos
-    que estão na memória (brief 043)."""
+    """GET no Ollama local, só leitura, sem proxy: a lista de modelos (brief 030)."""
     abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with abridor.open(url, timeout=TEMPO_LIMITE_TAGS_SEGUNDOS) as resposta:
         dados: dict[str, Any] = json.loads(resposta.read().decode("utf-8"))
@@ -98,12 +90,6 @@ def _agora() -> datetime.datetime:
 
 
 @dataclass(frozen=True)
-class ResultadoPorteiro:
-    resultado: ResultadoLocal
-    causa: CausaIndisponivel | None
-
-
-@dataclass(frozen=True)
 class Resultado:
     """O que o módulo informa a quem chama (o conferente local, brief 017)."""
 
@@ -122,25 +108,21 @@ class ModeloLocal:
         config: Config,
         arquivos: Arquivos,
         registro: Registro,
-        executar: Executar | None = None,
+        abrir_vez: AbrirVez | None = None,
         enviar: Enviar = _enviar_http,
         relogio: Callable[[], datetime.datetime] = _agora,
-        dormir: Callable[[float], None] = time.sleep,
         tags: Tags = _consultar_tags,
     ) -> None:
         self._local = config.geral.modelo_local
         self._arquivos = arquivos
         self._registro = registro
-        tempo = self._local.porteiro_tempo_limite_segundos
-        self._executar: Executar = executar or (lambda c: _executar_processo(c, tempo))
+        self._abrir_vez: AbrirVez = abrir_vez or vez_do_modelo
         self._enviar = enviar
         self._relogio = relogio
-        self._dormir = dormir
         self._tags = tags
-        # Brief 043: o "não cabe" que esgotou a espera vale até o fim do comando da fábrica.
-        # Brief 030: o digest é conferido uma vez por comando.
-        self._nao_cabe: ResultadoPorteiro | None = None
-        self._modelo_conferido: bool | None = None
+        self._vez: Vez | None = None
+        self.conferidas = 0  # respostas recebidas desde que a vez atual, ou a última, abriu
+        self.nova_consulta()
 
     @property
     def etiqueta(self) -> str | None:
@@ -150,24 +132,70 @@ class ModeloLocal:
         """Etiqueta ou digest vazios: máquina sem Ollama, vale a válvula de escape."""
         return bool(self._local.etiqueta_completa) and bool(self._local.digest)
 
-    # --- porteiro -----------------------------------------------------------
+    # --- a vez do porteiro (brief 045) ---------------------------------------
 
     def nova_consulta(self) -> None:
-        """Esquece o que o comando anterior soube do porteiro e do digest."""
-        self._nao_cabe = None
-        self._modelo_conferido = None
+        """Esquece o que o comando anterior soube da vez e do digest: os dois valem por
+        comando da fábrica."""
+        self.recusa: str | None = None  # por que a vez não veio neste comando
+        self.recusadas = 0  # conferências não feitas por falta da vez neste comando
+        self._modelo_conferido: bool | None = None
 
-    def _comando_porteiro(self, modelo: str) -> list[str]:
-        local = self._local
-        return [
-            local.porteiro_python,
-            local.porteiro_caminho,
-            "cabe",
-            modelo,
-            "--porta",
-            str(local.porta),
-            "--json",
-        ]
+    def precisa_da_vez(self) -> bool:
+        """O envio depende só da vez? Não, se ela já está aberta, se já foi recusada neste
+        comando ou se nenhum pedido sairia de qualquer modo."""
+        return (
+            self.disponivel_na_configuracao()
+            and self._modelo_conferido is not False
+            and self._vez is None
+            and self.recusa is None
+        )
+
+    @contextlib.contextmanager
+    def vez(self) -> Iterator[bool]:
+        """A vez de usar o modelo, uma por lote; entrega se ela foi concedida. Recusada,
+        nada é enviado, e o mesmo comando não pede de novo. Na saída, também com erro ou
+        interrupção, o arquivo do porteiro devolve a vez e tira o modelo da memória quando
+        o porteiro manda."""
+        if self._vez is not None:
+            raise RuntimeError("erro de programa: já há outra vez aberta")
+        etiqueta = self._local.etiqueta_completa
+        if etiqueta is None:
+            raise RuntimeError("erro de programa: vez pedida sem etiqueta no config.toml")
+        self.conferidas = 0
+        if self.recusa is not None:
+            yield False
+            return
+        with contextlib.ExitStack() as pilha:
+            try:
+                vez = pilha.enter_context(
+                    self._abrir_vez(
+                        etiqueta,
+                        porta=self._local.porta,
+                        projeto=PROJETO,
+                        esperar_s=self._local.porteiro_espera_maxima_minutos * 60,
+                    )
+                )
+            except SemVez as erro:
+                self._recusar(str(erro))
+            else:
+                if vez.na_fila:
+                    self._vez = vez
+                else:
+                    pilha.close()  # sem a fila, a fábrica não usa o modelo: sai na hora
+                    self._recusar(SEM_FILA)
+            try:
+                yield self._vez is not None
+            finally:
+                self._vez = None
+
+    def deve_devolver(self) -> bool:
+        """O porteiro pediu a vez de volta? Pergunte depois de cada conferência."""
+        return self._vez is not None and self._vez.deve_devolver()
+
+    def _recusar(self, texto: str) -> None:
+        self.recusa = texto
+        self._ocorrencia("porteiro", texto, None, None)
 
     def _ocorrencia(self, causa: str, detalhe: str, rodada: str | None, peca: str | None) -> None:
         self._registro.ocorrencia(
@@ -181,63 +209,6 @@ class ModeloLocal:
                 detalhe=detalhe,
             )
         )
-
-    def _codigo_do_porteiro(self, modelo: str) -> tuple[int, str]:
-        """O `codigo_de_saida` do JSON e a razão; tudo que não é resposta legível vale 3."""
-        try:
-            saida = self._executar(self._comando_porteiro(modelo))
-        except Exception as erro:  # ausente, com erro ou passou do tempo limite
-            return PORTEIRO_FALHA, f"o porteiro não respondeu ({type(erro).__name__})"
-        try:
-            lido = json.loads(saida)
-        except (TypeError, ValueError):
-            return PORTEIRO_FALHA, "a saída do porteiro não é JSON"
-        codigo = lido.get("codigo_de_saida") if isinstance(lido, dict) else None
-        if type(codigo) is not int:
-            return PORTEIRO_FALHA, "a resposta do porteiro não tem codigo_de_saida inteiro"
-        if codigo not in (PORTEIRO_CABE, PORTEIRO_ESPERE, PORTEIRO_SEM_SERVIDOR):
-            codigo = PORTEIRO_FALHA
-        return codigo, str(lido.get("razao") or "")
-
-    def consultar_porteiro(
-        self, modelo: str, rodada: str | None = None, peca: str | None = None
-    ) -> ResultadoPorteiro:
-        """Pergunta ao porteiro, salvo depois de um "não cabe" que esgotou a espera: ele
-        vale até `nova_consulta` (brief 043)."""
-        return self._nao_cabe or self._consultar(modelo, rodada, peca)
-
-    def _na_memoria(self, modelo: str) -> bool:
-        """Brief 043: o modelo está carregado no Ollama desta porta? Leitura com erro ou
-        ilegível vale como não: quem responde é o porteiro."""
-        try:
-            lido = self._tags(f"http://{ENDERECO_TAGS}:{self._local.porta}{CAMINHO_PS}")
-            return any(modelo in (m.get("name"), m.get("model")) for m in lido["models"])
-        except Exception:
-            return False
-
-    def _liberado(self, modelo: str, rodada: str | None, peca: str | None) -> ResultadoPorteiro:
-        """Brief 043: uma consulta ao porteiro por carga do modelo, e não por conferência."""
-        if self._na_memoria(modelo):
-            return ResultadoPorteiro("rodou", None)
-        return self.consultar_porteiro(modelo, rodada, peca)
-
-    def _consultar(self, modelo: str, rodada: str | None, peca: str | None) -> ResultadoPorteiro:
-        intervalo = self._local.porteiro_intervalo_segundos
-        novas = (self._local.porteiro_espera_maxima_minutos * 60) // intervalo
-        for tentativa in range(novas + 1):
-            codigo, razao = self._codigo_do_porteiro(modelo)
-            if codigo == PORTEIRO_CABE:
-                return ResultadoPorteiro("rodou" if tentativa == 0 else "esperou_e_rodou", None)
-            if codigo == PORTEIRO_ESPERE and tentativa < novas:
-                self._dormir(intervalo)
-                continue
-            if codigo == PORTEIRO_FALHA:
-                self._ocorrencia("porteiro", f"porteiro respondeu 3: {razao}", rodada, peca)
-            resultado = ResultadoPorteiro("indisponivel", "porteiro")
-            if codigo == PORTEIRO_ESPERE:
-                self._nao_cabe = resultado
-            return resultado
-        raise AssertionError("inalcançável")
 
     def _confere_o_digest(self, rodada: str | None, peca: str | None) -> bool:
         """O digest do modelo no Ollama é o do config.toml? Uma vez por comando."""
@@ -296,11 +267,13 @@ class ModeloLocal:
         etiqueta = self._local.etiqueta_completa
         if not self.disponivel_na_configuracao() or etiqueta is None:
             return Resultado("indisponivel", "falha", None, None, fracao, 0.0, None)
-        if self._modelo_conferido is False:  # nenhum pedido sairá: não há o que perguntar
+        if self._modelo_conferido is False:  # nenhum pedido sairá: não há o que conferir
             return Resultado("indisponivel", "falha", None, None, fracao, 0.0, None)
-        porteiro = self._liberado(etiqueta, pedido.rodada, pedido.peca)
-        if porteiro.resultado == "indisponivel":
-            return Resultado("indisponivel", porteiro.causa, None, None, fracao, 0.0, None)
+        if self.recusa is not None:
+            self.recusadas += 1
+            return Resultado("indisponivel", "porteiro", None, None, fracao, 0.0, None)
+        if self._vez is None:  # a trava do brief 045: sem a vez, nada é enviado
+            raise RuntimeError(f"erro de programa: {pedido.nome} sem a vez do modelo local")
         if not self._confere_o_digest(pedido.rodada, pedido.peca):
             return Resultado("indisponivel", "falha", None, None, fracao, 0.0, None)
         if estimativa > self._local.num_ctx:
@@ -362,7 +335,8 @@ class ModeloLocal:
                 momento=fim,
             )
         )
-        return Resultado(porteiro.resultado, None, situacao, respostas, fracao, duracao, caminho)
+        self.conferidas += 1
+        return Resultado("rodou", None, situacao, respostas, fracao, duracao, caminho)
 
     def _leu_inteiro(self, pedido: Pedido, lidos: int) -> bool:
         """Os tokens lidos ficaram longe do fim da janela? Sem contagem, não há como saber."""

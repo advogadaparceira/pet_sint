@@ -19,7 +19,6 @@ import anthropic
 import pytest
 
 from fabrica import estado
-from fabrica.comum import modelo_local
 from fabrica.comum.modelo_local import ModeloLocal
 from testes.test_integracao import (
     EMB,
@@ -37,7 +36,6 @@ from testes.test_modelo_local import (
     pedido,
     preparar,
     resposta_ollama,
-    tags_do_config,
 )
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -49,164 +47,17 @@ def integ(tmp_path: Path) -> Integracao:
     return Integracao(tmp_path)
 
 
-def _pasta(tmp_path: Path, nome: str) -> Path:
-    (tmp_path / nome).mkdir()
-    return preparar(tmp_path / nome)
-
-
-def _processo(saida: str, codigo: int = 0) -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(args=[], returncode=codigo, stdout=saida, stderr="")
-
-
-def _local_de_verdade(raiz: Path, executar: Any = None, tags: Any = None) -> Ambiente:
-    """O `Ambiente` do brief 007, com o executor padrão do porteiro quando `executar` é None."""
-    amb = Ambiente(raiz, Porteiro([]), Ollama([resposta_ollama(RESPOSTA_OK)]))
-    opcoes: dict[str, Any] = {}
-    if executar is not None:
-        opcoes["executar"] = executar
+def _com_tags(raiz: Path, tags: Any) -> Ambiente:
+    """O `Ambiente` do brief 007, com outra leitura do `/api/tags`."""
+    amb = Ambiente(raiz, Porteiro(), Ollama([resposta_ollama(RESPOSTA_OK)]))
     amb.local = ModeloLocal(
-        amb.config,
-        amb.arquivos,
-        amb.registro,
-        enviar=amb.ollama,
-        tags=tags or tags_do_config(amb.config),
-        dormir=amb.esperas.append,
-        **opcoes,
+        amb.config, amb.arquivos, amb.registro, abrir_vez=amb.porteiro, enviar=amb.ollama, tags=tags
     )
     return amb
 
 
-# ---------------------------------------------------------------------------
-# 1 e 2. Porteiro pelo comando completo, lido do JSON
-# ---------------------------------------------------------------------------
-
-
-def test_porteiro_pelo_comando_completo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    lido = tomllib.loads((RAIZ / "config/config.toml").read_text("utf-8"))["modelo_local"]
-    assert lido["porteiro_python"] == "/opt/homebrew/bin/python3"
-    assert lido["porteiro_caminho"] == "/Users/sidarta48/github/porteiro_local/bin/porteiro"
-    assert lido["porteiro_tempo_limite_segundos"] == 30
-    assert not hasattr(modelo_local, "TEMPO_LIMITE_PORTEIRO_SEGUNDOS")
-    vistos: list[tuple[list[str], Any]] = []
-
-    def rodar(comando: Any, **opcoes: Any) -> Any:
-        vistos.append((list(comando), opcoes.get("timeout")))
-        return _processo(json.dumps({"codigo_de_saida": 0, "razao": "cabe"}))
-
-    monkeypatch.setattr(subprocess, "run", rodar)
-    amb = _local_de_verdade(preparar(tmp_path))
-    local = amb.config.geral.modelo_local
-    assert amb.local.consultar_porteiro(ETIQUETA).resultado == "rodou"
-    assert vistos == [
-        (
-            [
-                local.porteiro_python,
-                local.porteiro_caminho,
-                "cabe",
-                ETIQUETA,
-                "--porta",
-                "11434",
-                "--json",
-            ],
-            local.porteiro_tempo_limite_segundos,
-        )
-    ]
-
-
-def test_porteiro_le_o_codigo_do_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # O processo sai com 1, mas o JSON diz 0: vale o JSON.
-    monkeypatch.setattr(
-        subprocess, "run", lambda c, **o: _processo(json.dumps({"codigo_de_saida": 0}), 1)
-    )
-    amb = _local_de_verdade(preparar(tmp_path))
-    assert amb.local.consultar_porteiro(ETIQUETA).resultado == "rodou"
-    # O processo sai com 0, mas o JSON diz 1: espera e consulta de novo.
-    saidas = [json.dumps({"codigo_de_saida": 1}), json.dumps({"codigo_de_saida": 0})]
-    monkeypatch.setattr(subprocess, "run", lambda c, **o: _processo(saidas.pop(0), 0))
-    amb = _local_de_verdade(_pasta(tmp_path, "b"))
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, amb.esperas) == ("esperou_e_rodou", [60])
-    # 2 fica indisponível, sem esperar.
-    monkeypatch.setattr(
-        subprocess, "run", lambda c, **o: _processo(json.dumps({"codigo_de_saida": 2}), 2)
-    )
-    amb = _local_de_verdade(_pasta(tmp_path, "c"))
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa, amb.esperas) == ("indisponivel", "porteiro", [])
-
-
-@pytest.mark.parametrize(
-    "saida",
-    [
-        "isto não é JSON",
-        json.dumps({"cabe": True}),
-        json.dumps({"codigo_de_saida": "0"}),
-        json.dumps({"codigo_de_saida": 3, "razao": "python_antigo"}),
-    ],
-)
-def test_porteiro_sem_json_vale_3(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saida: str
-) -> None:
-    monkeypatch.setattr(subprocess, "run", lambda c, **o: _processo(saida, 0))
-    amb = _local_de_verdade(preparar(tmp_path))
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa, amb.esperas) == ("indisponivel", "porteiro", [])
-    ocorrencias = [o for o in amb.registro.ocorrencias() if o.causa == "porteiro"]
-    assert len(ocorrencias) == 1
-    if "python_antigo" in saida:
-        assert "python_antigo" in ocorrencias[0].detalhe
-
-
-def test_porteiro_tempo_limite_vale_3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def demorar(comando: Any, **opcoes: Any) -> Any:
-        raise subprocess.TimeoutExpired(comando, opcoes.get("timeout") or 0)
-
-    monkeypatch.setattr(subprocess, "run", demorar)
-    amb = _local_de_verdade(preparar(tmp_path))
-    resultado = amb.local.consultar_porteiro(ETIQUETA)
-    assert (resultado.resultado, resultado.causa, amb.esperas) == ("indisponivel", "porteiro", [])
-    assert [o.causa for o in amb.registro.ocorrencias()] == ["porteiro"]
-
-
-# ---------------------------------------------------------------------------
-# 3. Uma consulta por carga do modelo (brief 043; era uma por comando)
-# ---------------------------------------------------------------------------
-
-
-def test_porteiro_consultado_uma_vez_por_carga(integ: Integracao) -> None:
-    preparar_e_abrir_ensaio(integ)
-    contagem = {"n": 0}
-    original = integ.local.executar
-
-    def contar(comando: Any) -> str:
-        contagem["n"] += 1
-        return original(comando)
-
-    integ.servicos.modelo_local._executar = contar
-    por_avancar: list[int] = []
-    for vez in range(30):
-        # No primeiro avancar o porteiro diz que não cabe até o fim da espera (16 consultas):
-        # as peças médias e altas esperam, e o avancar seguinte precisa consultar de novo.
-        integ.local.nao_cabe = vez == 0
-        integ.local.na_memoria = False  # entre um comando e outro, o modelo saiu da memória
-        antes = contagem["n"]
-        assert integ.executar("avancar") == 0
-        por_avancar.append(contagem["n"] - antes)
-    assert integ.local.envios >= 2  # houve mais de uma conferência local
-    assert por_avancar[0] == 16 and max(por_avancar[1:]) == 1
-    # Duas conferências seguidas, com o modelo na memória, consultam uma vez só.
-    amb = Ambiente(
-        _pasta(integ.raiz.parent, "unidade"),
-        Porteiro([0, 0]),
-        Ollama([resposta_ollama(RESPOSTA_OK)] * 3),
-    )
-    amb.local.conferir(pedido())
-    amb.local.conferir(pedido().model_copy(update={"nome": "outro_v1_conferente_local_t1"}))
-    assert len(amb.porteiro.comandos) == 1
-    amb.ollama.na_memoria = False
-    amb.local.conferir(pedido().model_copy(update={"nome": "mais_v1_conferente_local_t1"}))
-    assert len(amb.porteiro.comandos) == 2
-
+# As provas do comando `porteiro cabe` (1 a 3) saíram no brief 045: a fábrica pede a vez pelo
+# arquivo do porteiro (`test_vez_do_modelo_local.py`).
 
 # ---------------------------------------------------------------------------
 # 4. Digest conferido
@@ -226,12 +77,15 @@ def test_digest_diferente_deixa_indisponivel(tmp_path: Path, modelos: Any) -> No
     def tags(url: str) -> dict[str, Any]:
         if isinstance(modelos, Exception):
             raise modelos
-        return {"models": [] if url.endswith("/api/ps") else modelos}
+        return {"models": modelos}
 
-    amb = _local_de_verdade(preparar(tmp_path), executar=Porteiro([0]), tags=tags)
-    for nome in ("a_v1_conferente_local_t1", "b_v1_conferente_local_t1"):
-        resultado = amb.local.conferir(pedido().model_copy(update={"nome": nome}))
-        assert (resultado.resultado, resultado.causa) == ("indisponivel", "falha")
+    amb = _com_tags(preparar(tmp_path), tags)
+    with amb.local.vez():
+        for nome in ("a_v1_conferente_local_t1", "b_v1_conferente_local_t1"):
+            resultado = amb.local.conferir(pedido().model_copy(update={"nome": nome}))
+            assert (resultado.resultado, resultado.causa) == ("indisponivel", "falha")
+    assert not amb.local.precisa_da_vez()  # o digest reprovado vale até o fim do comando
+    assert amb.local.conferir(pedido()).causa == "falha"
     assert amb.ollama.pedidos == []
     detalhes = [o.detalhe for o in amb.registro.ocorrencias()]
     assert len(detalhes) == 1
@@ -245,10 +99,10 @@ def test_digest_igual_segue(tmp_path: Path) -> None:
         urls.append(url)
         return {"models": [{"name": ETIQUETA, "digest": "abc"}]}  # sem o prefixo sha256:
 
-    amb = _local_de_verdade(preparar(tmp_path), executar=Porteiro([]), tags=tags)
-    resultado = amb.local.conferir(pedido())
+    amb = _com_tags(preparar(tmp_path), tags)
+    resultado = amb.conferir(pedido())
     assert (resultado.resultado, resultado.situacao) == ("rodou", "ok")
-    assert urls == ["http://localhost:11434/api/ps", "http://localhost:11434/api/tags"]
+    assert urls == ["http://localhost:11434/api/tags"]
 
 
 # ---------------------------------------------------------------------------

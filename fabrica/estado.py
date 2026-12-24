@@ -77,7 +77,8 @@ Acao = Literal[
     "refazer_em_teste",
 ]
 FINAIS = frozenset({"aprovada", "descartada", "encerrada", "concluida", "refazer_em_teste"})
-Passo = Literal["seguir", "esperar", "pausa", "corte"]
+# `vez` (brief 045): a peça chegou ao envio ao modelo local, que só acontece no lote.
+Passo = Literal["seguir", "esperar", "pausa", "corte", "vez"]
 
 
 class ErroEstado(Exception):
@@ -448,6 +449,8 @@ def _coletar_local(
             resultado = replace(resultado, respostas=_ler_respostas_locais(resposta))
     elif not dentro_da_janela(agora, servicos):
         resultado = Resultado("indisponivel", "janela", None, None, fracao, 0.0, None)
+    elif servicos.modelo_local.precisa_da_vez():
+        return "vez"
     else:
         resultado = servicos.modelo_local.conferir(pedido)
     if resultado.resultado != "indisponivel":
@@ -530,6 +533,77 @@ def _executar(passo: Ponto, etapas: Sequence[Etapa], servicos: Servicos) -> Pass
     return _coletar(ref, etapa, caminho, servicos)
 
 
+def aviso_sem_vez(recusa: str, quantas: int) -> str:
+    """A linha de quando a vez não vem: na hora, e de novo no fim do comando (brief 045)."""
+    return (
+        f"SEM A VEZ DO MODELO LOCAL: {recusa}. {quantas} conferência(s) local(is) não foram "
+        "feitas neste comando. Rode avancar de novo."
+    )
+
+
+@dataclass
+class _Conducao:
+    """Uma chamada do `avancar`: o que as voltas e os lotes dividem."""
+
+    etapas: Sequence[Etapa]
+    servicos: Servicos
+    congelamento: Congelamento
+    resumo: ResumoAvanco
+    avisar: Callable[[str], None]
+
+    def passo(self, peca: RefPeca) -> Passo | None:
+        """O próximo passo da peça; nada, se ela terminou ou se a rodada dela parou."""
+        resumo = self.resumo
+        if peca.rodada in resumo.rodadas_paradas:
+            return None
+        atual = ponto(peca, self.etapas, self.servicos)
+        if atual.acao in FINAIS:
+            return None
+        conferido = self.congelamento.conferir(peca.rodada, peca=atual.peca.nome_versao)
+        if conferido.parar:
+            resumo.parada = "congelamento"
+            resumo.rodadas_paradas.append(peca.rodada)
+            return None
+        self.avisar(f"passo: {atual.peca.nome_versao} — {atual.etapa or atual.acao}")
+        resultado = _executar(atual, self.etapas, self.servicos)
+        if resultado == "vez":
+            return resultado  # conta como passo quando a conferência for feita, no lote
+        resumo.passos += 1
+        if resultado in ("esperar", "pausa"):
+            resumo.esperando.append(atual.peca.nome_versao)
+        return resultado
+
+    def lote_local(self, lote: Sequence[RefPeca]) -> list[RefPeca]:
+        """As conferências locais do lote, com uma vez só (brief 045). Devolve as peças que
+        seguem: as conferidas e as que faltaram porque o porteiro pediu a vez de volta."""
+        modelo = self.servicos.modelo_local
+        minutos = self.servicos.config.geral.modelo_local.porteiro_espera_maxima_minutos
+        self.avisar(
+            f"modelo local: pedindo a vez ao porteiro para {len(lote)} conferência(s); "
+            f"a espera pode chegar a {minutos} minutos"
+        )
+        seguem: list[RefPeca] = []
+        with modelo.vez() as concedida:
+            if concedida:
+                self.avisar("modelo local: vez concedida")
+            else:
+                self.avisar(aviso_sem_vez(modelo.recusa or "", len(lote)))
+            for feitas, peca in enumerate(lote, start=1):
+                if self.passo(peca) == "seguir":
+                    seguem.append(peca)
+                faltam = lote[feitas:]
+                if modelo.deve_devolver() and faltam:
+                    self.avisar(
+                        "modelo local: o porteiro pediu a vez de volta; "
+                        f"faltam {len(faltam)} conferência(s); a fábrica entra de novo na fila"
+                    )
+                    seguem += faltam
+                    break
+        if concedida:
+            self.avisar(f"modelo local: {modelo.conferidas} conferência(s) feita(s); vez devolvida")
+        return seguem
+
+
 def avancar(
     etapas: Sequence[Etapa],
     servicos: Servicos,
@@ -538,29 +612,27 @@ def avancar(
 ) -> ResumoAvanco:
     """Leva cada peça ao próximo passo possível. Pode ser repetido a qualquer momento.
     Brief 027: a rodada cujo congelamento falha é pulada, e as outras seguem; `avisar`
-    recebe uma linha por passo."""
+    recebe uma linha por passo.
+
+    Brief 045: trabalha em voltas. Primeiro cada peça anda até onde consegue; as que
+    chegam ao envio ao modelo local formam um lote, conferido com uma vez só do porteiro;
+    depois as do lote que podem seguir dão nova volta."""
     resumo = ResumoAvanco()
     congelamento = Congelamento(servicos.arquivos, servicos.registro, servicos.relogio)
+    conducao = _Conducao(
+        etapas, servicos, congelamento, resumo, avisar if avisar is not None else lambda linha: None
+    )
     lista = list(pecas) if pecas is not None else descobrir_pecas(servicos.arquivos)
-    for peca in lista:
-        while peca.rodada not in resumo.rodadas_paradas:
-            atual = ponto(peca, etapas, servicos)
-            if atual.acao in FINAIS:
-                break
-            conferido = congelamento.conferir(peca.rodada, peca=atual.peca.nome_versao)
-            if conferido.parar:
-                resumo.parada = "congelamento"
-                resumo.rodadas_paradas.append(peca.rodada)
-                break
-            if avisar is not None:
-                avisar(f"passo: {atual.peca.nome_versao} — {atual.etapa or atual.acao}")
-            resultado = _executar(atual, etapas, servicos)
-            resumo.passos += 1
-            if resultado == "corte":
+    while lista:
+        lote: list[RefPeca] = []
+        for peca in lista:
+            while (passo := conducao.passo(peca)) == "seguir":
+                pass
+            if passo == "corte":
                 resumo.parada = "corte"
                 return resumo
-            if resultado in ("esperar", "pausa"):
-                resumo.esperando.append(atual.peca.nome_versao)
-                break
+            if passo == "vez":
+                lote.append(peca)
+        lista = conducao.lote_local(lote) if lote else []
     resumo.alerta_de_gasto = passou_do_alerta(servicos)
     return resumo

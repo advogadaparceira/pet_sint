@@ -93,9 +93,9 @@ def test_api_manda_o_material_entre_marcas(raiz: Path) -> None:
 
 def test_modelo_local_manda_o_material_entre_marcas(raiz: Path) -> None:
     ok = do_local.resposta_ollama(json.dumps(do_local.RESPOSTA_OK))
-    amb = do_local.Ambiente(raiz, do_local.Porteiro([0]), do_local.Ollama([ok]))
+    amb = do_local.Ambiente(raiz, do_local.Porteiro(), do_local.Ollama([ok]))
     pedido = pedido_local(**TEXTOS)
-    assert amb.local.conferir(pedido).situacao == "ok"
+    assert amb.conferir(pedido).situacao == "ok"
     enviado = amb.ollama.pedidos[0][1]["messages"][0]["content"]
     esperado = [cercado(n, t) if n in MATERIAL else t for n, t in TEXTOS.items()]
     assert enviado == "\n\n".join(esperado) == ModeloLocal.texto_enviado(pedido)
@@ -174,8 +174,8 @@ def test_resposta_com_esquema_e_marca_e_fora_do_formato(raiz: Path) -> None:
 def test_resposta_local_com_marca_e_fora_do_formato(raiz: Path) -> None:
     item = {"item": "coerencia", "resposta": "passa", "trecho": "<<<MATERIAL conteudo 0>>>"}
     ruim = do_local.resposta_ollama(json.dumps({"itens": [item]}))
-    amb = do_local.Ambiente(raiz, do_local.Porteiro([0]), do_local.Ollama([ruim]))
-    resultado = amb.local.conferir(do_local.pedido())
+    amb = do_local.Ambiente(raiz, do_local.Porteiro(), do_local.Ollama([ruim]))
+    resultado = amb.conferir(do_local.pedido())
     assert resultado.situacao == "fora_do_formato" and resultado.respostas is None
 
 

@@ -17,9 +17,6 @@ PROVISORIOS = {
     "digest": "",
     "inicio": "22:00",
     "fim": "06:00",
-    # Brief 030: o comando do porteiro nunca é o da máquina; os testes o trocam por falsos.
-    "porteiro_python": "python-falso-do-teste",
-    "porteiro_caminho": "porteiro-falso-do-teste",
 }
 
 

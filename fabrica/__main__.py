@@ -104,7 +104,7 @@ def avisar(linha: str) -> None:
 
 def comando_avancar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:
     """Leva cada peça à próxima etapa possível (ARQUITETURA §8)."""
-    # O "não cabe" do porteiro e o digest valem por avancar (briefs 030 e 043).
+    # A recusa da vez pelo porteiro e o digest valem por avancar (briefs 030 e 045).
     servicos.modelo_local.nova_consulta()
     try:
         fichas.repor_falhas_de_formato(servicos)
@@ -139,6 +139,9 @@ def comando_avancar(argumentos: Sequence[str], servicos: Servicos, ler_linha: Le
         print("aviso: o gasto passou do alerta do gasto.toml (a rodada continua).")
     if resumo.esperando:
         print(f"esperando: {', '.join(resumo.esperando)}")
+    local = servicos.modelo_local
+    if local.recusa is not None:
+        print(estado.aviso_sem_vez(local.recusa, local.recusadas), file=sys.stderr)
     for rodada in resumo.rodadas_paradas:
         print(
             f"parado: um arquivo congelado mudou desde a abertura da rodada {rodada} "

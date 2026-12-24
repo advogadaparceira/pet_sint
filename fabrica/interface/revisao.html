@@ -642,6 +642,12 @@ function desenharCorrecoes() {
   caixa.replaceChildren(...filhos);
 }
 
+function fraseDaCobertura(faltam, rodada) {
+  const frase = faltam + " combinação(ões) sem exemplo.";
+  if (/^[er]/.test(rodada || "")) return frase;  // brief 045: `base` só aceita as rodadas bNN
+  return frase + " Para gerar as petições que faltam: uv run python -m fabrica base --rodada " + (rodada || "bNN") + " --cobrir-variantes";
+}
+
 function desenharCobertura() {  // brief 038
   const caixa = document.getElementById("cobertura");
   const filhos = [el("div", { class: "titulo-caixa" }, "Cobertura das variantes")];
@@ -650,7 +656,7 @@ function desenharCobertura() {  // brief 038
   } else {
     const faltam = estado.cobertura.filter((li) => li.falta).length;
     filhos.push(el("div", { class: "pequeno", style: "font-size: 13px; line-height: 1.45" }, faltam
-      ? faltam + " combinação(ões) sem exemplo. Para gerar as petições que faltam: uv run python -m fabrica base --rodada " + (estado.rodada || "bNN") + " --cobrir-variantes"
+      ? fraseDaCobertura(faltam, estado.rodada)
       : "Toda variante tem exemplo em cada tipo de peça."));
     filhos.push(el("table", { class: "cobertura" },
       el("thead", null, el("tr", null, el("th", null, "Elemento"), el("th", null, "Variante"), el("th", null, "Tipo de peça"), el("th", null, "Petições"))),

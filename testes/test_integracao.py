@@ -42,7 +42,7 @@ from fabrica.comum.formatos import (
     Tokens,
 )
 from fabrica.comum.gasto import ControleGasto
-from fabrica.comum.modelo_local import PORTEIRO_CABE, ModeloLocal
+from fabrica.comum.modelo_local import ModeloLocal
 from fabrica.comum.registro import Registro
 from fabrica.conferencia import regras
 from fabrica.conferencia.local import EtapaLocal
@@ -51,7 +51,7 @@ from testes import apoio_config
 from testes.apoio_api import ComFluxo, textos_do_envio
 from testes.test_conferencia_etapas import resposta_embargos
 from testes.test_fichas import INICIO, RAIZ, resposta_inicial, resposta_manifestacao
-from testes.test_modelo_local import tags_do_config
+from testes.test_modelo_local import Porteiro, tags_do_config
 
 INICIAL = "peticao_inicial_jec"
 EMB = "embargos_declaracao"
@@ -338,28 +338,28 @@ def checklist_que_reprova(*itens: str) -> Callable[[list[str]], str]:
 
 
 class LocalFalso:
-    """O porteiro e o Ollama falsos. `disponivel` liga e desliga o porteiro; `falha`
+    """O Ollama falso e a fila falsa do porteiro. `disponivel` dá ou nega a vez; `falha`
     faz o envio cair; `respostas[tipo]` troca a resposta de um item."""
 
     def __init__(self) -> None:
-        self.disponivel = True
-        self.nao_cabe = False
-        self.na_memoria = False  # brief 043: o que o `/api/ps` falso mostra
+        self.porteiro = Porteiro()
         self.falha = False
         self.respostas: dict[str, dict[str, str]] = {}
         self.envios = 0
 
-    def executar(self, comando: Any) -> str:
-        # Brief 030: o porteiro responde em JSON, pelo campo `codigo_de_saida`.
-        if self.nao_cabe:
-            return json.dumps({"codigo_de_saida": 1})
-        return json.dumps({"codigo_de_saida": PORTEIRO_CABE if self.disponivel else 2})
+    @property
+    def disponivel(self) -> bool:
+        return self.porteiro.sempre == "concedida"
+
+    @disponivel.setter
+    def disponivel(self, valor: bool) -> None:
+        self.porteiro.sempre = "concedida" if valor else "vez_nao_veio"
 
     def enviar(self, url: str, corpo: dict[str, Any]) -> dict[str, Any]:
         self.envios += 1
         if self.falha:
             raise ConnectionError("o modelo caiu antes de responder")
-        self.na_memoria = True
+        assert self.porteiro.aberta, "envio ao modelo local fora da vez"
         texto = corpo["messages"][0]["content"]
         tipo = tipo_no_texto([texto]) or ""
         trocas = self.respostas.get(tipo, {})
@@ -392,11 +392,10 @@ class Integracao:
                 lida,
                 arquivos,
                 registro,
-                executar=self.local.executar,
+                abrir_vez=self.local.porteiro,
                 enviar=self.local.enviar,
                 relogio=self.relogio,
-                dormir=lambda segundos: None,
-                tags=tags_do_config(lida, lambda: self.local.na_memoria),
+                tags=tags_do_config(lida),
             ),
             arquivos=arquivos,
             config=lida,

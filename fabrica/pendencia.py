@@ -278,7 +278,9 @@ def situacoes(arquivos: Arquivos) -> dict[Chave, Situacao]:
             return Situacao(True, A_REVISAR)
         modelos = por_elemento.get(t.elemento_no_tipo, [])
         if (origem := _origem_aprovada(t, modelos, pais)) is not None:
-            return Situacao(False, f"Já validado na {_nome(t.rodada, origem.rodada, origem.caso)}")
+            # Brief 045: o texto é outro, e o responsável não o leu; leu só o modelo dele.
+            onde = _nome(t.rodada, origem.rodada, origem.caso)
+            return Situacao(False, f"Adaptado do modelo aprovado na {onde}")
         if (modelo := _mais_perto(t, modelos)) is not None:
             onde = _nome(t.rodada, modelo.rodada, modelo.caso)
             return Situacao(False, f"Repetido: modelo já aprovado na {onde}")

@@ -18,6 +18,7 @@ import datetime
 import fcntl
 import hashlib
 import os
+import re
 import secrets
 import subprocess
 from collections.abc import Callable, Iterator
@@ -39,6 +40,8 @@ COMPLEMENTOS_ANTERIORES = "saida/elementos/.historico"
 MARCA_TEMPORARIO = ".tmp-"
 CAMINHOS_DO_CODIGO = ("fabrica", "dados", "instrucoes", "config", "pyproject.toml")
 PREPARACAO = "saida/preparacao"
+# Brief 045: a lista do que vale na rodada aberta (brief 046) fica quando se prepara de novo.
+VALIDACOES_DA_RODADA = re.compile(r"[er]\d{2}_validacoes\.json")
 TRAVA = "saida/.trava_dos_comandos"
 # Arquivos que o sistema do Mac cria sozinho ao abrir uma pasta (brief 027).
 OCULTOS_DO_SISTEMA = frozenset({".DS_Store"})
@@ -164,11 +167,14 @@ class Arquivos:
             os.fsync(saida.fileno())
 
     def limpar_preparacao(self) -> None:
-        """Apaga os arquivos de `saida/preparacao/`, e só dela (brief 027)."""
+        """Apaga os arquivos de `saida/preparacao/`, e só dela (brief 027), menos as
+        validações das rodadas, que estão direto na pasta (brief 045)."""
         base = self._caminho(PREPARACAO, (PASTA_DE_GRAVACAO,))
         if not base.is_dir():
             return
         for caminho in sorted(base.rglob("*"), reverse=True):
+            if caminho.parent == base and VALIDACOES_DA_RODADA.fullmatch(caminho.name):
+                continue
             if caminho.is_file() or caminho.is_symlink():
                 caminho.unlink()
             elif caminho.is_dir():

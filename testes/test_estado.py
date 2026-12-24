@@ -38,7 +38,7 @@ from fabrica.comum.registro import Registro
 from fabrica.estado import FORA_DO_FORMATO, RefPeca, Servicos
 from testes import apoio_config
 from testes.apoio_api import ComFluxo, NoMeio, evento_de_erro
-from testes.test_modelo_local import tags_do_config
+from testes.test_modelo_local import Porteiro, tags_do_config
 
 RAIZ = Path(__file__).resolve().parent.parent
 # Horário local da máquina: 23h, dentro da janela provisória (22h às 6h).
@@ -134,16 +134,6 @@ class ClienteFalso:
         self.roteiro: dict[str, list[Any]] = {}
         self.enviados: list[str] = []
         self.messages = Mensagens(self)
-
-
-class Porteiro:
-    def __init__(self) -> None:
-        self.codigo = 0
-        self.comandos: list[list[str]] = []
-
-    def __call__(self, comando: Any) -> str:
-        self.comandos.append(list(comando))
-        return json.dumps({"codigo_de_saida": self.codigo})  # brief 030: o código vem do JSON
 
 
 class Ollama:
@@ -344,10 +334,9 @@ class Ambiente:
                 lida,
                 arquivos,
                 registro,
-                executar=self.porteiro,
+                abrir_vez=self.porteiro,
                 enviar=self.ollama,
                 relogio=self.relogio,
-                dormir=lambda segundos: None,
                 tags=tags_do_config(lida),
             ),
             arquivos=arquivos,
@@ -387,7 +376,7 @@ class Ambiente:
         return RefPeca(rodada=self.rodada, tipo=tipo, numero=numero)
 
     def avancar(self, *pecas: RefPeca) -> estado.ResumoAvanco:
-        # Brief 030: cada avancar é um comando novo, que consulta o porteiro de novo.
+        # Cada avancar é um comando novo, que pede a vez de novo.
         self.servicos.modelo_local.nova_consulta()
         return estado.avancar(self.etapas, self.servicos, list(pecas) or None)
 
@@ -469,7 +458,7 @@ def test_etapa_que_nao_se_aplica_e_pulada(amb: Ambiente) -> None:
     peca = amb.peca("manifestacao_ar_negativo")
     amb.avancar(peca)
     assert amb.ponto(peca).acao == "aprovada"
-    assert amb.ollama.pedidos == [] and amb.porteiro.comandos == []
+    assert amb.ollama.pedidos == [] and amb.porteiro.pedidos == []
 
 
 def test_pedido_de_redacao_sem_resposta_e_coleta(amb: Ambiente) -> None:
@@ -483,7 +472,7 @@ def test_pedido_de_redacao_sem_resposta_e_coleta(amb: Ambiente) -> None:
 
 def test_esperando_modelo_local(amb: Ambiente) -> None:
     peca = amb.peca()
-    amb.porteiro.codigo = 2
+    amb.porteiro.sempre = "sem_servidor"
     amb.avancar(peca)
     ponto = amb.ponto(peca)
     assert (ponto.acao, ponto.etapa) == ("esperar_local", "local")
@@ -693,7 +682,7 @@ def test_erro_no_meio_do_envio_pausa_e_o_proximo_avancar_retoma(
 
 def test_risco_baixo_segue_sem_o_local_e_registra(amb: Ambiente) -> None:
     peca = amb.peca("manifestacao_ar_negativo")
-    amb.porteiro.codigo = 3
+    amb.porteiro.sempre = "vez_nao_veio"
     amb.avancar(peca)
     assert amb.ponto(peca).acao == "aprovada"
     assert amb.local.recebidas[-1][1].resultado == "indisponivel"
@@ -702,7 +691,7 @@ def test_risco_baixo_segue_sem_o_local_e_registra(amb: Ambiente) -> None:
 
 def test_risco_medio_espera_72_horas_e_chama_o_opus(amb: Ambiente) -> None:
     peca = amb.peca()
-    amb.porteiro.codigo = 2
+    amb.porteiro.sempre = "sem_servidor"
     amb.avancar(peca)
     assert amb.ponto(peca).acao == "esperar_local"
     amb.relogio.andar(71 * HORA)
@@ -720,13 +709,13 @@ def test_risco_medio_espera_72_horas_e_chama_o_opus(amb: Ambiente) -> None:
 
 def test_contagem_nunca_zera_com_volta_e_nova_queda(amb: Ambiente) -> None:
     peca = amb.peca()
-    amb.porteiro.codigo = 2
+    amb.porteiro.sempre = "sem_servidor"
     amb.avancar(peca)
     amb.relogio.andar(40 * HORA)
     amb.ollama.respostas = [ConnectionError("caiu antes de responder")]
-    amb.porteiro.codigo = 0  # volta, não consegue responder e cai de novo
+    amb.porteiro.sempre = "concedida"  # volta, não consegue responder e cai de novo
     amb.avancar(peca)
-    amb.porteiro.codigo = 2
+    amb.porteiro.sempre = "sem_servidor"
     amb.avancar(peca)
     assert amb.ponto(peca).acao == "esperar_local"
     amb.relogio.andar(33 * HORA)  # 73 horas desde a primeira queda
@@ -736,7 +725,7 @@ def test_contagem_nunca_zera_com_volta_e_nova_queda(amb: Ambiente) -> None:
 
 def test_risco_alto_espera_e_pausa_aos_7_dias(amb: Ambiente) -> None:
     peca = amb.peca("embargos_declaracao")
-    amb.porteiro.codigo = 2
+    amb.porteiro.sempre = "sem_servidor"
     amb.avancar(peca)
     amb.relogio.andar(6 * 24 * HORA)
     amb.avancar(peca)
@@ -746,17 +735,17 @@ def test_risco_alto_espera_e_pausa_aos_7_dias(amb: Ambiente) -> None:
     amb.avancar(peca)
     assert amb.ocorrencias().count(("pausa", "modelo_local_7_dias")) == 1
     assert amb.ponto(peca).acao == "esperar_local"
-    amb.porteiro.codigo = 0
+    amb.porteiro.sempre = "concedida"
     amb.avancar(peca)
     assert amb.ponto(peca).acao == "aprovada"
     assert amb.local.recebidas[-1][1].resultado == "rodou"
 
 
-def test_fora_da_janela_espera_sem_chamar_o_porteiro(amb: Ambiente) -> None:
+def test_fora_da_janela_espera_sem_pedir_a_vez(amb: Ambiente) -> None:
     peca = amb.peca()
     amb.relogio.andar(13 * HORA)  # meio-dia
     amb.avancar(peca)
-    assert amb.porteiro.comandos == []
+    assert amb.porteiro.pedidos == []
     assert amb.ponto(peca).acao == "esperar_local"
     amb.relogio.andar(11 * HORA)  # 23h do dia seguinte
     amb.avancar(peca)

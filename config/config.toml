@@ -124,11 +124,7 @@ num_ctx_alternativo = 32768   # ARQUITETURA §2.1, §5.12.4 e §7.2
 fracao_limite_contexto_ensaio = 0.75   # ARQUITETURA §2.1, §5.12.4 e §7.2
 divisor_caracteres_por_token = 2.7   # medido no brief 039, com o gemma4:26b-mlx (conclusão de 2026-12-24)
 fracao_maxima_contexto_lido = 0.95   # brief 042, G1: tokens lidos a partir daqui, "fora do formato"
-porteiro_intervalo_segundos = 60   # ARQUITETURA §2.1, §5.12.4 e §7.2
-porteiro_espera_maxima_minutos = 15   # ARQUITETURA §2.1, §5.12.4 e §7.2
-porteiro_python = "/opt/homebrew/bin/python3"   # brief 030: comando completo do porteiro (INTEGRACAO.md §4.1)
-porteiro_caminho = "/Users/sidarta48/github/porteiro_local/bin/porteiro"   # brief 030, conferido em 2026-11-28
-porteiro_tempo_limite_segundos = 30   # brief 030: passou disso, vale como resposta 3
+porteiro_espera_maxima_minutos = 15   # brief 045: a espera na fila do porteiro; ARQUITETURA §7.2
 fracao_pecas_risco_baixo = 0.2           # 2 das 10 manifestações
 
 [janela_local]

@@ -45,7 +45,7 @@ from testes.test_fichas import (
     resposta_manifestacao,
     texto,
 )
-from testes.test_modelo_local import tags_do_config
+from testes.test_modelo_local import Porteiro, tags_do_config
 
 INICIAL = "peticao_inicial_jec"
 EMB = "embargos_declaracao"
@@ -464,7 +464,7 @@ def test_local_envia_com_o_num_ctx_e_grava_o_resultado(amb: Ambiente) -> None:
         s.config,
         s.arquivos,
         s.registro,
-        executar=lambda c: json.dumps({"codigo_de_saida": 0}),
+        abrir_vez=Porteiro(),
         enviar=enviar,
         relogio=s.relogio,
         tags=tags_do_config(s.config),

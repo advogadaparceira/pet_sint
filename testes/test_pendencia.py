@@ -243,8 +243,9 @@ def test_repetido_feito_a_partir_do_aprovado(mesa: Mesa) -> None:
     mesa.peticao("B03", ("C14", "Valor três."), pais={1: "C14_b01_B02_1"})
     mesa.peticao("B04", ("C14", "Valor quatro."))
     mesa.decidir("C14_b01_B01_1", "aprovo")
-    assert mesa.situacao("B02") == (False, "Já validado na B01")
-    assert mesa.situacao("B03") == (False, "Já validado na B01")
+    # Brief 045, parte h: o responsável não leu este texto, só o modelo dele.
+    assert mesa.situacao("B02") == (False, "Adaptado do modelo aprovado na B01")
+    assert mesa.situacao("B03") == (False, "Adaptado do modelo aprovado na B01")
     assert mesa.situacao("B04") == (False, "Repetido: modelo já aprovado na B01")
 
 
