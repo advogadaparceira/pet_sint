@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 053 · Revisão independente das petições dos lotes pela API: comando `python -m revisao_lotes`, fora da fábrica e do congelamento; espera o responsável rodar até 26/12/2026 · concluído · ver o relatório do 053 · 2026-12-25
 - 028 · Textos de lei conferidos na fonte oficial: 54 conferem, 2 corrigidos, marca "a conferir" retirada (Fase 12, preparação) · concluído · — · 2026-11-28
 - 027 · Correções antes do ensaio: trava dos comandos, preparação repetível, janela de 24 horas e as correções aprovadas da auditoria do Fable (Fase 12, preparação) · concluído · 83bd8d3 · 2026-11-28
 - 026 · Testes independentes dos valores do config.toml (testes/apoio_config.py) e conferência da máquina no config.toml: etiqueta, digest e janela de 24 horas (Fase 12, preparação) · concluído · 95ae4d1 · 2026-11-23

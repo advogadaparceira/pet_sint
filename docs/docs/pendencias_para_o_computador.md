@@ -46,6 +46,18 @@ porteiro status
 
 Se a medição disser `O porteiro não deu a vez`, outro projeto está usando um modelo: ela não espera na fila. Rode de novo mais tarde.
 
+### Revisão das petições dos lotes pela API (brief 053)
+
+Só para o responsável. **Gasta API, até US$ 75.** Tem de começar antes de 26/12/2026, às 19h, horário de Brasília.
+
+```
+cd ~/github/pet_sint_043
+echo ${ANTHROPIC_API_KEY:0:7}
+caffeinate -i uv run python -m revisao_lotes
+```
+
+A segunda linha tem de mostrar `sk-ant-`. Para parar, Control + C. Para continuar, a última linha de novo. O resultado fica em `~/github/pet_sint_lotes/revisao_api/relatorio.md`.
+
 ## Valores do `config/config.toml`
 
 | Ponto | Provisório em uso | Brief |

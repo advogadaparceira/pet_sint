@@ -30,7 +30,7 @@ A descrição da stack fica na ARQUITETURA.
 - O ambiente é do `uv`, travado no `uv.lock` (brief 030): `uv sync` recria o `.venv` inteiro. `scripts/verificar.sh` acha as ferramentas no `.venv`, no caminho de busca ou por `uv run`.
 - Não há banco de dados. O estado são os arquivos JSON e Markdown de `saida/`. Todo arquivo é gravado primeiro num temporário e depois renomeado. Nada em `saida/` é sobrescrito nem apagado: refação gera arquivo novo.
 - Contratos de dados: Pydantic 2, todos em `fabrica/comum/formatos.py`, com `extra="forbid"` e modo estrito. Todo arquivo é validado ao gravar e ao ler. Valores em dinheiro em centavos, inteiros; datas ano-mês-dia.
-- Só três arquivos falam com o mundo de fora: `fabrica/comum/api_claude.py` (API da Claude), `fabrica/comum/modelo_local.py` (Ollama) e `fabrica/comum/arquivos.py` (disco). Os três são montados em `fabrica/__main__.py` e entregues aos módulos por parâmetro; nenhum outro módulo instancia cliente externo nem abre arquivo de `saida/` diretamente. O quarto é `fabrica/comum/porteiro_cliente.py`, cópia sem edição do arquivo do porteiro, usado só por `modelo_local.py`; para mudá-lo, muda-se a origem e copia-se de novo.
+- Só três arquivos falam com o mundo de fora: `fabrica/comum/api_claude.py` (API da Claude), `fabrica/comum/modelo_local.py` (Ollama) e `fabrica/comum/arquivos.py` (disco). Os três são montados em `fabrica/__main__.py` e entregues aos módulos por parâmetro; nenhum outro módulo instancia cliente externo nem abre arquivo de `saida/` diretamente. O quarto é `fabrica/comum/porteiro_cliente.py`, cópia sem edição do arquivo do porteiro, usado só por `modelo_local.py`; para mudá-lo, muda-se a origem e copia-se de novo. Exceção, por decisão do responsável de 25/12/2026: `revisao_lotes/api.py`, que revisa pela API as petições dos lotes (brief 053); só essa tarefa usa a API em lote.
 - Chamada à API da Claude: sempre em dois passos (gravar o pedido, coletar a resposta); saída estruturada só por `output_config.format`; nível de esforço e teto de saída da tabela do `config.toml` em toda chamada. Proibido: teto de tokens de raciocínio, uso forçado de ferramenta, parâmetros de amostragem, resposta pré-escrita do assistente e troca automática de modelo. Ver as armadilhas de `api_claude.py` em `docs/PLAN.md`.
 - Ollama: o executor e a fábrica nunca iniciam, param nem reiniciam o Ollama; só tiram da memória o próprio modelo, pelo arquivo do porteiro, depois de devolver a vez e quando o porteiro manda. Todo uso do modelo local acontece com a vez do porteiro, pedida por `ModeloLocal.vez()`, uma vez por lote. `num_ctx` sempre explícito.
 - Rede: a fábrica não abre porta, salvo a página de revisão, só em 127.0.0.1 e só enquanto o comando `revisar`, com ou sem argumento, está aberto (`--terminal` e `--resumo` não abrem a página). Só faz conexões de saída para a API da Claude e para `127.0.0.1:11434`.
@@ -79,7 +79,7 @@ A descrição da stack fica na ARQUITETURA.
 
 ## 6. Testes e gate
 
-- O gate completo é `scripts/verificar.sh`: `ruff check`, `ruff format --check`, `mypy fabrica`, `pytest testes`.
+- O gate completo é `scripts/verificar.sh`: `ruff check`, `ruff format --check`, `mypy fabrica revisao_lotes`, `pytest testes`.
 - O executor roda o gate dentro do script de entrega; pode rodá-lo antes, à vontade.
 - Havendo teste de aceite no brief, o teste é escrito antes do código.
 - Sem saída de comando colada no relatório, não se escreve que algo passou.
