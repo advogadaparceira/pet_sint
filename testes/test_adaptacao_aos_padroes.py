@@ -263,7 +263,7 @@ def test_verificar_acha_as_ferramentas_no_venv(tmp_path: Path) -> None:
     assert log.read_text("utf-8").splitlines() == [
         "ruff check",
         "ruff format --check",
-        "mypy fabrica",
+        "mypy fabrica revisao_lotes",
         "pytest testes",
     ]
     # Sem .venv, sem a ferramenta no caminho e sem uv: para e manda rodar `uv sync`.

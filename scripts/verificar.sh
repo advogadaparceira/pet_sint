@@ -31,7 +31,7 @@ echo "== ruff check"
 $RUFF check
 echo "== ruff format --check"
 $RUFF format --check
-echo "== mypy fabrica"
-$MYPY fabrica
+echo "== mypy fabrica revisao_lotes"
+$MYPY fabrica revisao_lotes
 echo "== pytest testes"
 $PYTEST testes
