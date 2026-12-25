@@ -34,6 +34,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | O quê | Brief | Situação |
 |---|---|---|
+| Conferência das normas no texto oficial, sem IA | 047 | Programa pronto em 2026-12-25 (`scripts/conferir_normas.py`), testado só com páginas falsas; espera o responsável rodar. Comandos em `docs/docs/pendencias_para_o_computador.md` |
 | Revisão das petições dos lotes pela API, até US$ 75 | 053 | Programa pronto em 2026-12-25 (`revisao_lotes/`), sem prova com a API; espera o responsável rodar antes de 26/12/2026, 19h. Relatório em `docs/docs/doc_053_revisao_dos_lotes_pela_api_2026-12-25.md` |
 | Medição do `gemma4:26b-mlx` no conferente local | 039 | Medido em 2026-12-24; a conclusão de viabilidade, da mesma data, aprova a troca |
 | O modelo local entra na fila do porteiro, e dois acertos da página | 045 | Executado em 2026-12-24, no ramo `correcoes-antes-do-ensaio`; relatório em `docs/docs/doc_045_modelo_local_na_fila_do_porteiro_2026-12-24.md` |

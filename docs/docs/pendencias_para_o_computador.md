@@ -58,6 +58,26 @@ caffeinate -i uv run python -m revisao_lotes
 
 A segunda linha tem de mostrar `sk-ant-`. Para parar, Control + C. Para continuar, a última linha de novo. O resultado fica em `~/github/pet_sint_lotes/revisao_api/relatorio.md`.
 
+### Conferência das normas no texto oficial (brief 047)
+
+Só para o responsável. Não gasta API nem usa o modelo local; só abre páginas oficiais, uma a cada 3 segundos.
+
+1. A tabela da fábrica:
+
+```
+cd ~/github/pet_sint_043
+uv run python scripts/conferir_normas.py --tabela
+```
+
+2. As petições dos lotes, com as súmulas e os temas do claw_precedentes:
+
+```
+cd ~/github/pet_sint_043
+uv run python scripts/conferir_normas.py --lotes ~/github/pet_sint_lotes --precedentes "$(ls ~/github/claw_precedentes/dados/exportacoes/canonico_*.jsonl | tail -1)"
+```
+
+A última linha de cada um diz onde está o relatório. "Não provada" não quer dizer errada: o programa não conseguiu conferir.
+
 ## Valores do `config/config.toml`
 
 | Ponto | Provisório em uso | Brief |
