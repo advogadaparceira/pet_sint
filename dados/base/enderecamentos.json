@@ -3,8 +3,8 @@
   "origem": "decisão do responsável de 24/12/2026 (brief 043)",
   "codigo": "C01",
   "formulas": {
-    "peticao_inicial_jec": "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
-    "embargos_declaracao": "AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
-    "manifestacao_ar_negativo": "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]"
+    "peticao_inicial_jec": "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
+    "embargos_declaracao": "AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
+    "manifestacao_ar_negativo": "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]"
   }
 }

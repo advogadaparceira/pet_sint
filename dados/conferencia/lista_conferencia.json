@@ -130,7 +130,7 @@
     },
     {
       "item": "competencia_enderecamento",
-      "pergunta": "O juízo está certo, inclusive pela alçada? As lacunas ___ e [CIDADE/UF] do endereçamento são campos a preencher e não são erro.",
+      "pergunta": "O juízo está certo, inclusive pela alçada? Os campos [Nº] e [CIDADE/UF] do endereçamento são campos a preencher e não são erro.",
       "quem": [
         "haiku",
         "opus"

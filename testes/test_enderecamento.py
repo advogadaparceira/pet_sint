@@ -14,9 +14,10 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import atualizacao, base, elementos, enderecamento, revisao_trechos
+from fabrica import atualizacao, base, elementos, enderecamento, pendencia, revisao_trechos
 from fabrica.comum import arquivos as modulo_arquivos
 from fabrica.comum.formatos import EventoExemplo, ResultadoProgramaBase
+from fabrica.conferencia import regras
 from testes.test_atualizacao import _copia, _decidir, _formulario, _fotografia, _versoes
 from testes.test_base import (
     ATUALIZACAO_PADRAO,
@@ -29,8 +30,8 @@ from testes.test_base import (
     texto,
 )
 
-JUIZADO = "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]"
-VARA = "AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]"
+JUIZADO = "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]"
+VARA = "AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]"
 FORMULAS = {
     "peticao_inicial_jec": JUIZADO,
     "embargos_declaracao": VARA,
@@ -111,6 +112,7 @@ def test_formula_vai_nos_pedidos(amb: Ambiente, caso: str) -> None:
     for estrutura in (redacao, conferir):
         assert formula in estrutura.split("\n")
         assert ({JUIZADO, VARA} - {formula}).pop() not in estrutura
+    assert "- [Nº]" in redacao  # brief 049
     assert "- [CIDADE/UF]" in redacao and "- [COMARCA/UF]" in redacao
     pasta = amb.raiz / "instrucoes"
     assert "fórmula fixa do endereçamento" in (pasta / "base_redacao.md").read_text("utf-8")
@@ -127,7 +129,15 @@ def test_dados_do_enderecamento(amb: Ambiente) -> None:
 
 
 @pytest.mark.parametrize(
-    ("caso", "endereco"), [("B01", ANTIGO), ("B01", VARA), ("B17", VARA), ("B11", JUIZADO)]
+    ("caso", "endereco"),
+    [
+        ("B01", ANTIGO),
+        ("B01", VARA),
+        ("B17", VARA),
+        ("B11", JUIZADO),
+        ("B01", JUIZADO.replace("[Nº]", "___")),  # brief 049: a fórmula antiga
+        ("B11", VARA.replace("[Nº]", "___")),
+    ],
 )
 def test_enderecamento_diferente_reprova(amb: Ambiente, caso: str, endereco: str) -> None:
     amb.api.redacoes.append(texto(resposta_redacao(peticao=_peticao(caso, endereco))))
@@ -142,7 +152,7 @@ def test_enderecamento_diferente_reprova(amb: Ambiente, caso: str, endereco: str
 
 
 def test_so_espacos_repetidos_nao_contam(amb: Ambiente) -> None:
-    com_espacos = JUIZADO.replace("DO ___ ", "DO  ___\n")
+    com_espacos = JUIZADO.replace("DO [Nº] ", "DO  [Nº]\n")
     amb.api.redacoes.append(texto(resposta_redacao(peticao=_peticao("B01", com_espacos))))
     amb.rodar(["B01"])
     assert amb.desfecho("B01").versao == 1
@@ -347,3 +357,54 @@ def test_comando_interrompido_termina_depois(amb: Ambiente, tmp_path: Path) -> N
         assert _fotografia(outra) == esperada, f"queda na gravação {n} de {total}"
         assert re.search(r"aprovo", _formulario(outra, "B01"))
         assert enderecamento.trocar(outra.servicos).peticoes == []
+
+
+# Brief 049: a lacuna `___` do número do juízo passa a ser o campo `[Nº]` ----------
+
+
+def test_nenhuma_formula_do_enderecamento_com_lacuna() -> None:
+    raiz = Path(__file__).resolve().parent.parent
+    for pasta in ("fabrica", "dados", "instrucoes"):
+        for caminho in (raiz / pasta).rglob("*"):
+            if caminho.suffix in (".py", ".json", ".md", ".html", ".toml"):
+                lido = caminho.read_text("utf-8")
+                assert not re.search(r"JU[ÍI]ZO D[OA] _+|lacunas? `?_+", lido), caminho
+    assert set(regras.FORMULAS_DO_RITO.values()) == {JUIZADO, VARA}
+
+
+def test_formula_antiga_ganha_o_campo_e_nada_volta_a_revisar(
+    amb: Ambiente, capsys: pytest.CaptureFixture[str]
+) -> None:
+    antigas = {c: FORMULAS[t].replace("[Nº]", "___") for c, t in DO_CASO.items()}
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(enderecamento, "fora_da_formula", lambda *a, **k: [])
+        for caso, antiga in antigas.items():
+            amb.api.redacoes.append(texto(resposta_redacao(peticao=_peticao(caso, antiga))))
+            amb.rodar([caso])
+    # A B01 inteira e o endereçamento da B11, aprovados e aplicados.
+    _decidir(amb, "B01", {n: ("aprovo", "", "") for n in range(1, 10)})
+    _decidir(amb, "B11", {1: ("aprovo", "", "")})
+    assert _aplicar(amb) == 0
+
+    def a_revisar() -> set[tuple[str, int]]:
+        lidas = pendencia.situacoes(amb.arquivos)
+        return {(caso, n) for (_, caso, n), s in lidas.items() if s.pendente}
+
+    antes = a_revisar()
+    assert not any(caso == "B01" for caso, _ in antes) and ("B11", 1) not in antes
+    enviados = len(amb.api.enviados)
+    assert _trocar(amb) == 0
+    assert len(amb.api.enviados) == enviados
+    for caso, antiga in antigas.items():
+        atual = atualizacao.versao_atual(amb.arquivos, RODADA, caso).marcada
+        assert FORMULAS[DO_CASO[caso]] in atual and "___" not in atual
+        aprovada = (amb.pasta() / "aprovadas" / f"{caso}.md").read_text("utf-8")
+        assert antiga in aprovada  # a que foi aprovada não muda
+    for caso in ("B01", "B11"):
+        assert elementos.Banco(amb.arquivos).historico(_c01(amb, caso)).aprovado, caso
+    assert a_revisar() <= antes
+    depois = _tudo(amb)
+    capsys.readouterr()
+    assert _trocar(amb) == 0
+    assert "nada a trocar" in capsys.readouterr().out
+    assert _tudo(amb) == depois

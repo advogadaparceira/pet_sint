@@ -431,7 +431,7 @@ def test_frases_novas_das_instrucoes_e_das_perguntas() -> None:
     lista = json.loads((RAIZ / "dados/conferencia/lista_conferencia.json").read_text("utf-8"))
     perguntas = {i["item"]: i["pergunta"] for i in lista["itens"]}
     assert perguntas["competencia_enderecamento"] == (
-        "O juízo está certo, inclusive pela alçada? As lacunas ___ e [CIDADE/UF] do "
+        "O juízo está certo, inclusive pela alçada? Os campos [Nº] e [CIDADE/UF] do "
         "endereçamento são campos a preencher e não são erro."
     )
     assert perguntas["coerencia"] == (

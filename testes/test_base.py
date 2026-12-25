@@ -52,7 +52,7 @@ FATOS = (
 )
 PETICAO_OK = (
     "## Endereçamento\n\n<!-- elemento: C01 -->\n"
-    "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
+    "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
     "## Qualificação das Partes\n\n<!-- elemento: C03 -->\n"
     "[NOME DA PARTE AUTORA], [QUALIFICAÇÃO DA PARTE AUTORA], contra [NOME DA PARTE RÉ].\n\n"
     "<!-- elemento: C04 -->\nPor seu advogado, procuração anexa.\n\n"
@@ -66,7 +66,7 @@ PETICAO_OK = (
 )
 PETICAO_EMBARGOS = (
     "## Endereçamento\n\n<!-- elemento: C01 -->\n"
-    "AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
+    "AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
     "## Identificação do Processo e das Partes\n\n<!-- elemento: C02 -->\n"
     "Processo [NÚMERO DO PROCESSO].\n\n<!-- elemento: C03 -->\n"
     "[NOME DA PARTE AUTORA], já qualificada.\n\n<!-- elemento: C04 -->\n"
@@ -80,7 +80,7 @@ PETICAO_EMBARGOS = (
 )
 PETICAO_AR = (
     "## Endereçamento\n\n<!-- elemento: C01 -->\n"
-    "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
+    "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]\n\n"
     "## Identificação do Processo e das Partes\n\n<!-- elemento: C02 -->\n"
     "Processo [NÚMERO DO PROCESSO].\n\n<!-- elemento: C03 -->\n"
     "[NOME DA PARTE AUTORA], já qualificada.\n\n<!-- elemento: C04 -->\n"
@@ -746,7 +746,8 @@ def test_casos_base_validos() -> None:
 
 def test_campos_padrao_validos() -> None:
     lidos = base.ler_campos(Arquivos(RAIZ))
-    assert "[NOME DA PARTE AUTORA]" in lidos.campos and len(lidos.campos) == 16
+    assert "[NOME DA PARTE AUTORA]" in lidos.campos and len(lidos.campos) == 17
+    assert "[Nº]" in lidos.campos  # brief 049
     assert lidos.prefixo_livre == ["[DATA DE ", "[NOVO ENDEREÇO DA PARTE RÉ]"]
 
 

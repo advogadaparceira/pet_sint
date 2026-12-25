@@ -62,8 +62,8 @@ DEFEITO_DOS_EMBARGOS = {
 # `dados/base/enderecamentos.json`, repetidas aqui porque a conferência não lê arquivo e
 # é usada também sobre as cópias com erro; um teste confere que são iguais.
 FORMULAS_DO_RITO = {
-    "juizado_especial_civel": "AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
-    "procedimento_comum": "AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
+    "juizado_especial_civel": "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
+    "procedimento_comum": "AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
 }
 BLOCO_ENDERECAMENTO = "enderecamento"
 BLOCO_FECHO = "fecho"

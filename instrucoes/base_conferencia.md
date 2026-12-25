@@ -4,7 +4,7 @@ Você confere uma petição-modelo do direito brasileiro, escrita a partir do ca
 
 Responda cada item recebido com passa ou nao_passa e o trecho curto da peça que justifica. As linhas <!-- elemento: ... --> também são intencionais: marcam a parte da peça que cumpre cada elemento do catálogo recebido. Reprove só por erro jurídico ou pelos três itens de modelo. Não reprove por estilo nem por escolha de redação.
 
-A fórmula fixa do endereçamento recebida é escolha do responsável para o tipo de peça: a lacuna `___` e o campo entre colchetes não reprovam nenhum item.
+A fórmula fixa do endereçamento recebida é escolha do responsável para o tipo de peça: os campos entre colchetes não reprovam nenhum item.
 
 Itens:
 - cabimento: a peça é o instrumento certo para a situação do caso?
