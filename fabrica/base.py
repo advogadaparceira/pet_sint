@@ -181,6 +181,7 @@ class _Contexto:
     servicos: Servicos
     api_ou_nada: ApiClaude | None  # None: só para a estimativa, que não envia nada
     tabela: TabelaNormas
+    normas: citacoes.Normas  # brief 047: a tabela com as formas de citar
     termos: TermosInequivocos
     campos: CamposPadrao
     enderecamentos: Enderecamentos  # brief 043
@@ -300,7 +301,7 @@ def _programa(
     regras_ = _regras(
         peticao,
         caso.tipo,
-        ctx.tabela,
+        ctx.normas,
         ctx.termos,
         ctx.enderecamentos,
         ctx.mapa_do_tipo(caso.tipo),
@@ -314,7 +315,7 @@ def _programa(
 def _regras(
     marcada: str,
     tipo: str,
-    tabela: TabelaNormas,
+    normas: citacoes.Normas,
     termos_: TermosInequivocos,
     enderecamentos: Enderecamentos,
     mapa_tipo: MapaTipo,
@@ -323,7 +324,7 @@ def _regras(
 ) -> ResultadoProgramaBase:
     peticao = elementos.sem_marcadores(marcada)
     divergencias = campos_fora(peticao)
-    conferidas = citacoes.conferir(peticao, tabela)
+    conferidas = normas.conferir(peticao)
     if conferidas.item.resposta == "nao_passa":
         divergencias += conferidas.item.divergencias
     termos = regras.termos_inequivocos(peticao, termos_)
@@ -359,7 +360,7 @@ def regras_do_programa(
     return _regras(
         marcada,
         tipo,
-        arquivos.ler_json(TABELA, TabelaNormas),
+        citacoes.normas(arquivos),
         arquivos.ler_json(TERMOS, TermosInequivocos),
         enderecamento.ler(arquivos),
         elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), tipo),
@@ -423,6 +424,7 @@ def _fichas(caso: CasoBase, ctx: _Contexto) -> str:
         ctx.mapa_do_tipo(caso.tipo),
         ctx.catalogo_elementos,
         variantes.todas(ctx.servicos.arquivos),  # brief 038
+        ctx.normas,  # brief 047
     )
 
 
@@ -466,6 +468,12 @@ def _retirados(ids: Sequence[str], ctx: _Contexto) -> set[str]:
     return {i for i in ids if (h := historicos.get(i)) is not None and h.retirado}
 
 
+def _com_norma_fora_da_lista(ids: Sequence[str], ctx: _Contexto) -> set[str]:
+    """Brief 047: os exemplos que não vão a pedido nenhum."""
+    lidos = [e for i in ids if (e := ctx.banco.exemplo(i)) is not None]
+    return {e.id for e in lidos if ctx.normas.bloqueadas(e.texto)}
+
+
 def _oferecidos(
     caso: CasoBase,
     versao: int,
@@ -499,7 +507,7 @@ def _oferecidos(
         else:
             anterior = _caminho_dos_oferecidos(caso, 1, _ultima_serie(caso, 1, ctx), ctx)
             ids = arquivos.ler_json(anterior, OferecidosBase).exemplos
-        fora = _retirados(ids, ctx)
+        fora = _retirados(ids, ctx) | _com_norma_fora_da_lista(ids, ctx)
         ids = [i for i in ids if i not in fora]
         arquivos.gravar_json(caminho, OferecidosBase(exemplos=ids))
     lidos = [ctx.banco.exemplo(i) for i in ids]
@@ -962,7 +970,8 @@ def _atualizar_banco(
     por_id = {e.id: e for e in oferecidos}
     citados: set[str] = set()
     for n, parte in enumerate(elementos.ler_marcadores(redigida.peticao), start=1):
-        if parte.codigo is None:
+        # Brief 047: petição conferida antes desta regra não leva ao banco norma fora da lista.
+        if parte.codigo is None or ctx.normas.bloqueadas(parte.texto):
             continue
         base_ = por_id.get(parte.base) if parte.base is not None else None
         if base_ is not None:
@@ -1258,6 +1267,7 @@ def _contexto(rodada: str, servicos: Servicos, estimativa: bool = False) -> _Con
         servicos=servicos,
         api_ou_nada=servicos.api_claude,
         tabela=arquivos.ler_json(TABELA, TabelaNormas),
+        normas=citacoes.normas(arquivos),
         termos=arquivos.ler_json(TERMOS, TermosInequivocos),
         campos=ler_campos(arquivos),
         enderecamentos=enderecamento.ler(arquivos),

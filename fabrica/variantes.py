@@ -41,6 +41,7 @@ from fabrica.comum.formatos import (
     VariantePedida,
     VariantesAprovadas,
 )
+from fabrica.conferencia import citacoes
 from fabrica.estado import Servicos
 
 __all__ = [
@@ -362,7 +363,9 @@ def _sem_variante(arquivos: Arquivos, rodada: str) -> list[ParteSemVariante]:
 
 def _partes_da_classificacao(p: ParteSemVariante, arquivos: Arquivos) -> dict[str, str]:
     catalogo = elementos.ler_catalogo_gravado(arquivos)
-    estrutura = elementos.ficha_do_elemento(p.bloco.codigo, catalogo).rstrip("\n")
+    estrutura = elementos.ficha_do_elemento(
+        p.bloco.codigo, catalogo, citacoes.normas(arquivos)
+    ).rstrip("\n")
     lista = todas(arquivos).get(p.bloco.codigo, [])
     return {
         "instrucoes": arquivos.ler_texto(INSTRUCAO_CLASSIFICAR),
@@ -565,6 +568,7 @@ def _partes_da_proposta(p: Proposta, servicos: Servicos) -> dict[str, str]:
         for e in banco.exemplos()
         if banco.codigo_de(e) == p.codigo
         and not ((h := historicos.get(e.id)) is not None and (h.reprovado or h.substituido))
+        and not banco.normas.bloqueadas(e.texto)  # brief 047
     ]
     vistos: set[str] = set()
     linhas = ["## Indicação do revisor", "", p.tipos or "(nenhuma)", ""]
@@ -576,7 +580,7 @@ def _partes_da_proposta(p: Proposta, servicos: Servicos) -> dict[str, str]:
         linhas += [f"### {e.id} ({e.tipo})", "", e.texto, ""]
     return {
         "instrucoes": arquivos.ler_texto(INSTRUCAO_PROPOR),
-        "estrutura": elementos.ficha_do_elemento(p.codigo, catalogo),
+        "estrutura": elementos.ficha_do_elemento(p.codigo, catalogo, banco.normas),
         "conteudo": "\n".join(linhas),
     }
 

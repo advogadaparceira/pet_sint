@@ -64,6 +64,7 @@ from fabrica.comum.formatos import (
     PeticaoRefeita,
     Resposta,
 )
+from fabrica.conferencia import citacoes
 from fabrica.conferencia.regras import MARCA
 from fabrica.estado import Servicos
 
@@ -1170,6 +1171,10 @@ def salvar_decisao(
         porque = texto_invalido(texto)
         if porque:
             raise ErroRevisao(f"{nome_campo}: {porque}")
+    # Brief 047: a correção com norma fora da lista não é gravada. O artigo sem o nome da
+    # lei passa aqui: há petição aprovada com esse caso.
+    if decisao == "reprovo" and (fora := citacoes.normas(arquivos).bloqueadas(versao)):
+        raise ErroRevisao(elementos.nao_gravei(fora[0]))
     linhas = texto_atual.split("\n")
     inicio = next(
         (
@@ -1397,6 +1402,10 @@ def _novidades(rodada: str, arquivos: Arquivos, banco: elementos.Banco) -> Novid
         ultima = ultimas.get((d.trecho, rodada, caso))
         aplicada = _DECISAO_DO_EVENTO.get(ultima.evento) if ultima is not None else None
         if d.decisao != aplicada:
+            fora = banco.normas.bloqueadas(d.versao) if d.decisao == "reprovo" else []
+            if fora:  # brief 047: escrita direto no formulário, ou antes desta regra
+                avisos.append(f"{caso}, trecho {d.numero}: {elementos.nao_gravei(fora[0])}")
+                continue
             novas.append((caso, d))
         elif d.decisao == "reprovo" and _texto_nao_aplicado(
             d, ultima, atualizacao.origens_da_peticao(arquivos, rodada, caso)
@@ -1514,7 +1523,12 @@ def _partes_da_classificacao(
 ) -> dict[str, str]:
     arquivos = servicos.arquivos
     catalogo = elementos.ler_catalogo_gravado(arquivos)
-    estrutura = elementos.ficha_do_elemento(reprovado.codigo, catalogo)
+    normas = citacoes.normas(arquivos)
+    estrutura = elementos.ficha_do_elemento(reprovado.codigo, catalogo, normas)
+    # Brief 047: o modelo com norma fora da lista não vai ao pedido.
+    aprovados = [
+        a for a in aprovados if a.codigo == reprovado.codigo and not normas.bloqueadas(a.texto)
+    ]
     if reprovado.variante:  # brief 038: as variantes do elemento e a do trecho
         lista = variantes.todas(arquivos).get(reprovado.codigo, [])
         estrutura = "\n".join(

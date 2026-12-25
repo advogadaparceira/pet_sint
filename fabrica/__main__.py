@@ -337,13 +337,16 @@ def comando_publicar(argumentos: Sequence[str], servicos: Servicos, ler_linha: L
     if opcoes is None or "--rodada" not in opcoes:
         print("uso: python -m fabrica publicar --rodada <rodada>", file=sys.stderr)
         return 2
+    recusadas: list[str] = []  # brief 047
     try:
-        gravadas = publicacao.publicar(opcoes["--rodada"], servicos)
+        gravadas = publicacao.publicar(opcoes["--rodada"], servicos, recusadas.append)
     except (publicacao.ErroPublicacao, ErroCongelamento) as erro:
         print(f"publicar recusado: {erro}", file=sys.stderr)
         return 1
     print(f"publicar: {len(gravadas)} peça(s) no pacote.")
-    return 0
+    for linha in recusadas:
+        print(linha, file=sys.stderr)
+    return 1 if recusadas else 0
 
 
 def comando_testar(argumentos: Sequence[str], servicos: Servicos, ler_linha: LerLinha) -> int:

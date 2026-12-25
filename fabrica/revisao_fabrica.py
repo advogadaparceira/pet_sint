@@ -48,6 +48,7 @@ from fabrica.comum.formatos import (
     ValidacoesRodada,
     ValidacoesTipo,
 )
+from fabrica.conferencia import citacoes
 from fabrica.estado import RefPeca, Servicos
 
 __all__ = [
@@ -83,7 +84,9 @@ def _modelos(tipo: str, mapa_tipo: MapaTipo, servicos: Servicos) -> dict[str, li
     aprovados = [
         e
         for e in revisao_trechos._aprovados_pelo_responsavel(banco)
-        if e.tipo == tipo and historicos[e.id].oferecido(limite)
+        if e.tipo == tipo
+        and historicos[e.id].oferecido(limite)
+        and not banco.normas.bloqueadas(e.texto)  # brief 047
     ]
     aprovados.sort(
         key=lambda e: (-historicos[e.id].usos_aceitos, historicos[e.id].erros_apontados, e.id)
@@ -147,7 +150,11 @@ def validacoes_em_markdown(peca: RefPeca, ficha: FichaQualquer, servicos: Servic
     linhas: list[str] = []
     nomes = {e.codigo: e.nome for e in elementos.ler_catalogo_gravado(arquivos).elementos}
     for codigo, ids in valem.modelos.items():
-        lidos = [e for id_ in ids if (e := banco.exemplo(id_)) is not None]
+        lidos = [
+            e
+            for id_ in ids
+            if (e := banco.exemplo(id_)) is not None and not banco.normas.bloqueadas(e.texto)
+        ]
         # A ordem do banco: primeiro os da mesma matéria da ficha.
         lidos.sort(key=lambda e: e.materia != ficha.casa_matriz.materia)
         if lidos:
@@ -727,6 +734,7 @@ def novidades_da_rodada(rodada: str, arquivos: Arquivos) -> revisao_trechos.Novi
     novas: list[tuple[str, revisao_trechos.DecisaoLida]] = []
     avisos: list[str] = []
     ultimas = _ultimas(arquivos)
+    normas = citacoes.normas(arquivos)
     for caminho in caminhos:
         caso = peticao_do_formulario(caminho.name)
         if respondida(ler_peticao(caso, arquivos), arquivos):
@@ -738,6 +746,10 @@ def novidades_da_rodada(rodada: str, arquivos: Arquivos) -> revisao_trechos.Novi
         for d in lidas:
             ultima = ultimas.get(d.trecho)
             if d.decisao != _aplicada(ultima):
+                fora = normas.bloqueadas(d.versao) if d.decisao == "reprovo" else []
+                if fora:  # brief 047: escrita direto no formulário, ou antes desta regra
+                    avisos.append(f"{caso}, trecho {d.numero}: {elementos.nao_gravei(fora[0])}")
+                    continue
                 novas.append((caso, d))
             elif d.decisao == "reprovo" and ultima and _texto_mudou(d, ultima, arquivos):
                 if especie_do_trecho(d.trecho) != "bloco":  # só a resposta o usa

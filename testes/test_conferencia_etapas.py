@@ -283,7 +283,7 @@ def test_programas_grava_os_itens_de_cada_tipo(amb: Ambiente) -> None:
         assert respostas["estrutura"] == "passa" and respostas["marca"] == "passa"
 
 
-def test_programas_pega_o_que_falha_e_a_citacao_nao_resolvida_vira_alerta(amb: Ambiente) -> None:
+def test_programas_pega_o_que_falha_e_a_citacao_nao_resolvida(amb: Ambiente) -> None:
     r = ref(INICIAL, versao=2)
     extra = (
         "Conforme o art. 5º, cabe a indenização. Nos termos do art. 14 do CDC. "
@@ -295,7 +295,7 @@ def test_programas_pega_o_que_falha_e_a_citacao_nao_resolvida_vira_alerta(amb: A
     respostas = {i.item: i.resposta for i in resultado.itens}
     assert respostas["termos_inequivocos"] == "nao_passa"
     assert respostas["dado_real"] == "nao_passa"
-    assert respostas["citacao_fora_da_tabela"] == "passa"
+    assert respostas["citacao_fora_da_tabela"] == "nao_passa"  # brief 047
     assert [n.trecho for n in resultado.citacoes_nao_resolvidas] == ["art. 5º"]
     assert any(a.item == "citacao_fora_da_tabela" for a in resultado.alertas)
     assert [(c.diploma, c.artigo) for c in resultado.citacoes_resolvidas] == [("cdc", "14")]

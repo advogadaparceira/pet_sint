@@ -15,6 +15,7 @@ import pytest
 from fabrica import __main__ as principal
 from fabrica import atualizacao, elementos, revisao_trechos, sugestao_elemento
 from fabrica.comum.formatos import CatalogoElementos, EventoSugestao, Pedido, Rodadas
+from fabrica.conferencia import citacoes
 from testes.test_api_claude import erro_rede
 from testes.test_arquivos import rodada
 from testes.test_base import (
@@ -203,7 +204,9 @@ def test_nada_vale_antes_da_aprovacao(amb: Ambiente) -> None:
     mapa_ar = _mapa_ar(amb)
     assert LIVRE not in elementos.codigos_dos_blocos(mapa_ar)
     catalogo = elementos.ler_catalogo_gravado(amb.arquivos)
-    assert f"### {LIVRE} — " not in elementos.fichas_em_markdown(mapa_ar, catalogo)
+    assert f"### {LIVRE} — " not in elementos.fichas_em_markdown(
+        mapa_ar, catalogo, {}, citacoes.normas(amb.arquivos)
+    )
     banco = elementos.Banco(amb.arquivos)
     assert LIVRE not in banco.escolher(AR, "x", mapa_ar, amb.numeros)
     marcada = PETICAO_AR.replace("elemento: sem_codigo", f"elemento: {LIVRE}")
@@ -263,7 +266,7 @@ def test_aprovar_elemento_novo_entra_nas_fichas_e_no_banco(amb: Ambiente) -> Non
     assert novo.elemento.nome == FICHA_SUGERIDA["nome"] and novo.elemento.familia == "K"
     catalogo = elementos.ler_catalogo_gravado(amb.arquivos)
     assert f"### K30 — {FICHA_SUGERIDA['nome']}" in elementos.fichas_em_markdown(
-        _mapa_ar(amb), catalogo
+        _mapa_ar(amb), catalogo, {}, citacoes.normas(amb.arquivos)
     )
     assert [
         e.id

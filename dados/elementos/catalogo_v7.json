@@ -2373,10 +2373,10 @@
       "peso": "MEDIO",
       "funcao": "Suspender o ato coator",
       "onde_aparece": "Mandado de segurança",
-      "fundamento": "Lei 12.016/2009, art. 7º, III; CTN, art. 170-A; Súmula 212 do STJ; restrições gerais à liminar contra o poder público: Lei 8.437/1992, art. 1º, Lei 9.494/1997, art. 1º (declarado constitucional na ADC 4), e CPC, art. 1.059 [conferir o alcance delas depois da ADI 4296]",
+      "fundamento": "Lei 12.016/2009, art. 7º, III; CTN, art. 170-A; restrições gerais à liminar contra o poder público: Lei 8.437/1992, art. 1º, Lei 9.494/1997, art. 1º (declarado constitucional na ADC 4), e CPC, art. 1.059 [conferir o alcance delas depois da ADI 4296]",
       "subelementos": "Fundamento relevante; risco de ineficácia; limites à liminar contra o poder público",
       "consequencia": "Indeferimento da liminar; o processo segue",
-      "erros_comuns": "Fundar a vedação no art. 7º, § 2º, da Lei 12.016/2009, que o STF declarou inconstitucional (ADI 4296, 2021); pedir compensação tributária por liminar, que continua barrada pelo CTN, art. 170-A, e pela Súmula 212 do STJ",
+      "erros_comuns": "Fundar a vedação no art. 7º, § 2º, da Lei 12.016/2009, que o STF declarou inconstitucional (ADI 4296, 2021); pedir compensação tributária por liminar sem enfrentar o CTN, art. 170-A, que veda a compensação de tributo discutido em juízo antes do trânsito em julgado",
       "ordem_tipica": "Tópico próprio",
       "fontes": "GDPK",
       "conferir": true

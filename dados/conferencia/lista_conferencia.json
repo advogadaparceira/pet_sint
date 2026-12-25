@@ -15,7 +15,7 @@
     },
     {
       "item": "citacao_fora_da_tabela",
-      "pergunta": "Toda citação resolvida está na tabela? (a citação não resolvida vira alerta e pergunta ao checklist e não reprova sozinha)",
+      "pergunta": "Toda norma citada está na tabela, com artigo, parágrafo, inciso e lei identificados? (o que não se confirma reprova)",
       "quem": [
         "programa"
       ],

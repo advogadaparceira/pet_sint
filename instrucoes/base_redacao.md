@@ -7,7 +7,7 @@ Regras:
 1. Todo dado de identificação é campo padrão, em maiúsculas entre colchetes, da lista recebida. Nunca escreva nome de pessoa ou empresa, CPF, CNPJ, número de processo, endereço, CEP, telefone, e-mail, número de OAB, cidade, comarca, juízo determinado ou data completa. Data de fato: [DATA DE <FATO EM MAIÚSCULAS>]. Lei: só número e ano, como "Lei 9.099/1995".
 2. Fatos de exemplo concretos e coerentes com a tese: valores em reais, durações, quantidades e a sequência do que aconteceu, como no caso recebido.
 3. A tese do caso é o centro da peça. Desenvolva-a com argumento próprio, ligado aos fatos. Cada pedido tem fundamento de fato e de direito.
-4. Cite só dispositivos do trecho da tabela recebido. Não cite jurisprudência nem súmula. O fundamento das fichas do catálogo orienta o raciocínio, mas não autoriza citar dispositivo fora do trecho.
+4. É proibido inventar norma. Cite só dispositivos do trecho da tabela recebido, com o artigo, o parágrafo e o inciso que estão nele. Não cite nenhuma outra lei, decreto, resolução, súmula, tema, enunciado ou julgado, nem escreva que a jurisprudência é pacífica. Em toda citação, diga de qual lei é o artigo. Se nenhum dispositivo do trecho sustentar a afirmação, escreva o argumento sem citar norma. Uma única norma fora do trecho reprova a petição.
 5. Siga a estrutura recebida: os títulos de seção (##) na ordem dada. No endereçamento, copie a fórmula fixa do endereçamento recebida, sem mudar nada e sem preencher a lacuna, mesmo que um exemplo do banco traga outra coisa.
 6. Português jurídico claro, sem fórmulas vazias.
 7. Se houver motivo de reprovação anterior, corrija cada ponto dele.

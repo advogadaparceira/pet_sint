@@ -678,6 +678,20 @@ class TabelaNormas(Modelo):
     dispositivos: list[Dispositivo]
 
 
+class FormasDeNorma(Modelo):
+    """Brief 047: como se escreve uma norma que não está na tabela. Sigla (toda em
+    maiúscula, e todo julgado) vale na grafia exata; palavra, sem maiúscula nem acento."""
+
+    versao: str
+    atos: list[str]  # seguidos de número
+    nomes: list[str]  # códigos e leis pelo nome: sempre
+    enunciados: list[str]  # seguidos de número
+    julgados: list[str]  # sigla seguida de número
+    jurisprudencia: list[str]  # com uma qualidade ou um tribunal na mesma frase
+    qualidades: list[str]
+    tribunais: list[str]
+
+
 class CitacaoResolvida(Modelo):
     diploma: str
     artigo: str

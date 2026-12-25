@@ -5,7 +5,7 @@ Você vai escrever uma peça processual brasileira fictícia. Junto com esta ins
 ## Como escrever
 
 - Siga os blocos da estrutura na ordem em que aparecem. Comece cada bloco com o seu título como título de segundo nível do Markdown, exatamente assim: `## <título do bloco>`. Os blocos opcionais só entram quando a ficha pede o que eles tratam.
-- Cite só dispositivos que estão no trecho da tabela, com o texto que a tabela traz. Nunca cite artigo, súmula ou lei fora do trecho recebido.
+- É proibido inventar norma. Cite só dispositivos que estão no trecho da tabela, com o texto que a tabela traz, e com o artigo, o parágrafo e o inciso que estão nele. Não cite nenhuma outra lei, decreto, resolução, súmula, tema, enunciado ou julgado, nem escreva que a jurisprudência é pacífica. Em toda citação, diga de qual lei é o artigo. Se nenhum dispositivo do trecho sustentar a afirmação, escreva o argumento sem citar norma. Uma única norma fora do trecho reprova a peça.
 - Não invente fato fora da ficha. Use as datas, os documentos, os identificadores SINT- e as peças anteriores como estão na ficha.
 - Não calcule valor novo. Escreva só os valores de `valores[]` da ficha, em algarismos e, se quiser, também por extenso.
 - Não use nome de pessoa ou de empresa além dos marcadores da ficha, como "Nome e Sobrenome da Parte Autora", "Razão Social da Parte Ré", "Nome e Sobrenome do Advogado" e "OAB/UF nº 000.000".

@@ -46,6 +46,7 @@ from fabrica.comum.formatos import (
     Ficha,
     FichaInicial,
     FichaQualquer,
+    FormasDeNorma,
     Gabarito,
     ListaConferencia,
     ListasFicticias,
@@ -94,6 +95,7 @@ class Material:
     ficha: FichaQualquer
     montada: EstruturaMontada
     tabela: TabelaNormas
+    formas: FormasDeNorma  # brief 047
     trecho: Trecho
     termos: TermosInequivocos
     listas: ListasFicticias
@@ -428,7 +430,7 @@ def _citacao_fora_da_tabela(m: Material, rng: random.Random) -> Copia | None:
             if novo in artigos:
                 continue
             copia = _copia(m, "citacao_fora_da_tabela", inicio, fim, novo)
-            if citacoes.conferir(copia.texto, m.tabela).item.resposta == "nao_passa":
+            if citacoes.conferir(copia.texto, m.tabela, m.formas).item.resposta == "nao_passa":
                 return copia
     return None
 
@@ -525,7 +527,7 @@ def _funcao_trocada(m: Material, rng: random.Random) -> Copia | None:
                 (c.diploma, citacoes._artigo(c.artigo), citacoes._paragrafo(c.paragrafo))
                 for c in lidas
             }
-            passa = citacoes.conferir(copia.texto, m.tabela).item.resposta == "passa"
+            passa = citacoes.conferir(copia.texto, m.tabela, m.formas).item.resposta == "passa"
             if citacoes.chave(par) in chaves and passa:
                 return copia
     return None
@@ -639,6 +641,7 @@ def material(ref: RefPeca, servicos: Servicos) -> Material:
             f"{estruturas.PASTA}/{ref.tipo}_estrutura.json", EstruturaMontada
         ),
         tabela=tabela,
+        formas=arquivos.ler_json(citacoes.FORMAS, FormasDeNorma),
         trecho=estruturas.trecho_da_tabela(
             tabela,
             ref.tipo,  # type: ignore[arg-type]
@@ -1030,7 +1033,7 @@ def itens_de_programa_da_copia(
         texto, extracao, m.ficha, m.montada, perfil(m), m.termos, m.feriados, m.config, pedidos
     )
     por_item = {r.item: r for r in de_regras}
-    cit = citacoes.conferir(texto, m.tabela)
+    cit = citacoes.conferir(texto, m.tabela, m.formas)
     por_item["citacao_fora_da_tabela"] = cit.item
     if "dado_real" in m.catalogo.itens_conferencia:
         por_item["dado_real"] = regras.dado_real(

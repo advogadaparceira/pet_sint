@@ -27,6 +27,7 @@ from fabrica.comum.formatos import (
     Familia,
     Perfil,
 )
+from fabrica.conferencia import citacoes
 from testes.test_base import (
     MARCA,
     PETICAO_EMBARGOS,
@@ -57,6 +58,26 @@ def amb(tmp_path: Path) -> Ambiente:
 
 def _catalogo() -> CatalogoElementos:
     return elementos.ler_catalogo(REFERENCIA.read_text("utf-8"))
+
+
+def _com_a_correcao(catalogo: CatalogoElementos) -> CatalogoElementos:
+    """Brief 047: a única diferença aceita entre o documento de referência e o catálogo é a
+    da I08, que tratava como válida a Súmula 212 do STJ, cancelada."""
+    i08 = next(e for e in catalogo.elementos if e.codigo == "I08")
+    antigo = "que continua barrada pelo CTN, art. 170-A, e pela Súmula 212 do STJ"
+    assert "Súmula 212 do STJ; " in i08.fundamento and f"por liminar, {antigo}" in i08.erros_comuns
+    certa = i08.model_copy(
+        update={
+            "fundamento": i08.fundamento.replace("Súmula 212 do STJ; ", ""),
+            "erros_comuns": i08.erros_comuns.replace(
+                f"por liminar, {antigo}",
+                "por liminar sem enfrentar o CTN, art. 170-A, que veda a compensação de tributo "
+                "discutido em juízo antes do trânsito em julgado",
+            ),
+        }
+    )
+    elementos_ = [certa if e.codigo == "I08" else e for e in catalogo.elementos]
+    return catalogo.model_copy(update={"elementos": elementos_})
 
 
 def _mapa(tipo: str) -> Any:
@@ -114,7 +135,7 @@ def test_importacao_do_catalogo() -> None:
     gravado = CatalogoElementos.model_validate_json(
         (RAIZ / "dados/elementos/catalogo_v7.json").read_text("utf-8")
     )
-    assert gravado == catalogo
+    assert gravado == _com_a_correcao(catalogo)
 
 
 def test_importacao_recusa_catalogo_incompleto(tmp_path: Path) -> None:
@@ -155,7 +176,9 @@ def test_comando_elementos_importa(amb: Ambiente) -> None:
     completo = [*importar, "--data", "2026-12-24", "--dono", "Responsável"]
     assert principal.executar(completo, amb.servicos) == 0
     importado = CatalogoElementos.model_validate_json(caminho.read_text("utf-8"))
-    assert importado == gravado.model_copy(update={"data": DATA, "dono": "Responsável"})
+    assert _com_a_correcao(importado) == gravado.model_copy(
+        update={"data": DATA, "dono": "Responsável"}
+    )
     assert principal.executar(["elementos"], amb.servicos) == 2
 
 
@@ -199,7 +222,7 @@ def test_mapa_valido() -> None:
 @pytest.mark.parametrize("tipo", TIPOS)
 def test_fichas_em_markdown_do_tipo(tipo: str) -> None:
     mapa = _mapa(tipo)
-    texto_ = elementos.fichas_em_markdown(mapa, _catalogo())
+    texto_ = elementos.fichas_em_markdown(mapa, _catalogo(), {}, citacoes.normas(Arquivos(RAIZ)))
     assert texto_.startswith("## Elementos do catálogo (versão 7)")
     esperados = set(elementos.codigos_dos_blocos(mapa)) | set(mapa.peca_inteira)
     assert set(CODIGO.findall(texto_)) == esperados

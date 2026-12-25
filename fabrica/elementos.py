@@ -20,6 +20,7 @@ de revisão. A esteira das rodadas não o usa.
 from __future__ import annotations
 
 import datetime
+import functools
 import os
 import re
 import secrets
@@ -44,6 +45,7 @@ from fabrica.comum.formatos import (
     Rodadas,
     VarianteElemento,
 )
+from fabrica.conferencia import citacoes
 
 __all__ = [
     "Banco",
@@ -336,27 +338,31 @@ def _aceita_sem_codigo(mapa_tipo: MapaTipo) -> bool:
     return any(SEM_CODIGO in codigos for codigos in mapa_tipo.blocos.values())
 
 
-def _ficha_markdown(e: ElementoCatalogo) -> list[str]:
+def _ficha_markdown(e: ElementoCatalogo, normas: citacoes.Normas) -> list[str]:
+    """A ficha para os pedidos à IA. Brief 047: sem a linha "Fundamento" e sem as frases
+    com norma fora da tabela; a IA só recebe a norma que pode citar. A página de revisão
+    lê a ficha inteira, do catálogo."""
+    consequencia = normas.sem_as_de_fora(e.consequencia)
+    erros = normas.sem_as_de_fora(e.erros_comuns)
     return [
         f"### {e.codigo} — {e.nome}",
         "",
         f"- Nível: {e.nivel}; presença: {e.presenca}; peso: {e.peso}",
         f"- Função: {e.funcao}",
-        f"- Fundamento: {e.fundamento}",
         f"- Subelementos: {e.subelementos}",
-        f"- Consequência da falta ou do erro: {e.consequencia}",
-        f"- Erros comuns: {e.erros_comuns}",
+        *([f"- Consequência da falta ou do erro: {consequencia}"] if consequencia else []),
+        *([f"- Erros comuns: {erros}"] if erros else []),
         f"- Ordem típica: {e.ordem_tipica}",
         "",
     ]
 
 
-def ficha_do_elemento(codigo: str, catalogo: CatalogoElementos) -> str:
+def ficha_do_elemento(codigo: str, catalogo: CatalogoElementos, normas: citacoes.Normas) -> str:
     """A ficha de um código, para o pedido de classificação de correção (brief 035)."""
     elemento = next((e for e in catalogo.elementos if e.codigo == codigo), None)
     if elemento is None:
         return "Trecho sem elemento do catálogo.\n"
-    return "\n".join(_ficha_markdown(elemento))
+    return "\n".join(_ficha_markdown(elemento, normas))
 
 
 def variantes_em_markdown(codigo: str, lista: Sequence[VarianteElemento]) -> list[str]:
@@ -377,7 +383,8 @@ def variantes_em_markdown(codigo: str, lista: Sequence[VarianteElemento]) -> lis
 def fichas_em_markdown(
     mapa_tipo: MapaTipo,
     catalogo: CatalogoElementos,
-    variantes: Mapping[str, Sequence[VarianteElemento]] | None = None,
+    variantes: Mapping[str, Sequence[VarianteElemento]] | None,
+    normas: citacoes.Normas,
 ) -> str:
     """As fichas do tipo, para o pedido de redação e o de conferência; brief 038: com as
     variantes de cada elemento que as tem."""
@@ -394,12 +401,12 @@ def fichas_em_markdown(
         "",
     ]
     for codigo in codigos_dos_blocos(mapa_tipo):
-        linhas += _ficha_markdown(por_codigo[codigo])
+        linhas += _ficha_markdown(por_codigo[codigo], normas)
         linhas += variantes_em_markdown(codigo, variantes.get(codigo, []))
     if mapa_tipo.peca_inteira:
         linhas += ["## Elementos que valem para a peça inteira", ""]
         for codigo in mapa_tipo.peca_inteira:
-            linhas += _ficha_markdown(por_codigo[codigo])
+            linhas += _ficha_markdown(por_codigo[codigo], normas)
     return "\n".join(linhas)
 
 
@@ -560,6 +567,14 @@ def codigo_do_exemplo(id_: str) -> str:
     return id_.rsplit("_", 3)[0]
 
 
+class NormaForaDaLista(ErroArquivo):
+    """Brief 047: o texto cita norma que não está na tabela conferida."""
+
+
+def nao_gravei(trecho: str) -> str:
+    return f"Não gravei: a norma {trecho} não está na lista conferida."
+
+
 @dataclass(frozen=True)
 class Historico:
     usos_aceitos: int
@@ -674,16 +689,24 @@ class Banco:
             return None
         return self.arquivos.ler_json(caminho, ExemploElemento)
 
+    @functools.cached_property
+    def normas(self) -> citacoes.Normas:
+        return citacoes.normas(self.arquivos)
+
     def eventos(self) -> list[EventoExemplo]:
         return self.arquivos.ler_linhas(EVENTOS, EventoExemplo)
 
     def gravar_exemplo(self, exemplo: ExemploElemento) -> bool:
-        """Grava uma vez; se já existe, não grava de novo (retomada)."""
+        """Grava uma vez; se já existe, não grava de novo (retomada). Brief 047: com norma
+        fora da lista, não grava, qualquer que seja a origem."""
         if exemplo.origem is None:  # brief 043, G5
             raise ErroArquivo(f"{exemplo.id}: exemplo novo sem origem (ia_forte ou pessoa)")
         caminho = self.caminho(exemplo.id)
         if self.arquivos.existe(caminho):
             return False
+        fora = self.normas.bloqueadas(exemplo.texto)
+        if fora:
+            raise NormaForaDaLista(f"{exemplo.id}: {nao_gravei(fora[0])}")
         self.arquivos.gravar_json(caminho, exemplo)
         return True
 
@@ -778,7 +801,8 @@ class Banco:
         `sem_codigo`).
 
         Brief 035: o aprovado pelo responsável vem antes de todos os outros. Brief 038:
-        do código com variante pedida, só exemplos da mesma variante.
+        do código com variante pedida, só exemplos da mesma variante. Brief 047: o que traz
+        norma fora da lista não é oferecido.
         """
         historicos = self.historicos()
         vazio = Historico(0, 0, 0, False)
@@ -795,6 +819,7 @@ class Banco:
                 and atribuidos.get(e.id, e.codigo) == codigo
                 and historicos.get(e.id, vazio).oferecido(numeros.erros_para_sair)
                 and (codigo not in pedidas or dadas.get(e.id, e.variante) == pedidas[codigo])
+                and not self.normas.bloqueadas(e.texto)
             ]
             candidatos.sort(
                 key=lambda e: (

@@ -6,6 +6,8 @@ Markdown, com a marca no topo. É publicável a peça cuja ficha o responsável 
 cuja versão aprovada pela fábrica ele leu e aprovou: a primeira versão pelo cartão de
 revisão; a v2 ou a v3 só pela leitura de publicação. Nenhum arquivo sai sem a marca: a
 peça sem a marca no rascunho faz o pacote recusar, em vez de acrescentá-la escondido.
+Brief 047: o texto final é lido de novo com a tabela de normas atual, seja qual for a
+conferência gravada; a peça com norma que não se confirma não é publicada, nem no ensaio.
 No ensaio, o pacote das três peças, qualquer que seja o veredito, vai para
 `saida/pacotes/ensaio_<rodada>/<tipo>/`.
 """
@@ -13,6 +15,7 @@ No ensaio, o pacote das três peças, qualquer que seja o veredito, vai para
 from __future__ import annotations
 
 import io
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import docx
@@ -28,6 +31,7 @@ from fabrica.comum.formatos import (
     Rascunho,
     TabelaNormas,
 )
+from fabrica.conferencia import citacoes
 from fabrica.conferencia.regras import MARCA
 from fabrica.estado import RefPeca, Servicos
 
@@ -143,11 +147,24 @@ def documento(texto: str, nome: str) -> bytes:
     return memoria.getvalue()
 
 
-def publicar(rodada: str, servicos: Servicos) -> list[str]:
-    """Grava o pacote da rodada; confere a marca de todas as peças antes de gravar."""
+def _problemas_de_norma(texto: str, normas: citacoes.Normas) -> str:
+    achados = [f"{d.regra} ({d.extraido})" for d in normas.conferir(texto).item.divergencias]
+    return "; ".join(achados)
+
+
+def publicar(
+    rodada: str, servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None
+) -> list[str]:
+    """Grava o pacote da rodada; confere a marca de todas as peças antes de gravar. A peça
+    com norma que não se confirma fica fora, e `avisar` diz qual é e por quê."""
     arquivos = servicos.arquivos
     escolhidas = publicaveis(rodada, servicos)
     textos = {p.ref.nome_versao: _texto(p, servicos) for p in escolhidas}
+    normas = citacoes.normas(arquivos)
+    recusadas = {n: porque for n, t in textos.items() if (porque := _problemas_de_norma(t, normas))}
+    for nome, porque in recusadas.items():
+        avisar(f"{nome} não foi publicada: {porque}")
+    escolhidas = [p for p in escolhidas if p.ref.nome_versao not in recusadas]
     gravadas: list[str] = []
     for p in escolhidas:
         nome = p.ref.nome_versao

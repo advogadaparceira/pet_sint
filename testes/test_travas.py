@@ -1273,6 +1273,8 @@ def dados_de_exemplo(raiz: Path) -> None:
     for tipo in TODOS:
         escrever(raiz, f"dados/matrizes/{tipo}.json", matriz_dados(tipo))
     escrever(raiz, "dados/normas/tabela_normas.json", tabela_dados())
+    formas = Path(__file__).resolve().parent.parent / "dados/normas/formas_de_norma.json"
+    escrever(raiz, "dados/normas/formas_de_norma.json", json.loads(formas.read_text("utf-8")))
     escrever(raiz, "dados/travas/travas.json", travas_a5())
     escrever(
         raiz,

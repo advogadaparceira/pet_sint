@@ -6,6 +6,7 @@ Um advogado revisor corrigiu um trecho de uma petição-modelo. Você recebe a c
 - Se traz uma versão correta, ela é exemplo: use-a só se servir a este caso. Adapte o que o caso exige (rito, juízo, partes, fatos, valores); copie literalmente o que não depende do caso.
 - Mude só este trecho e só o necessário. Mantenha os campos padrão entre colchetes, os fatos de exemplo e as citações do trecho da tabela.
 - Se o trecho já está certo, responda mantem.
+- É proibido inventar norma. Não acrescente lei, artigo, súmula, tema, enunciado ou julgado que não esteja no trecho da tabela recebido.
 
 Responda no formato pedido: decisao (mantem ou atualiza), trecho_novo (vazio se mantem) e justificativa (uma ou duas frases).
 

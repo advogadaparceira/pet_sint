@@ -37,7 +37,6 @@ from fabrica.comum.formatos import (
     ReaisProibidos,
     ResultadoItem,
     ResultadoProgramas,
-    TabelaNormas,
     TermosInequivocos,
     ValorExtraido,
 )
@@ -607,7 +606,7 @@ class EtapaProgramas:
         perfil = arquivos.ler_json(f"dados/estruturas/perfis/{catalogo.perfil}.json", Perfil)
         termos = arquivos.ler_json("dados/conferencia/termos_inequivocos.json", TermosInequivocos)
         feriados = arquivos.ler_json("dados/conferencia/feriados_nacionais.json", FeriadosNacionais)
-        tabela = arquivos.ler_json("dados/normas/tabela_normas.json", TabelaNormas)
+        normas = citacoes.normas(arquivos)
         pedidos = [i for i in catalogo.itens_conferencia if i in ITENS_DE_REGRAS]
         de_regras = conferir(
             rascunho,
@@ -622,7 +621,7 @@ class EtapaProgramas:
             revisao_fabrica.violacoes_da_peticao(peca, rascunho, montada, arquivos),
         )
         por_item = {r.item: r for r in de_regras}
-        cit = citacoes.conferir(rascunho, tabela)
+        cit = normas.conferir(rascunho)
         por_item["citacao_fora_da_tabela"] = cit.item
         if "dado_real" in catalogo.itens_conferencia:
             por_item["dado_real"] = dado_real(rascunho, ficha, montada, arquivos, config)

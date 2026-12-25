@@ -158,7 +158,7 @@ def itens_dos_programas(m: ep.Material, texto: str, extracao: Extracao) -> dict[
         pedidos,
     )
     itens = {r.item: r.resposta for r in resultado}
-    itens["citacao_fora_da_tabela"] = citacoes.conferir(texto, m.tabela).item.resposta
+    itens["citacao_fora_da_tabela"] = citacoes.conferir(texto, m.tabela, m.formas).item.resposta
     return itens
 
 
@@ -320,8 +320,17 @@ def test_funcao_trocada_troca_pelo_par_e_citacoes_nao_reprova(pecas: Ambiente) -
         novo = trecho[(entrou[0], citacoes._artigo(entrou[1]), citacoes._paragrafo(entrou[2]))]
         assert (velho.diploma, velho.assunto) == (novo.diploma, novo.assunto)
         assert velho.funcao != novo.funcao
-        assert citacoes.conferir(copia.texto, m.tabela).item.resposta == "passa"
+        assert citacoes.conferir(copia.texto, m.tabela, m.formas).item.resposta == "passa"
     assert achou >= 1
+
+
+def test_copia_com_citacao_plantada_nao_pode_entrar_no_banco(pecas: Ambiente) -> None:
+    """Brief 047: a cópia tem norma fora da lista; a original, não."""
+    m = material(pecas, INICIAL)
+    copia = ep.GERADORES["citacao_fora_da_tabela"](m, random.Random(1))
+    assert copia is not None
+    normas = citacoes.normas(pecas.arquivos)
+    assert normas.bloqueadas(copia.texto) and not normas.bloqueadas(m.rascunho)
 
 
 # ---------------------------------------------------------------------------

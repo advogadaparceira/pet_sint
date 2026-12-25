@@ -13,13 +13,14 @@ from typing import Any
 
 import pytest
 
-from fabrica.comum.formatos import Diploma, TabelaNormas
+from fabrica.comum.formatos import Diploma, FormasDeNorma, TabelaNormas
 from fabrica.conferencia import citacoes
 
 RAIZ = Path(__file__).resolve().parent.parent
 DADOS = json.loads((RAIZ / "testes/dados/citacoes_50.json").read_text("utf-8"))
 DIPLOMAS = [Diploma.model_validate(d) for d in DADOS["diplomas"]]
 CASOS = DADOS["casos"]
+FORMAS = FormasDeNorma.model_validate_json((RAIZ / citacoes.FORMAS).read_text("utf-8"))
 
 
 def chaves(texto: str) -> list[dict[str, Any]]:
@@ -74,7 +75,9 @@ def test_formas_juntas_num_texto_so_mantem_a_ordem() -> None:
 # ---------------------------------------------------------------------------
 
 
-def dispositivo(id_: str, diploma: str, artigo: str, paragrafo: str) -> dict[str, Any]:
+def dispositivo(
+    id_: str, diploma: str, artigo: str, paragrafo: str, texto: str = "Texto."
+) -> dict[str, Any]:
     return {
         "id": id_,
         "diploma": diploma,
@@ -82,7 +85,7 @@ def dispositivo(id_: str, diploma: str, artigo: str, paragrafo: str) -> dict[str
         "paragrafo": paragrafo,
         "assunto": "a",
         "funcao": "requisito",
-        "texto_vigente": "Texto.",
+        "texto_vigente": texto,
         "tipos": ["embargos_declaracao"],
         "fonte": "exemplo",
         "data_conferencia": "2026-11-21",
@@ -95,11 +98,11 @@ TABELA = TabelaNormas.model_validate_json(
             "versao": "exemplo",
             "diplomas": DADOS["diplomas"],
             "dispositivos": [
-                dispositivo("cpc_319", "cpc", "319", "caput"),
+                dispositivo("cpc_319", "cpc", "319", "caput", "Indicará: (...) III - o fato;"),
                 dispositivo("cpc_1022", "cpc", "1.022", "caput"),
-                dispositivo("cpc_1022_pu", "cpc", "1.022", "parágrafo único"),
-                dispositivo("cpc_489_p1", "cpc", "489", "§ 1º"),
-                dispositivo("cdc_6", "cdc", "6º", "caput"),
+                dispositivo("cpc_1022_pu", "cpc", "1.022", "parágrafo único", "Omissa: II - x."),
+                dispositivo("cpc_489_p1", "cpc", "489", "§ 1º", "Não: (...) IV – x;"),
+                dispositivo("cdc_6", "cdc", "6º", "caput", "Direitos: (...) VIII — a prova;"),
             ],
         }
     )
@@ -111,7 +114,7 @@ def test_citacao_na_tabela_passa() -> None:
         "Nos termos do art. 319 do CPC e do art. 6º, VIII, do CDC; omissão do "
         "art. 1.022, parágrafo único, II, do CPC e do art. 489, § 1º, IV, do CPC."
     )
-    r = citacoes.conferir(texto, TABELA)
+    r = citacoes.conferir(texto, TABELA, FORMAS)
     assert (r.item.item, r.item.resposta, r.item.quem) == (
         "citacao_fora_da_tabela",
         "passa",
@@ -122,20 +125,24 @@ def test_citacao_na_tabela_passa() -> None:
 
 
 def test_citacao_fora_da_tabela_reprova() -> None:
-    r = citacoes.conferir("prazo do art. 1.023 do CPC e do art. 489, § 3º, do CPC", TABELA)
+    r = citacoes.conferir("prazo do art. 1.023 do CPC e do art. 489, § 3º, do CPC", TABELA, FORMAS)
     assert r.item.resposta == "nao_passa"
     assert [d.extraido for d in r.item.divergencias] == [
         "art. 1.023 do CPC",
         "art. 489, § 3º, do CPC",
     ]
-    # Inciso e alínea não mudam o resultado: a conferência é de artigo e parágrafo.
-    assert citacoes.conferir("art. 319, III, do CPC", TABELA).item.resposta == "passa"
+    # Brief 047: o inciso também é conferido, no texto do dispositivo.
+    assert citacoes.conferir("art. 319, III, do CPC", TABELA, FORMAS).item.resposta == "passa"
+    r = citacoes.conferir("art. 319, IV, do CPC", TABELA, FORMAS)
+    assert r.item.resposta == "nao_passa"
+    assert [d.regra for d in r.item.divergencias] == [citacoes.SEM_INCISO]
 
 
-def test_artigo_sem_diploma_vira_alerta_e_pergunta() -> None:
+def test_artigo_sem_diploma_reprova_e_mantem_alerta_e_pergunta() -> None:
     texto = "Conforme o art. 5º, a parte tem direito ao pedido."
-    r = citacoes.conferir(texto, TABELA)
-    assert r.item.resposta == "passa"  # não reprova sozinha
+    r = citacoes.conferir(texto, TABELA, FORMAS)
+    assert r.item.resposta == "nao_passa"  # brief 047: o que não se confirma reprova
+    assert [d.regra for d in r.item.divergencias] == [citacoes.SEM_LEI]
     assert r.resolvidas == ()
     assert [n.trecho for n in r.nao_resolvidas] == ["art. 5º"]
     assert texto[r.nao_resolvidas[0].posicao :].startswith("art. 5º")
@@ -144,11 +151,11 @@ def test_artigo_sem_diploma_vira_alerta_e_pergunta() -> None:
 
 
 def test_eliptica_sem_citacao_anterior_vira_nao_resolvida() -> None:
-    r = citacoes.conferir("Nos termos do art. 10 do mesmo diploma, requer.", TABELA)
+    r = citacoes.conferir("Nos termos do art. 10 do mesmo diploma, requer.", TABELA, FORMAS)
     assert r.resolvidas == () and len(r.nao_resolvidas) == 1
-    r = citacoes.conferir("O § 2º do mesmo artigo trata do tema.", TABELA)
+    r = citacoes.conferir("O § 2º do mesmo artigo trata do tema.", TABELA, FORMAS)
     assert r.resolvidas == () and len(r.nao_resolvidas) == 1
-    assert r.item.resposta == "passa"
+    assert r.item.resposta == "nao_passa"
 
 
 def test_outras_formas_nao_resolvidas() -> None:
@@ -158,7 +165,7 @@ def test_outras_formas_nao_resolvidas() -> None:
         "art. 5º do CPC/73",
         "cf. art. 5º, conforme a doutrina",
     ):
-        r = citacoes.conferir(texto, TABELA)
+        r = citacoes.conferir(texto, TABELA, FORMAS)
         assert r.resolvidas == () and len(r.nao_resolvidas) == 1, texto
     # Menção ao artigo sem número não é citação.
     assert citacoes.ler("o artigo citado acima", DIPLOMAS).nao_resolvidas == ()
@@ -166,7 +173,7 @@ def test_outras_formas_nao_resolvidas() -> None:
 
 def test_lista_para_o_cartao_sai_completa_e_em_ordem() -> None:
     texto = "arts. 319 a 321 do CPC; art. 6º do CDC."
-    r = citacoes.conferir(texto, TABELA)
+    r = citacoes.conferir(texto, TABELA, FORMAS)
     assert [(c.diploma, c.artigo) for c in r.resolvidas] == [
         ("cpc", "319"),
         ("cpc", "320"),

@@ -53,6 +53,7 @@ from fabrica.comum.formatos import (
     ResultadoProgramaBase,
     esquema_resposta,
 )
+from fabrica.conferencia import citacoes
 from fabrica.conferencia.regras import MARCA
 from fabrica.estado import Servicos
 
@@ -344,6 +345,9 @@ def aplicar_versao(
     if ja is not None:  # retomada: a versão foi gravada antes da interrupção
         return ja
     banco = elementos.Banco(arquivos)
+    fora = banco.normas.bloqueadas(texto)
+    if fora:  # brief 047: antes de gravar qualquer coisa
+        raise revisao_trechos.ErroRevisao(f"{caso}: {elementos.nao_gravei(fora[0])}")
     ficha = _ficha(arquivos, rodada, caso)
     versao, lista = blocos_atuais(arquivos, rodada, caso, banco)
     bloco = next((b for b in lista if b.trecho == trecho), None)
@@ -444,6 +448,8 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
         codigo = elementos.codigo_do_exemplo(origem.trecho_novo)
         ficha = _ficha(arquivos, rodada, caso)
         novo, pai = origem.trecho_novo, origem.trecho_antigo
+        if banco.normas.bloqueadas(parte.texto):
+            return  # brief 047: versão antiga com norma fora da lista não vira exemplo
         quem: OrigemExemplo = "ia_forte" if origem.origem == "correcao" else "pessoa"
         banco.gravar_exemplo(
             _exemplo_novo(servicos, ficha, rodada, numero, codigo, novo, pai, parte, quem)
@@ -619,7 +625,8 @@ def pendentes(arquivos: Arquivos) -> list[Origem]:
     ]
     banco = elementos.Banco(arquivos)
     for v in _versoes_corretas(arquivos):
-        if v.causa not in feitas:
+        # Brief 047: a versão antiga com norma fora da lista não é modelo para ninguém.
+        if v.causa not in feitas and not banco.normas.bloqueadas(v.texto_novo):
             tipo = _ficha(arquivos, v.rodada, v.caso).tipo
             codigo = banco.codigo_de(v.trecho_novo)  # brief 043: também o validado
             variante = banco.variante_de(v.trecho_novo)  # brief 038: modelo daquela variante
@@ -813,7 +820,12 @@ def _estrutura(
     arquivos = servicos.arquivos
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), ficha.tipo)
-    linhas = [elementos.ficha_do_elemento(origem.codigo, catalogo).rstrip("\n"), ""]
+    linhas = [
+        elementos.ficha_do_elemento(origem.codigo, catalogo, citacoes.normas(arquivos)).rstrip(
+            "\n"
+        ),
+        "",
+    ]
     linhas += ["## Regras fixas em vigor (correções do revisor)", ""]
     vigentes: list[Correcao] = []
     for tipo in revisao_trechos.NOMES_DOS_TIPOS:
@@ -1088,6 +1100,12 @@ def _um_trecho(
         else:
             depois = base.regras_do_programa(nova, ficha.tipo, servicos, valem)
             novas = _divergencias_novas(antes, depois)
+            # Brief 047: o trecho novo não guarda a norma fora da lista que o antigo tinha.
+            novas += [
+                f"{citacoes.FORA_DA_TABELA}: {trecho}"
+                for trecho in banco.normas.bloqueadas(exemplo.texto)
+                if not any(trecho in n for n in novas)
+            ]
             # Brief 043: o erro que a correção manda tirar não é "erro antigo".
             novo = replace(alvo, bloco=replace(alvo.bloco, texto=exemplo.texto))
             c = origem.correcao

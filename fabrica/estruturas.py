@@ -31,6 +31,7 @@ from fabrica.comum.formatos import (
     EstruturaMontada,
     Familia,
     FeriadosNacionais,
+    FormasDeNorma,
     ListaConferencia,
     ListasFicticias,
     Matriz,
@@ -273,6 +274,7 @@ def trecho_da_tabela(
 ARQUIVOS_FIXOS: dict[str, type[BaseModel]] = {
     "dados/catalogo/tipos.json": CatalogoTipos,
     "dados/normas/tabela_normas.json": TabelaNormas,
+    "dados/normas/formas_de_norma.json": FormasDeNorma,  # brief 047
     "dados/travas/travas.json": Travas,
     "dados/conferencia/lista_conferencia.json": ListaConferencia,
     "dados/conferencia/termos_inequivocos.json": TermosInequivocos,
