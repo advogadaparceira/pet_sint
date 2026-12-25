@@ -1008,12 +1008,12 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 - **Relatório:** seção "Banco de exemplos" (criados, usados, adaptados, recusados, erros apontados, obrigatórios sem exemplo, partes `sem_codigo` e recusas de id não oferecido) e seção "Reprovadas pelo responsável".
 - **`--reprovar <caso> --motivo "..."`:** sem chamar a API, grava `reprovado_pelo_responsavel` nos exemplos criados pela peça e nos que ela usou sem mudança, e a nota `aprovadas/<id>_reprovada_pelo_responsavel.md`. Repetido, não grava de novo.
 
-**Endereçamento fixo por tipo (`enderecamento.py`, brief 043).** Decisão do responsável de 24/12/2026. A fórmula fica em `dados/base/enderecamentos.json`:
+**Endereçamento fixo por tipo (`enderecamento.py`, brief 043).** Decisão do responsável de 24/12/2026. Desde 25/12/2026 (brief 049), o número do juízo é o campo `[Nº]`, no lugar da lacuna `___`. A fórmula fica em `dados/base/enderecamentos.json`:
 
 | Tipo | Endereçamento |
 |---|---|
-| Petição inicial em juizado e manifestação sobre aviso de recebimento | `AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]` |
-| Embargos de declaração | `AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]` |
+| Petição inicial em juizado e manifestação sobre aviso de recebimento | `AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]` |
+| Embargos de declaração | `AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]` |
 
 - A fórmula vai nos pedidos de redação e de conferência. O programa reprova a petição cujo endereçamento (elemento C01) seja diferente dela; só espaços repetidos não contam. Vale também para o trecho trocado pelo agente (7.8). Na versão correta do responsável, é aviso, e não impede.
 - **`base --trocar-enderecamento`**, sem API, para todas as rodadas: cada petição aprovada com outro endereçamento, menos a reprovada inteira pelo responsável, ganha uma versão nova só com ele trocado, com a origem `enderecamento`. O exemplo do banco que já traz a fórmula é usado de novo. As decisões dos outros trechos ficam como estão, também o texto ainda não aplicado; no endereçamento, `aprovo` continua `aprovo`, e `reprovo` fica vazio, com o que estava escrito e um aviso. Todo exemplo de endereçamento fora da fórmula recebe o evento `fora_da_formula` e sai do banco, mesmo aprovado e em uso. Rodado de novo, não grava nada; interrompido, termina o que faltou.
@@ -1287,7 +1287,7 @@ Adotada da seção 6.2 do plano para os itens do conferente, e da seção 6.1 pa
 | Item | Pergunta | Quem responde | Inicial JEC (médio) | Embargos (alto) | Manifestação AR (baixo) |
 |---|---|---|---|---|---|
 | `cabimento` | A peça é o instrumento certo para a situação da ficha? | Haiku | Sim | Sim | Sim |
-| `competencia_enderecamento` | O juízo está certo, inclusive pela alçada? As lacunas ___ e [CIDADE/UF] do endereçamento são campos a preencher e não são erro. | Haiku | Sim | Sim | Sim |
+| `competencia_enderecamento` | O juízo está certo, inclusive pela alçada? Os campos [Nº] e [CIDADE/UF] do endereçamento são campos a preencher e não são erro. | Haiku | Sim | Sim | Sim |
 | `prazo_e_momento` | A peça é compatível com a fase e o prazo da ficha? | Haiku | Sim | Sim | Sim |
 | `legitimidade` | Quem pede pode pedir? | Haiku | Sim | Sim | Sim |
 | `pedidos` | Os pedidos são compatíveis com o tipo, o rito e os fatos? | Haiku | Sim | Sim | Sim |

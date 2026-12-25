@@ -21,7 +21,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Página de revisão e atualização por trecho: `revisar` | `fabrica/interface/`, `fabrica/atualizacao.py`, `fabrica/pendencia.py`, `fabrica/revisao_fabrica.py`; versões em `saida/base/<rodada>/versoes/` | Construída no brief 036; uma aplicação feita na `b01`; desde o brief 044, os números contam só o que falta o responsável ler; desde o 046, abre também o ensaio e a rodada | versões `B01_r2` e `B11_r2`; dos trechos olhados pelo agente, 1 atualizado e 1 a revisar (2026-12-24, 4h25) |
 | Catálogo de elementos, versão 7 | `docs/referencias/elementos_peticoes_catalogo_v7_2026-12-01.md`, `dados/elementos/` | Aprovado pelo responsável em 2026-12-02; importado no brief 033; o brief 043 permite consolidar os elementos novos numa versão nova, escolhida no `config.toml` | 213 elementos; mapa dos 3 tipos do MVP (2026-12-02) |
 | Banco de exemplos de elementos | `fabrica/elementos.py`; `saida/banco_exemplos/` (fora do git) | Construído no brief 033; alimentado pela rodada `b01` | 627 eventos, dos quais 212 exemplos criados (2026-12-24, 4h25) |
-| Gate | `scripts/verificar.sh` | Em uso | 1883 testes passando no Mac (2026-12-24, brief 045) |
+| Gate | `scripts/verificar.sh` | Em uso | 2010 testes passando no Mac (2026-12-25, brief 049) |
 | Medição do modelo local, só para o responsável rodar | `scripts/medir_modelo_local.py`, `scripts/medicao_039/`; resultados em `saida/medicoes/` (fora do git) | Rodada pelo responsável em 2026-12-24, completa | 14 de 14 chamadas; resultado na seção 2 do relatório do 039 |
 | Uso do modelo local pela fila do porteiro | `fabrica/comum/modelo_local.py`, `fabrica/comum/porteiro_cliente.py` (cópia da versão 0.4.0) | Construído no brief 045; ainda sem prova com o modelo de verdade | — |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
@@ -34,6 +34,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 
 | O quê | Brief | Situação |
 |---|---|---|
+| Troca de `___` por `[Nº]` no endereçamento das petições da base | 049 | Código pronto em 2026-12-25; espera o responsável rodar `base --trocar-enderecamento` em `~/github/pet_sint`, antes de `preparar` e de `ensaio --novo` |
 | Conferência das normas no texto oficial, sem IA | 047 | Programa pronto em 2026-12-25 (`scripts/conferir_normas.py`), testado só com páginas falsas; espera o responsável rodar. Comandos em `docs/docs/pendencias_para_o_computador.md` |
 | Revisão das petições dos lotes pela API, até US$ 75 | 053 | Programa pronto em 2026-12-25 (`revisao_lotes/`), sem prova com a API; espera o responsável rodar antes de 26/12/2026, 19h. Relatório em `docs/docs/doc_053_revisao_dos_lotes_pela_api_2026-12-25.md` |
 | Medição do `gemma4:26b-mlx` no conferente local | 039 | Medido em 2026-12-24; a conclusão de viabilidade, da mesma data, aprova a troca |
@@ -127,7 +128,7 @@ Decisões do responsável de 2026-12-24, aplicadas pelo brief 046:
 Decisões do responsável de 2026-12-23 e 2026-12-24, aplicadas pelo brief 043:
 
 1. **Trecho compartilhado:** o trecho aprovado pelo responsável só sai do banco por troca quando nenhuma petição aprovada o usa mais. Reprovação e erro de correção continuam tirando na hora.
-2. **Endereçamento fixo por tipo**, exigido pelo programa: na inicial e na manifestação, `AO JUÍZO DO ___ JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]`; nos embargos, `AO JUÍZO DA ___ VARA CÍVEL DA COMARCA DE [CIDADE/UF]`. Muda só por decisão do responsável, em `dados/base/enderecamentos.json`.
+2. **Endereçamento fixo por tipo**, exigido pelo programa: na inicial e na manifestação, `AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]`; nos embargos, `AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]`. Muda só por decisão do responsável, em `dados/base/enderecamentos.json`.
 3. **Porteiro consultado por carga do modelo:** substituída no mesmo dia pela fila do porteiro (brief 045, acima).
 4. **Classificação de variante pode responder `nenhuma_destas`**, e o trecho fica sem variante, com a justificativa na página.
 5. **Origem dos exemplos:** todo exemplo novo do banco diz se o texto é da IA forte ou de pessoa. A escolha dos exemplos não muda por isso.

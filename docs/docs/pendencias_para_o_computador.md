@@ -58,6 +58,17 @@ caffeinate -i uv run python -m revisao_lotes
 
 A segunda linha tem de mostrar `sk-ant-`. Para parar, Control + C. Para continuar, a última linha de novo. O resultado fica em `~/github/pet_sint_lotes/revisao_api/relatorio.md`.
 
+### Troca do endereçamento nas petições da base (brief 049)
+
+Só para o responsável, depois de trazer a entrega para `~/github/pet_sint`. Não gasta API nem usa o modelo local. Tem de rodar **antes** de `preparar` e de `ensaio --novo`.
+
+```
+cd ~/github/pet_sint
+uv run python -m fabrica base --trocar-enderecamento
+```
+
+Rodado de novo, responde que não há nada a trocar.
+
 ### Conferência das normas no texto oficial (brief 047)
 
 Só para o responsável. Não gasta API nem usa o modelo local; só abre páginas oficiais, uma a cada 3 segundos.
