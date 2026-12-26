@@ -55,7 +55,13 @@ cd ~/github/pet_sint
 uv run python scripts/comparar_triagem_local.py --correcao K0001
 ```
 
-O resultado fica em `saida/medicoes/`. **Hoje o programa responde que não há o que comparar:** a API ainda não leu nenhum trecho das outras petições, e os que o responsável mandar pelos "Casos difíceis" já foram separados pela LLM local, o que não mede nada. Para medir, é preciso decidir se a API lê uma vez, de propósito, os trechos de uma correção (relatório do 057, pendências).
+Já rodou em 26/12/2026: a LLM local achou 4 dos 29 trechos que a API achou (14%; o mínimo era 90%). Por isso, desde o brief 058, quem diz quais trechos têm o problema é a API. O programa fica só para medir de novo, por exemplo com outro modelo local.
+
+### Os casos difíceis da correção K0001 (brief 058)
+
+Só para o responsável. **Gasta API: cerca de US$ 0,19 se as propostas servirem, e cerca de US$ 1,61 se nenhuma servir.** A janela mostra como máximo o limite de US$ 10,00 por envio. Não usa a LLM local.
+
+Na página de revisão, em "Casos difíceis", clique em "Selecionar todos" e em "Mandar para a API". As propostas que a API já escreveu são conferidas primeiro; ela só escreve de novo as que não servirem. Isto precisa do código do brief 058 na pasta usada pela página.
 
 ### Revisão das petições dos lotes pela API (brief 053)
 
