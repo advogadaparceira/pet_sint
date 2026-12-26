@@ -41,6 +41,7 @@ from testes.test_base import (
     resposta_redacao,
     sem_marcas,
     texto,
+    triagem,
 )
 from testes.test_elementos import _catalogo, _evento, _exemplo, _mapa
 
@@ -435,8 +436,9 @@ def test_reconferencia_marca_a_refazer_e_retira_exemplos(amb: Ambiente) -> None:
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     enviados = len(amb.api.enviados)
     assert _aplicar(amb) == 0
-    # A classificação e, brief 036, o agente olhando o trecho violado de B03 (mantém).
-    assert len(amb.api.enviados) == enviados + 2
+    # A classificação, a triagem (brief 054) e o agente olhando o trecho violado de B03
+    # (mantém).
+    assert len(amb.api.enviados) == enviados + 3
     lista = amb.arquivos.ler_linhas(revisao_trechos.LISTA_A_REFAZER, PeticaoARefazer)
     assert [(p.rodada, p.caso, p.correcoes) for p in lista] == [
         (RODADA, "B01", ["K0001"]),
@@ -1001,6 +1003,11 @@ def test_envios_ficam_ate_o_numero_estimado(amb: Ambiente, alcance: str) -> None
     boa = texto({"decisao": "atualiza", "trecho_novo": "10, 20 e 30.", "justificativa": "x"})
     amb.api.atualizacoes += [malformada(), ruim, malformada(), boa] * 30
     amb.api.conferencias += [malformada(), _conferencia_com({})] * 30
+    amb.api.triagens += [malformada(), triagem()] * 5
+    enviados = len(amb.api.enviados)
+    assert revisao_trechos.estimar(RODADA, amb.servicos).chamadas == 2
+    revisao_trechos.classificar_rodada(RODADA, amb.servicos)  # brief 054
+    assert len(amb.api.enviados) == enviados + 2
     estimativa = revisao_trechos.estimar(RODADA, amb.servicos)
     enviados = len(amb.api.enviados)
     revisao_trechos.aplicar(RODADA, amb.servicos)

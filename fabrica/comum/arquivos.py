@@ -8,7 +8,8 @@ acrescenta a segunda: `saida/preparacao/`, que não guarda medida, é refeita pe
 comando `preparar` (`limpar_preparacao`). Também do brief 027: a trava dos comandos
 (`travar_comandos`) e os arquivos ocultos do sistema, que nunca são listados. O brief
 043 dá método próprio à terceira: `saida/elementos/complemento.json`, refeito dos eventos
-por `regravar_complemento`, com a cópia do anterior (ADR 003).
+por `regravar_complemento`, com a cópia do anterior (ADR 003). O brief 054 acrescenta
+`PastaDeLeitura`, que lê a pasta dos lotes, fora do repositório, e não tem como gravar.
 """
 
 from __future__ import annotations
@@ -256,6 +257,13 @@ class Arquivos:
             raise ErroArquivo(f"{relativo}: arquivo não existe")
         return hashlib.sha256(caminho.read_bytes()).hexdigest()
 
+    def ler_bytes(self, relativo: str) -> bytes:
+        """O arquivo como está no disco, sem trocar a quebra de linha (brief 054)."""
+        caminho = self._leitura(relativo)
+        if not caminho.is_file():
+            raise ErroArquivo(f"{relativo}: arquivo não existe")
+        return caminho.read_bytes()
+
     # --- controle de versão (só leitura do git; ADR 001, item 6) -------------
 
     def _git(self, *argumentos: str) -> str:
@@ -283,3 +291,22 @@ class Arquivos:
         # Brief 027: o arquivo oculto que o sistema do Mac cria não é mudança no código.
         linhas = [li for li in saida.splitlines() if li.strip()]
         return any(not oculto_do_sistema(li[3:].strip('"').rsplit("/", 1)[-1]) for li in linhas)
+
+
+class PastaDeLeitura:
+    """Brief 054: uma pasta de fora do repositório (a dos lotes), só para ler. Não há
+    método que grave: o original fica como está."""
+
+    def __init__(self, raiz: Path) -> None:
+        self.raiz = raiz.expanduser().resolve()
+
+    def existe(self) -> bool:
+        return self.raiz.is_dir()
+
+    def ler_bytes(self, relativo: str) -> bytes:
+        caminho = (self.raiz / relativo).resolve()
+        if self.raiz not in caminho.parents:
+            raise ErroArquivo(f"{relativo}: caminho fora da pasta dos lotes")
+        if not caminho.is_file():
+            raise ErroArquivo(f"{relativo}: arquivo não existe na pasta dos lotes")
+        return caminho.read_bytes()

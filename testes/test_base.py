@@ -298,6 +298,22 @@ def malformada() -> Resposta:
     return lambda argumentos: mensagem("isto não é JSON")
 
 
+def triagem(*respostas: str) -> Resposta:
+    """Brief 054: uma resposta por trecho enviado, na ordem; sem mais nenhuma, `muda`."""
+
+    def responder(argumentos: dict[str, Any]) -> anthropic.types.Message:
+        [enviado] = [t for t in textos_do_envio(argumentos) if "\n## Trechos\n" in t]
+        quantos = len(re.findall(r"^### Trecho \d+$", enviado, re.MULTILINE))
+        lista = [*respostas, *["muda"] * quantos][:quantos]
+        itens = [
+            {"numero": n, "resposta": r, "porque": "por causa da correção"}
+            for n, r in enumerate(lista, start=1)
+        ]
+        return texto({"triagem": itens})(argumentos)
+
+    return responder
+
+
 class ApiDeTeste(ComFluxo):
     """No lugar do pacote anthropic: uma fila de respostas por tarefa; vazia, responde bem."""
 
@@ -309,6 +325,8 @@ class ApiDeTeste(ComFluxo):
         self.sugestoes: list[Resposta] = []  # brief 037
         self.variantes: list[Resposta] = []  # brief 038: classificação de variante
         self.propostas: list[Resposta] = []  # brief 038: proposta de variantes
+        self.triagens: list[Resposta] = []  # brief 054
+        self.confirmacoes: list[Resposta] = []  # brief 054
         self.enviados: list[dict[str, Any]] = []
         self.messages = self
 
@@ -323,6 +341,10 @@ class ApiDeTeste(ComFluxo):
             fila, padrao = self.atualizacoes, texto(ATUALIZACAO_PADRAO)
         elif "sugestoes_de_elemento" in propriedades:
             fila, padrao = self.sugestoes, sugestao_padrao()
+        elif "triagem" in propriedades:
+            fila, padrao = self.triagens, triagem()
+        elif "confirmacao" in propriedades:
+            fila, padrao = self.confirmacoes, texto({"confirmacao": "serve", "porque": "serve"})
         elif "variantes" in propriedades:
             fila, padrao = self.propostas, proposta_de_variantes_padrao()
         elif "variante" in propriedades:

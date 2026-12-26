@@ -171,7 +171,9 @@ def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
     _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
     conferencias = len(_enviados(amb, "itens"))
     assert _aplicar(amb) == 0
-    assert _enviados(amb, "padrao_proibido") == []  # sem motivo, sem classificação
+    # Brief 054: também a reprovação sem motivo é classificada; ela não vira correção.
+    [classificacao] = _pedidos(amb, "classificar_correcao")
+    assert "não escreveu motivo" in (_parte(classificacao, "conteudo") or "")
     assert revisao_trechos.ler_correcoes(amb.arquivos) == []
     assert len(_enviados(amb, "itens")) == conferencias  # a versão não passa por conferência
     marcada = (_versoes(amb) / "B01_r2_marcada.md").read_text("utf-8")
@@ -233,18 +235,14 @@ def test_os_dois_campos_fazem_as_duas_acoes(amb: Ambiente) -> None:
     assert "## Versão correta do revisor" in conteudo and VERSAO in conteudo
     instrucao = _parte(classificacao, "instrucoes") or ""
     assert (
-        instrucao.partition("## Material recebido")[0]
-        .rstrip()
-        .endswith(
-            "Se o revisor também escreveu a versão correta, use-a para entender o motivo; "
-            "ela será aplicada à parte."
-        )
-    )
+        "Se o revisor também escreveu a versão correta, use-a para entender o motivo; "
+        "ela será aplicada à parte."
+    ) in instrucao.partition("## Material recebido")[0]
     [correcao] = revisao_trechos.ler_correcoes(amb.arquivos)
     assert correcao.motivo == "Falta a data da inscrição."
     assert VERSAO in (_versoes(amb) / "B01_r2.md").read_text("utf-8")
-    # B03 olhado duas vezes: pela correção e pela versão.
-    assert sorted(linha.origem for linha in _log(amb)) == [C11_B01_R2, "K0001"]
+    # Brief 054: a correção e a versão são uma causa só, e a B03 é olhada uma vez.
+    assert [linha.origem for linha in _log(amb)] == ["K0001"]
     reprovado = [e for e in _eventos(amb) if e.evento == "reprovado_pelo_responsavel"]
     assert [(e.exemplo, e.item) for e in reprovado] == [(C11_B01, "K0001")]
 

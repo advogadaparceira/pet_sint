@@ -199,6 +199,8 @@ Tarefa = Literal[
     "sugerir_elemento",  # brief 037
     "classificar_variante",  # brief 038
     "propor_variantes",  # brief 038
+    "triar_trechos",  # brief 054
+    "confirmar_troca",  # brief 054
 ]
 
 ROTULO_POR_NOME: dict[str, str] = {
@@ -1636,8 +1638,24 @@ TipoCorrecao = Literal["regra_do_programa", "orientacao_ao_redator", "pergunta_a
 AlcanceCorrecao = Literal["variante", "elemento", "tipo_de_peca", "todas"]  # variante: 038
 
 
+class TrocaDeTexto(Modelo):
+    """Brief 054: uma troca de forma, de texto exato."""
+
+    de: str
+    para: str
+
+
+def _todos_os_campos(esquema: dict[str, Any]) -> None:
+    """A IA responde a todos os campos; o valor padrão é só para as respostas antigas."""
+    esquema["required"] = list(esquema["properties"])
+
+
 class CorrecaoClassificada(Modelo):
     """A resposta da tarefa `classificar_correcao`."""
+
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, json_schema_extra=_todos_os_campos
+    )
 
     tipo: TipoCorrecao
     alcance: AlcanceCorrecao
@@ -1645,6 +1663,12 @@ class CorrecaoClassificada(Modelo):
     padrao_proibido: str  # expressão regular, ou vazio
     formula_obrigatoria: str  # texto exato, ou vazio
     justificativa: str
+    # Brief 054: como a correção chega às petições parecidas. O valor padrão, das correções
+    # antigas, é o que não troca nada sem leitura.
+    depende_do_caso: bool = True
+    trocas: list[TrocaDeTexto] = []
+    termos_de_busca: list[str] = []
+    busca_completa: bool = False
 
 
 class Correcao(Modelo):
@@ -1725,8 +1749,18 @@ class OrigemVersao(Modelo):
     caso: IdOrigem
     rodada: str
     numero: Annotated[int, Field(ge=2)]
-    # Brief 043: `enderecamento` é a troca pela fórmula do tipo, sem IA.
-    origem: Literal["versao_correta", "correcao", "enderecamento"]
+    # Brief 043: `enderecamento` é a troca pela fórmula do tipo, sem IA. Brief 054: as
+    # trocas sem IA da propagação, a resposta a uma dúvida, o desfazer e o refazer.
+    origem: Literal[
+        "versao_correta",
+        "correcao",
+        "enderecamento",
+        "texto_igual",
+        "troca_de_forma",
+        "resposta",
+        "desfazer",
+        "refazer",
+    ]
     # Id da correção (K0001) ou do exemplo da versão correta que provocou a troca; na
     # troca do endereçamento, o do exemplo com a fórmula.
     causa: str
@@ -1742,6 +1776,9 @@ class OrigemVersao(Modelo):
     # retomada gravar o evento que faltou. Com valor padrão: as origens já gravadas valem.
     motivo: str = ""
     correcao: str | None = None
+    # Brief 054: no desfazer e no refazer, o trecho que volta; a decisão dele volta junto.
+    restaura: str | None = None
+    ocorrencias: int = 1  # quantas trocas de forma dentro do trecho
 
 
 class AtualizacaoTrecho(Modelo):
@@ -1772,11 +1809,110 @@ class AplicacaoRevisao(Modelo):
     quando: datetime.datetime
 
 
-class OrigemConcluida(Modelo):
-    """Uma linha de `saida/correcoes/origens_concluidas.jsonl`: todos os trechos olhados."""
+# ---------------------------------------------------------------------------
+# A correção que vale para o banco inteiro (brief 054)
+# ---------------------------------------------------------------------------
 
-    origem: str
+
+class RegraDeForma(Modelo):
+    """Uma troca de forma decidida pelo responsável, que vale em qualquer elemento."""
+
+    id: Annotated[str, Field(pattern=r"^F\d{4}$")]
+    nome: str
+    decisao: str  # o que o responsável decidiu e quando
+    lacunas: list[str]  # os textos exatos que saem
+    antes_de: list[str]  # só quando a palavra seguinte é uma destas
+    para: str
+
+
+class RegrasDeForma(Modelo):
+    """`dados/acervo/regras_de_forma.json`."""
+
+    versao: str
+    regras: list[RegraDeForma]
+
+
+class Reprovacao(Modelo):
+    """Uma linha de `saida/acervo/reprovacoes.jsonl`: o trecho reprovado e a classificação
+    dele, também quando o responsável só escreveu a versão correta."""
+
+    rodada: str
+    caso: IdOrigem
+    trecho: str
+    texto: str
+    motivo: str
+    versao: str
+    classificada: CorrecaoClassificada | None  # None: a IA não respondeu no formato
+    porque: str  # o que faltou, quando a IA não respondeu
     quando: datetime.datetime
+
+
+CamadaDaTroca = Literal["texto_igual", "troca_de_forma", "conteudo", "resposta"]
+
+
+class VersaoAcervo(Modelo):
+    """`saida/acervo/versoes/<id>_r<n>.json`: uma troca numa petição dos lotes ou das
+    rodadas aprovadas. Gravado por último: é ele que diz que a versão existe."""
+
+    peticao: str
+    numero: Annotated[int, Field(ge=2)]
+    causa: str
+    camada: CamadaDaTroca
+    acao: Literal["trocar", "desfazer", "refazer"]
+    parte: Annotated[int, Field(ge=1)]
+    codigo: str
+    variante: str | None
+    texto_antigo: str
+    texto_novo: str
+    ocorrencias: int
+    justificativa: str
+    sha256_original: str
+    data: datetime.datetime
+
+
+class Propagacao(Modelo):
+    """Uma linha de `saida/acervo/propagacao.jsonl`: o trecho em que a correção não mudou
+    nada. A troca feita não precisa de linha: está na versão da petição."""
+
+    causa: str
+    peticao: str
+    parte: int
+    situacao: Literal["mantido", "duvida", "respondida"]
+    camada: CamadaDaTroca
+    motivo: str
+    texto: str  # o do trecho, como estava
+    proposta: str  # o texto novo recusado, ou vazio
+    quando: datetime.datetime
+
+
+class Triagem(Modelo):
+    """Uma linha de `saida/acervo/triagens.jsonl`: a resposta da IA para um texto."""
+
+    causa: str
+    grupo: str  # a impressão do elemento, da variante e do texto
+    contextos: list[str]  # tipo, área e rito das petições que a IA viu
+    resposta: Literal["muda", "mantem", "precisa_da_peticao", "sem_resposta"]
+    porque: str
+    quando: datetime.datetime
+
+
+class ItemTriagem(Modelo):
+    numero: int
+    resposta: Literal["muda", "mantem", "precisa_da_peticao"]
+    porque: str
+
+
+class RespostaTriagem(Modelo):
+    """A resposta da tarefa `triar_trechos`: um item por trecho enviado."""
+
+    triagem: list[ItemTriagem]
+
+
+class RespostaConfirmacao(Modelo):
+    """A resposta da tarefa `confirmar_troca`."""
+
+    confirmacao: Literal["serve", "nao_serve"]
+    porque: str
 
 
 # ---------------------------------------------------------------------------
@@ -1973,6 +2109,8 @@ MODELOS_RESPOSTA: dict[str, type[Modelo]] = {
     "RespostaSugestaoElemento": RespostaSugestaoElemento,  # brief 037
     "RespostaClassificacaoVariante": RespostaClassificacaoVariante,  # brief 038
     "RespostaPropostaVariantes": RespostaPropostaVariantes,  # brief 038
+    "RespostaTriagem": RespostaTriagem,  # brief 054
+    "RespostaConfirmacao": RespostaConfirmacao,  # brief 054
 }
 
 
@@ -2051,6 +2189,8 @@ class ConfigTarefas(Modelo):
     sugerir_elemento: ConfigTarefa  # brief 037
     classificar_variante: ConfigTarefa  # brief 038
     propor_variantes: ConfigTarefa  # brief 038
+    triar_trechos: ConfigTarefa  # brief 054
+    confirmar_troca: ConfigTarefa  # brief 054
 
 
 class ConfigApi(Modelo):
@@ -2181,6 +2321,14 @@ class ConfigRevisao(Modelo):
     aprovados_no_pedido: int
 
 
+class ConfigAcervo(Modelo):
+    """A correção que vale para o banco inteiro (brief 054)."""
+
+    pasta_dos_lotes: str
+    limite_por_aplicacao_centavos: Centavos
+    trechos_por_triagem: Annotated[int, Field(ge=1)]
+
+
 class ConfigElementos(Modelo):
     """O catálogo de elementos em uso e o mapa dele (brief 043, G8)."""
 
@@ -2238,6 +2386,7 @@ class Configuracao(Modelo):
     base: ConfigBase  # brief 043
     banco: ConfigBanco  # brief 043
     variantes: ConfigVariantes  # brief 043
+    acervo: ConfigAcervo  # brief 054
 
 
 class Gasto(Modelo):

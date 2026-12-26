@@ -91,6 +91,16 @@ modelo = "opus"   # brief 038, seção 5
 esforco = "medium"   # brief 038, seção 5
 teto_saida_tokens = 6000   # brief 038, seção 5
 
+[tarefas.triar_trechos]
+modelo = "opus"   # brief 054, seção 4: igual a atualizar_trecho
+esforco = "medium"   # brief 054, seção 4
+teto_saida_tokens = 8000   # brief 054, seção 4
+
+[tarefas.confirmar_troca]
+modelo = "opus"   # brief 054, seção 4: igual a atualizar_trecho
+esforco = "medium"   # brief 054, seção 4
+teto_saida_tokens = 8000   # brief 054, seção 4
+
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
 esperas_novas_tentativas_segundos = [30, 120, 480]   # §7.1: 30 s, 2 min, 8 min
@@ -198,6 +208,11 @@ porta_inicial = 8765                     # a primeira porta livre a partir desta
 portas_tentadas = 50                     # brief 043, A23: quantas portas seguidas são tentadas
 aviso_estimativa_centavos = 500          # estimativa acima de US$ 5,00: aviso em destaque
 aprovados_no_pedido = 5                  # brief 035, seção 4: trechos aprovados do elemento no pedido
+
+[acervo]                                 # brief 054: a correção que vale para o banco inteiro
+pasta_dos_lotes = "~/github/pet_sint_lotes"    # só leitura; se não existir, a página avisa
+limite_por_aplicacao_centavos = 1000     # brief 054, seção 4: US$ 10,00 por "Aplicar revisão"
+trechos_por_triagem = 20                 # brief 054, seção 3: trechos por pedido de triagem
 
 [base]                                   # brief 043, A23: números que estavam no código
 versoes = 2                              # brief 032, decisão 3: refeita uma vez

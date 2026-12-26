@@ -73,6 +73,7 @@
   .situacao.erro { color: #9A4A0B; font-weight: 600; }
   .outras { font-size: 12px; color: #5F5E57; border-top: 1px dashed #E3E2DC; padding-top: 8px; }
   .troca { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: #EEF2FB; font-size: 13px; line-height: 1.45; }
+  .troca .desfazer { align-self: flex-start; }
   .troca .selo { font-weight: 700; color: #1F4FB8; }
   .troca .antes { font-family: Georgia, "Times New Roman", serif; font-size: 14px; color: #5F5E57; text-decoration: line-through; white-space: pre-line; }
   .troca .depois { font-family: Georgia, "Times New Roman", serif; font-size: 14px; color: #22221F; white-space: pre-line; }
@@ -86,6 +87,7 @@
   footer .resumo { font-size: 14px; line-height: 1.45; }
   footer button { padding: 12px 20px; min-height: 44px; border: 0; border-radius: 8px; background: #FFFFFF; color: #1B1B1A; font-size: 14px; font-weight: 700; }
   footer button:disabled { opacity: 0.6; cursor: default; }
+  footer .acoes button.segundo { background: transparent; color: #FFFFFF; border: 1px solid #FFFFFF; }
   .fundo { position: fixed; inset: 0; background: rgba(27, 27, 26, 0.45); display: flex; align-items: center; justify-content: center; padding: 24px; }
   .janela { background: #FFFFFF; border-radius: 12px; padding: 20px 24px; max-width: 560px; width: 100%; display: flex; flex-direction: column; gap: 12px; max-height: 85vh; overflow: auto; }
   .janela h2 { margin: 0; font-size: 18px; }
@@ -114,6 +116,7 @@
     <div style="display: flex; flex-direction: column; gap: 2px">
       <div class="sobretitulo">pet_sint · revisão</div>
       <div class="titulo" id="titulo">Petições para aprovar</div>
+      <div class="pequeno" id="ensaios-antigos"></div>
     </div>
     <div class="chips">
       <span class="chip a" id="n-aprov">0 aprovados</span>
@@ -143,7 +146,10 @@
   </div>
   <footer>
     <div class="resumo" id="resumo"></div>
-    <button type="button" id="aplicar">Aplicar revisão</button>
+    <div class="acoes">
+      <button type="button" class="segundo" id="levar">Levar ao banco o que já foi decidido</button>
+      <button type="button" id="aplicar">Aplicar revisão</button>
+    </div>
   </footer>
 </div>
 <div id="janela"></div>
@@ -155,6 +161,7 @@ const estado = {
   abertos: {}, rascunhos: {}, mensagens: {},
   sujos: {}, salvosEm: {}, confirmando: {},
   lidos: {}, nomes: {},  // brief 041: o que o servidor tinha em cada trecho quando a página o leu
+  ensaiosAntigos: 0, banco: null, duvidas: [], trocas: {}, listas: {}, respostas: {},  // brief 054
   sugestoes: [], pendentesSug: 0, observacoes: {},
   propostas: [], pendentesVar: 0, cobertura: [], trocandoVariante: {}, pedindoTipos: {}, tipos: {}, filtroVariante: "",  // brief 038  // brief 037  // alterações não salvas e o horário do último salvamento
 };
@@ -235,7 +242,8 @@ const comTexto = (r) => !!(r && (r.motivo.trim() || r.versao.trim()));
 
 async function carregarTudo() {
   const r = await pegar("/api/rodadas");
-  estado.rodadas = r.rodadas;
+  estado.rodadas = r.rodadas; estado.ensaiosAntigos = r.ensaios_antigos;
+  await carregarDuvidas();
   if (!estado.rodada) estado.rodada = r.inicial;
   if (!estado.rodada) {
     document.getElementById("trechos").replaceChildren(el("div", { class: "vazio" }, "Nenhuma rodada tem petições para aprovar."));
@@ -249,6 +257,14 @@ async function carregarSugestoes() {
   estado.sugestoes = s.sugestoes; estado.pendentesSug = s.pendentes;
   const v = await pegar("/api/variantes");  // brief 038
   estado.propostas = v.propostas; estado.pendentesVar = v.pendentes; estado.cobertura = v.cobertura;
+}
+
+// Brief 054: as dúvidas são opcionais e não contam em "a revisar"; o resultado no banco
+// inteiro só é lido quando o senhor abre a aba dele.
+async function carregarDuvidas() {
+  estado.duvidas = (await pegar("/api/duvidas")).duvidas;
+  estado.trocas = {};
+  estado.banco = estado.filtro === "banco" ? await pegar("/api/propagacao") : null;
 }
 
 async function carregarRodada() {
@@ -550,6 +566,10 @@ function desenharCabecalho() {
   } else {
     titulo.append(estado.rodada || "");
   }
+  const antigos = estado.ensaiosAntigos;  // brief 054
+  document.getElementById("ensaios-antigos").textContent = !antigos ? "" : antigos === 1
+    ? "1 ensaio antigo guardado. Ele não recebe correções."
+    : antigos + " ensaios antigos guardados. Eles não recebem correções.";
   const pend = estado.peticoes.reduce((s, p) => s + p.a_revisar, 0);  // brief 044
   const aprov = estado.peticoes.reduce((s, p) => s + p.aprovados, 0);
   const reprov = estado.peticoes.reduce((s, p) => s + p.reprovados, 0);
@@ -577,9 +597,12 @@ function desenharPeticao() {
   document.getElementById("nome-peticao").textContent = p.id + " · " + p.rotulo;
   const visiveis = p.trechos.filter(passa);
   document.getElementById("sub-peticao").textContent = p.materia + " · " + visiveis.length + " de " + p.trechos.length + " trechos";
-  const opcoes = [["todos", "Todos"], ["revisar", "A revisar"], ["aprovados", "Aprovados"], ["reprovados", "Reprovados"], ["atualizados", "Atualizados pelo agente"], ["sugestoes", "Sugestões de elemento (" + estado.pendentesSug + ")"], ["variantes", "Variantes a validar (" + estado.pendentesVar + ")"]];
+  const opcoes = [["todos", "Todos"], ["revisar", "A revisar"], ["aprovados", "Aprovados"], ["reprovados", "Reprovados"], ["atualizados", "Atualizados pelo agente"], ["sugestoes", "Sugestões de elemento (" + estado.pendentesSug + ")"], ["variantes", "Variantes a validar (" + estado.pendentesVar + ")"],
+    ["banco", "Banco inteiro"], ["duvidas", "Dúvidas (" + estado.duvidas.length + ")"]];  // brief 054
   document.getElementById("filtro").replaceChildren(...opcoes.map(([v, nome]) =>
-    el("button", { type: "button", class: estado.filtro === v ? "ativo" : "", "aria-pressed": estado.filtro === v ? "true" : "false", onclick: () => { estado.filtro = v; desenhar(); } }, nome)));
+    el("button", { type: "button", class: estado.filtro === v ? "ativo" : "", "aria-pressed": estado.filtro === v ? "true" : "false", onclick: () => abrirFiltro(v) }, nome)));
+  if (estado.filtro === "banco") { desenharBanco(); return; }  // brief 054
+  if (estado.filtro === "duvidas") { desenharDuvidas(); return; }  // brief 054
   if (estado.filtro === "variantes") {  // brief 038: as propostas de variantes novas
     document.getElementById("sub-peticao").textContent = estado.pendentesVar + " proposta(s) de variantes a validar";
     document.getElementById("trechos").replaceChildren(...(estado.propostas.length ? estado.propostas.map(cartaoVariantes) : [el("div", { class: "vazio" }, "Nenhum pedido de variantes ainda. Use “Este elemento tem tipos diferentes” no cartão do trecho.")]));
@@ -793,6 +816,182 @@ function cartaoVariantes(p) {
     msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : "") }, msg.texto) : null);
 }
 
+// --- banco inteiro (brief 054) ----------------------------------------------------------
+
+async function abrirFiltro(v) {
+  estado.filtro = v;
+  if (v === "banco" && !estado.banco) {
+    document.getElementById("trechos").replaceChildren(el("div", { class: "vazio" }, "Lendo o banco inteiro…"));
+    try { estado.banco = await pegar("/api/propagacao"); }
+    catch (falha) { document.getElementById("trechos").replaceChildren(el("div", { class: "alerta" }, falha.message)); return; }
+  }
+  desenhar();
+}
+
+const GRUPOS_DO_BANCO = [
+  ["texto_igual", "Mudaram, texto igual"], ["troca_de_forma", "Mudaram, troca de forma"],
+  ["conteudo", "Mudaram, com a IA"], ["resposta", "Mudaram, pela sua resposta"],
+  ["mantida", "Mantidas"], ["duvida", "Em dúvida"], ["desfeita", "Desfeitas pelo senhor"],
+];
+const grupoDoItem = (i) => (i.situacao === "mudou" ? i.camada : i.situacao);
+const POR_VEZ = 50;
+
+function desenharBanco() {
+  const b = estado.banco;
+  document.getElementById("sub-peticao").textContent = "O que cada correção fez nas petições-modelo, nos lotes e nas rodadas aprovadas";
+  if (!b) { abrirFiltro("banco"); return; }
+  document.getElementById("trechos").replaceChildren(
+    ...(b.fora.length ? [el("div", { class: "alerta" }, "Fora do alcance:\n" + b.fora.map((f) => "• " + f).join("\n"))] : []),
+    ...(b.causas.length ? b.causas.map(cartaoDaCausa) : [el("div", { class: "vazio" }, "Nenhuma correção chegou ao banco ainda.")]));
+}
+
+function cartaoDaCausa(c) {
+  const k = "banco|" + c.causa;
+  const tem = (s) => c.itens.some((i) => i.situacao === s);
+  return el("section", { class: "cartao" },
+    el("div", { class: "topo" },
+      el("div", { class: "quem" }, el("span", { class: "pequeno" }, "Correção " + c.causa), el("span", { class: "elemento" }, c.nome)),
+      el("div", { class: "botoes" },
+        tem("desfeita") ? el("button", { type: "button", class: "desfazer", onclick: () => voltar("/api/refazer", { causa: c.causa }) }, "Aplicar de novo") : null,
+        tem("mudou") ? el("button", { type: "button", class: "desfazer", onclick: () => { estado.confirmando[k] = true; desenhar(); } }, "Desfazer em todas") : null)),
+    estado.confirmando[k] ? el("div", { class: "confirmar", role: "alertdialog" },
+      el("div", null, el("strong", null, "Desfazer em todas?"), " As petições mudadas por esta correção voltam ao texto anterior, sem custo. Onde outra correção mexeu depois, o texto fica como está."),
+      el("div", { class: "acoes" },
+        el("button", { type: "button", onclick: () => { delete estado.confirmando[k]; desenhar(); } }, "Cancelar"),
+        el("button", { type: "button", class: "principal", onclick: () => { delete estado.confirmando[k]; voltar("/api/desfazer", { causa: c.causa }); } }, "Desfazer em todas"))) : null,
+    ...GRUPOS_DO_BANCO.map(([grupo, nome]) => listaDoGrupo(c, grupo, nome)));
+}
+
+function listaDoGrupo(c, grupo, nome) {
+  const itens = c.itens.filter((i) => grupoDoItem(i) === grupo);
+  if (!itens.length) return null;
+  const k = c.causa + "|" + grupo;
+  const quantos = estado.listas[k] || 0;
+  return el("div", { class: "item" },
+    el("button", { type: "button", class: "ligacao", "aria-expanded": quantos ? "true" : "false", onclick: () => { estado.listas[k] = quantos ? 0 : POR_VEZ; desenhar(); } },
+      nome + ": " + c.contas[grupo] + (c.contas[grupo] === 1 ? " petição" : " petições")),
+    ...itens.slice(0, quantos).map((i) => linhaDoItem(c, i)),
+    quantos && itens.length > quantos ? el("button", { type: "button", class: "ligacao", onclick: () => { estado.listas[k] = quantos + POR_VEZ; desenhar(); } }, "Mostrar mais (" + (itens.length - quantos) + ")") : null);
+}
+
+function linhaDoItem(c, i) {
+  const k = c.causa + "|" + i.peticao + "|" + i.parte;
+  const t = estado.trocas[k];
+  const alvo = { causa: c.causa, peticao: i.peticao, parte: i.parte };
+  return el("div", { style: "margin-top: 8px" },
+    el("button", { type: "button", class: "ligacao", "aria-expanded": t ? "true" : "false", onclick: () => abrirTroca(k, alvo) }, i.peticao + ", trecho " + i.parte),
+    t ? el("div", { class: "troca" },
+      i.motivo ? el("div", null, i.motivo) : null,
+      el("div", { class: i.situacao === "mudou" ? "antes" : "depois" }, t.antes),
+      t.depois ? el("div", { class: "pequeno" }, i.situacao === "duvida" ? "Proposta:" : i.situacao === "desfeita" ? "Voltou a ser:" : "Ficou assim:") : null,
+      t.depois ? el("div", { class: "depois" }, t.depois) : null,
+      i.situacao === "mudou" ? el("button", { type: "button", class: "desfazer", onclick: () => voltar("/api/desfazer", alvo) }, "Desfazer nesta") : null,
+      i.situacao === "desfeita" ? el("button", { type: "button", class: "desfazer", onclick: () => voltar("/api/refazer", alvo) }, "Aplicar de novo nesta") : null) : null);
+}
+
+async function abrirTroca(k, alvo) {
+  if (estado.trocas[k]) delete estado.trocas[k];
+  else {
+    try { estado.trocas[k] = await pegar("/api/propagacao/troca?causa=" + q(alvo.causa) + "&peticao=" + q(alvo.peticao) + "&parte=" + alvo.parte); }
+    catch (falha) { avisarFalha("Não consegui abrir", falha); return; }
+  }
+  desenhar();
+}
+
+async function voltar(rota, alvo) {
+  try { await enviar(rota, alvo); }
+  catch (falha) { avisarFalha("Não deu para começar", falha); return; }
+  acompanhar();
+}
+
+function avisarFalha(titulo, falha) {
+  janela(el("h2", null, titulo), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar")));
+}
+
+function desenharDuvidas() {
+  document.getElementById("sub-peticao").textContent = "Trechos que a correção não mudou por falta de certeza. Responder é opcional.";
+  document.getElementById("trechos").replaceChildren(...(estado.duvidas.length ? estado.duvidas.map(cartaoDaDuvida) : [el("div", { class: "vazio" }, "Nenhuma dúvida.")]));
+}
+
+function cartaoDaDuvida(d) {
+  const quantas = d.peticoes.length;
+  const campo = el("textarea", { class: "serif", id: "duv-" + d.id, rows: "4", oninput: (ev) => { estado.respostas[d.id] = ev.target.value; } });
+  campo.value = estado.respostas[d.id] !== undefined ? estado.respostas[d.id] : d.texto;
+  const msg = estado.mensagens["duv|" + d.id];
+  return el("section", { class: "cartao" },
+    el("div", { class: "topo" }, el("div", { class: "quem" },
+      el("span", { class: "pequeno" }, "Correção " + d.causa + " · a resposta vale para " + quantas + (quantas === 1 ? " petição" : " petições de texto igual") + ": " + d.peticoes.slice(0, 8).join(", ") + (quantas > 8 ? "…" : "")),
+      el("span", { class: "elemento" }, d.nome))),
+    el("p", { class: "texto" }, d.texto),
+    el("div", { class: "alerta" }, "Por que ficou em dúvida: " + d.motivo),
+    d.proposta ? el("div", { class: "troca" }, el("span", { class: "selo" }, "Proposta"), el("div", { class: "depois" }, d.proposta)) : null,
+    el("div", { class: "botoes" },
+      el("button", { type: "button", class: "desfazer", onclick: () => responderDuvida(d, "fica") }, "Deixar como está"),
+      d.proposta ? el("button", { type: "button", class: "bt a", onclick: () => responderDuvida(d, "proposta") }, "Usar a proposta") : null),
+    el("div", { class: "campo" }, el("label", { for: "duv-" + d.id, style: "color: #4A4943" }, "Ou escreva o texto certo"), campo),
+    el("div", { class: "botoes" }, el("button", { type: "button", class: "bt a", onclick: () => responderDuvida(d, "texto") }, "Usar o meu texto")),
+    msg ? el("div", { class: "situacao erro" }, msg) : null);
+}
+
+async function responderDuvida(d, resposta) {
+  const meu = estado.respostas[d.id] !== undefined ? estado.respostas[d.id] : d.texto;
+  delete estado.mensagens["duv|" + d.id];
+  try { await enviar("/api/duvida", { id: d.id, resposta: resposta, texto: resposta === "texto" ? meu : "" }); }
+  catch (falha) { estado.mensagens["duv|" + d.id] = falha.message; desenhar(); return; }
+  delete estado.respostas[d.id];
+  await carregarDuvidas();
+  desenhar();
+}
+
+// O que muda no banco inteiro, por correção, antes de o senhor confirmar.
+function alcanceDaRevisao(e) {
+  const pet = (n) => n + (n === 1 ? " petição" : " petições");
+  return [
+    ...e.alcance.map((a) => el("div", { class: "item" }, el("strong", null, a.nome),
+      el("div", null, "Texto igual: " + pet(a.iguais) + ", de graça. Troca de forma: " + pet(a.formas) + ", de graça."
+        + (a.ler ? " A IA vai ler " + a.ler + " trecho(s): até US$ " + a.ler_dolares.toFixed(2) + "." : "")),
+      a.reescrever ? el("div", null, "Trechos que a IA pode reescrever: até " + a.reescrever + ", no máximo US$ " + a.trecho_dolares.toFixed(2) + " cada um. Só depois da leitura se sabe quantos.") : null,
+      a.desfeitas ? el("div", null, "Desfeitas pelo senhor, que continuam como estão: " + a.desfeitas + ".") : null,
+      a.descarte ? el("div", null, "A troca automática foi descartada: " + a.descarte) : null)),
+    e.fora.length ? el("div", { class: "alerta" }, "Fora do alcance:\n" + e.fora.map((f) => "• " + f).join("\n")) : null,
+  ];
+}
+
+async function aoLevar() {
+  let e;
+  try { e = await enviar("/api/levar/estimar", {}); }
+  catch (falha) { avisarFalha("Não dá para levar", falha); return; }
+  const muda = e.alcance.some((a) => a.iguais || a.formas);
+  janela(el("h2", null, muda ? "Levar ao banco o que já foi decidido?" : "O banco já tem tudo o que foi decidido"),
+    muda ? el("div", null, "Só entram as trocas que não precisam da IA. Não custa nada.") : null,
+    ...alcanceDaRevisao(e),
+    el("div", { class: "acoes" },
+      el("button", { type: "button", onclick: fecharJanela }, muda ? "Cancelar" : "Fechar"),
+      muda ? el("button", { type: "button", class: "principal", onclick: () => confirmarLevar(e.codigo) }, "Confirmar") : null));
+}
+
+async function confirmarLevar(codigo) {
+  try { await enviar("/api/levar", { codigo: codigo }); }
+  catch (falha) { avisarFalha("Não deu para começar", falha); return; }
+  acompanhar();
+}
+
+// O primeiro passo do "Aplicar revisão": a IA lê o que é novo e diz o alcance.
+async function classificar() {
+  await enviar("/api/classificar", { rodada: estado.rodada });
+  for (;;) {
+    const a = await pegar("/api/andamento");
+    if (!a.rodando) {
+      if (a.erro) throw new Error(a.erro);
+      return;
+    }
+    janela(el("h2", null, "Lendo as correções novas…"),
+      el("div", null, "A IA lê o que o senhor corrigiu para achar as petições parecidas. Este passo custa alguns centavos. O resto só começa depois que o senhor confirmar."),
+      a.linhas.length ? el("div", { class: "linhas" }, a.linhas.join("\n")) : null);
+    await new Promise((pronto) => setTimeout(pronto, 1000));
+  }
+}
+
 // --- aplicar --------------------------------------------------------------------------
 
 function janela(...filhos) {
@@ -815,24 +1014,33 @@ async function aoAplicar() {
   const naoSalvos = Object.keys(estado.sujos).filter((k) => estado.sujos[k] && comTexto(estado.rascunhos[k]));
   if (naoSalvos.length) { avisarNaoSalvos(naoSalvos); return; }
   let e;
-  try { e = await enviar("/api/estimar", { rodada: estado.rodada }); }
-  catch (falha) { janela(el("h2", null, "Não dá para aplicar"), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
+  document.getElementById("aplicar").disabled = true;
+  try {
+    e = await enviar("/api/estimar", { rodada: estado.rodada });
+    if (e.classificacoes) {  // brief 054: sem ela não se sabe o alcance; cancelar não a perde
+      await classificar();
+      e = await enviar("/api/estimar", { rodada: estado.rodada });
+    }
+  }
+  catch (falha) { avisarFalha("Não dá para aplicar", falha); return; }
+  finally { document.getElementById("aplicar").disabled = false; }
   const avisos = e.avisos.length ? el("div", { class: "alerta" }, e.avisos.map((a) => "• " + a).join("\n")) : null;
   if (!e.decisoes && !e.retomar) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
   // Brief 043: a aplicação parou antes do fim e não há decisão nova: só falta retomar.
-  const retomar = !e.decisoes && e.retomar;
+  const retomar = !e.decisoes && e.interrompida;
   janela(el("h2", null, (retomar ? "Retomar" : "Aplicar") + " a revisão da rodada " + estado.rodada + "?"),
     retomar ? el("div", null, "A última aplicação parou antes do fim. O que já foi feito não é pedido de novo.") : null,
     el("ul", null,
       el("li", null, e.decisoes + " decisão(ões) nova(s)"),
-      el("li", null, e.classificacoes + " correção(ões) a classificar pela IA"),
       el("li", null, e.versoes + " versão(ões) correta(s) a aplicar"),
-      el("li", null, e.trechos + " trecho(s) para o agente olhar nas petições parecidas"),
+      el("li", null, e.trechos + " trecho(s) para a IA ler no banco inteiro"),
       el("li", null, "até " + e.chamadas + " envio(s) à API"),
       el("li", null, "Custo estimado, no máximo: US$ " + e.dolares.toFixed(2))),
+    ...alcanceDaRevisao(e),
+    e.trechos ? el("div", { class: "item" }, "Limite por aplicação: US$ " + e.limite_por_aplicacao.toFixed(2) + ". Ao chegar nele, a revisão para, guarda o que fez e mostra quanto falta.") : null,
     e.aviso ? el("div", { class: "destaque" }, "Atenção: a estimativa passa de US$ " + e.limite_dolares.toFixed(2) + ".") : null,
     avisos,
-    el("div", { class: "pequeno" }, "A estimativa é o pior caso. Conta, com o teto de saída de cada pedido: para cada trecho, o primeiro e o segundo pedido ao agente e uma conferência; e a repetição de todo pedido cuja resposta venha fora do formato. A correção que a IA ainda não classificou conta o maior alcance possível: todos os trechos das outras petições. O gasto real costuma ser bem menor."),
+    el("div", { class: "pequeno" }, "A estimativa é o pior caso. Conta, com o teto de saída de cada pedido: para cada trecho, o primeiro e o segundo pedido ao agente e uma conferência; e a repetição de todo pedido cuja resposta venha fora do formato. O gasto real costuma ser bem menor."),
     el("div", { class: "acoes" },
       el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
       el("button", { type: "button", class: "principal", onclick: () => confirmar(e.codigo) }, retomar ? "Retomar" : "Confirmar e aplicar")));
@@ -848,33 +1056,41 @@ async function confirmar(codigo) {
 async function acompanhar() {
   const a = await pegar("/api/andamento");
   if (a.rodando) {
-    janela(el("h2", null, "Aplicando a revisão…"), el("div", { class: "pequeno" }, "Pode levar alguns minutos. Não feche o Terminal."), a.alerta ? el("div", { class: "destaque" }, a.alerta) : null, el("div", { class: "linhas" }, a.linhas.join("\n") || "começando"));
+    janela(el("h2", null, "Trabalhando…"), el("div", { class: "pequeno" }, "Pode levar alguns minutos. Não feche o Terminal."), a.alerta ? el("div", { class: "destaque" }, a.alerta) : null, el("div", { class: "linhas" }, a.linhas.join("\n") || "começando"));
     setTimeout(acompanhar, 2000);
     return;
   }
   document.getElementById("aplicar").disabled = false;
   const r = a.resultado;
-  janela(el("h2", null, a.erro ? "A aplicação parou" : "Revisão aplicada"),
+  const daRevisao = r && r.aprovados !== undefined;
+  janela(el("h2", null, a.erro ? "A aplicação parou" : daRevisao ? "Revisão aplicada" : "Pronto"),
     a.erro ? el("div", { class: "alerta" }, a.erro) : null,
     a.alerta ? el("div", { class: "destaque" }, a.alerta) : null,
-    r ? el("ul", null,
+    r && r.voltaram !== undefined ? el("div", null, r.voltaram + " petição(ões) mudada(s).") : null,
+    r && r.ficaram && r.ficaram.length ? el("div", { class: "alerta" }, "Ficaram como estão:\n" + r.ficaram.map((x) => "• " + x[0] + ": " + x[1]).join("\n")) : null,
+    r && r.levado ? el("div", null, "O que já foi decidido está no banco inteiro.") : null,
+    daRevisao ? el("ul", null,
       el("li", null, r.aprovados + " trecho(s) aprovado(s)" + (/^[er]/.test(estado.rodada || "") ? "" : " viram modelo")),
       r.desfeitos ? el("li", null, r.desfeitos + " decisão(ões) desfeita(s)") : null,
       el("li", null, r.correcoes + " correção(ões) criada(s); " + r.versoes + " versão(ões) correta(s) aplicada(s)"),
       el("li", null, "Trechos olhados pelo agente: " + r.olhados + "; atualizados: " + r.atualizados + "; mantidos: " + r.mantidos + "; a revisar pelo senhor: " + r.a_revisar),
+      el("li", null, "Petições dos lotes, das rodadas e modelos mudadas no banco inteiro: " + r.banco),
       el("li", null, "Petições a refazer inteiras: " + r.a_refazer),
       el("li", null, "Custo: US$ " + r.dolares.toFixed(2))) : null,
-    r && r.avisos.length ? el("div", { class: "alerta" }, r.avisos.map((a) => "• " + a).join("\n")) : null,
+    daRevisao && r.avisos.length ? el("div", { class: "alerta" }, r.avisos.map((a) => "• " + a).join("\n")) : null,
     r && r.arquivo ? el("div", { class: "pequeno" }, "Resultado completo em " + r.arquivo) : null,
     r && r.atualizados ? el("div", null, "Os trechos mudados aparecem no filtro “Atualizados pelo agente”, com o antes e o depois, para o senhor conferir.") : null,
     a.linhas.length ? el("div", { class: "linhas" }, a.linhas.join("\n")) : null,
-    el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Fechar")));
+    el("div", { class: "acoes" },
+      el("button", { type: "button", onclick: () => { fecharJanela(); estado.banco = null; abrirFiltro("banco"); } }, "Ver no banco inteiro"),
+      el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Fechar")));
   // Brief 041: o que está como não salvo fica no campo.
   for (const k of Object.keys(estado.abertos)) if (!estado.sujos[k]) delete estado.abertos[k];
   await carregarTudo();
 }
 
 document.getElementById("aplicar").addEventListener("click", aoAplicar);
+document.getElementById("levar").addEventListener("click", aoLevar);  // brief 054
 // Fechar ou recarregar com alteração não salva: o navegador avisa antes.
 window.addEventListener("beforeunload", (ev) => {
   if (Object.values(estado.sujos).some(Boolean)) { ev.preventDefault(); ev.returnValue = ""; }

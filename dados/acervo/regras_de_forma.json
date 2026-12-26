@@ -1,0 +1,13 @@
+{
+  "versao": "1",
+  "regras": [
+    {
+      "id": "F0001",
+      "nome": "Número do juízo como campo [Nº]",
+      "decisao": "Decisão do responsável de 25/12/2026 (brief 049): a lacuna que faz as vezes do número do juízo é escrita como o campo [Nº]; o nome do juízo não muda.",
+      "lacunas": ["___", "___ª", "___º"],
+      "antes_de": ["Vara", "Juizado", "Região", "Turma", "Câmara", "Zona", "Junta", "Seção"],
+      "para": "[Nº]"
+    }
+  ]
+}

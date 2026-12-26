@@ -388,6 +388,9 @@ def test_motivo_vira_correcao_e_atualiza_as_peticoes_modelo(amb: Ambiente) -> No
     status, estimativa = pagina.post("/api/estimar", {"rodada": "e01"})
     assert status == 200 and (estimativa["decisoes"], estimativa["classificacoes"]) == (1, 1)
     assert len(amb.api.enviados) == enviados and estimativa["dolares"] >= 0
+    pagina.classificar("e01")  # brief 054
+    _, estimativa = pagina.post("/api/estimar", {"rodada": "e01"})
+    assert estimativa["classificacoes"] == 0
     status, _ = pagina.post("/api/aplicar", {"rodada": "e01", "codigo": estimativa["codigo"]})
     assert status == 200
     andamento = pagina.esperar()

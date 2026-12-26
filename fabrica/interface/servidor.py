@@ -32,9 +32,11 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from fabrica import (
+    acervo,
     atualizacao,
     elementos,
     pendencia,
+    propagacao,
     revisao_fabrica,
     revisao_trechos,
     sugestao_elemento,
@@ -51,6 +53,7 @@ NOMES_DO_SERVIDOR = (HOST, "localhost")
 ALERTA = "O gasto passou do alerta do gasto.toml."
 PAGINA = Path(__file__).resolve().parent / "revisao.html"
 PASTAS_DE_ESCRITA = (revisao_trechos.PASTA_APROVACAO, "saida")
+LEVAR = "levar"  # brief 054
 _FORMULARIO = re.compile(r"^(B\d{2}(?:-[CDEGHIJK]\d{2}-[a-z0-9]+)?)_revisao\.md$")  # 038
 
 
@@ -83,8 +86,9 @@ class _Estimada:
     """A estimativa que a página mostrou: o código dela e o que ela leu."""
 
     codigo: str
-    rodada: str
+    rodada: str  # LEVAR: o botão "Levar ao banco o que já foi decidido"
     assinatura: str
+    classificacoes: int = 0  # brief 054: com correção por classificar, nada se aplica
 
 
 @dataclass
@@ -173,7 +177,7 @@ def _formularios(estado: _Estado, rodada: str) -> list[tuple[str, Path]]:
     return achados
 
 
-def _rodadas(estado: _Estado) -> list[str]:
+def _todas_as_rodadas(estado: _Estado) -> list[str]:
     raiz = estado.servicos.arquivos.raiz / revisao_trechos.PASTA_APROVACAO
     if not raiz.is_dir():
         return []
@@ -183,6 +187,14 @@ def _rodadas(estado: _Estado) -> list[str]:
         if (revisao_trechos.RODADA.match(p.name) or revisao_fabrica.da_fabrica(p.name))
         and _formularios(estado, p.name)
     )
+
+
+def _rodadas(estado: _Estado) -> tuple[list[str], int]:
+    """As do seletor e quantos ensaios antigos ficaram de fora (brief 054). O ensaio
+    pedido pelo Terminal (`--rodada`) continua no seletor."""
+    todas = _todas_as_rodadas(estado)
+    antigos = revisao_fabrica.ensaios_antigos(todas, estado.servicos) - {estado.rodada}
+    return [r for r in todas if r not in antigos], len(antigos)
 
 
 def _ficha(estado: _Estado, rodada: str, caso: str) -> FichaEscolha | None:
@@ -243,7 +255,8 @@ def _validar_rodada_de_modelos(rodada: str) -> str:
 
 def _api_rodadas(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
     lista = []
-    for rodada in _rodadas(estado):
+    rodadas, antigos = _rodadas(estado)
+    for rodada in rodadas:
         trechos = [t for _, c in _formularios(estado, rodada) for t in _trechos_do_formulario(c)]
         contagem = _contagem(trechos)
         lista.append(
@@ -255,7 +268,7 @@ def _api_rodadas(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
             }
         )
     inicial = estado.rodada or (lista[0]["rodada"] if lista else None)
-    return {"rodadas": lista, "inicial": inicial}
+    return {"rodadas": lista, "inicial": inicial, "ensaios_antigos": antigos}
 
 
 def _correcoes(estado: _Estado) -> list[dict[str, Any]]:
@@ -395,7 +408,7 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     do_elemento = variantes.todas(arquivos).get(codigo, [])  # brief 038
     situacoes = pendencia.situacoes(arquivos)  # brief 044
     lista = []
-    for rodada in _rodadas(estado):
+    for rodada in _todas_as_rodadas(estado):
         for caso, caminho in _formularios(estado, rodada):
             for t in _trechos_do_formulario(caminho):
                 if _codigo(banco, t.trecho) == codigo:
@@ -622,37 +635,83 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     return {"salvo": True, "lido": {"decisao": decisao, "motivo": motivo, "versao": versao}}
 
 
-def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
-    rodada = _validar_rodada(_texto(corpo, "rodada"))
-    arquivos = estado.servicos.arquivos
-    try:
-        # Brief 046: os mesmos passos, com as regras das petições da fábrica.
-        if revisao_fabrica.da_fabrica(rodada):
-            novidades = revisao_fabrica.novidades_da_rodada(rodada, arquivos)
-            e = revisao_fabrica.estimar(rodada, estado.servicos, novidades)
-            assinatura = revisao_fabrica.assinatura(rodada, arquivos, novidades)
-        else:
-            novidades = revisao_trechos.novidades_da_rodada(rodada, arquivos)
-            e = revisao_trechos.estimar(rodada, estado.servicos, novidades)
-            assinatura = revisao_trechos.assinatura(rodada, arquivos, novidades)
-    except revisao_trechos.ErroRevisao as erro:
-        raise ErroPedido(str(erro)) from None
+def _das_novidades(estado: _Estado, rodada: str) -> tuple[revisao_trechos.Estimativa, str]:
+    """A estimativa e a assinatura das decisões que ela leu."""
+    servicos = estado.servicos
+    # Brief 046: os mesmos passos, com as regras das petições da fábrica.
+    if revisao_fabrica.da_fabrica(rodada):
+        novidades = revisao_fabrica.novidades_da_rodada(rodada, servicos.arquivos)
+        return (
+            revisao_fabrica.estimar(rodada, servicos, novidades),
+            revisao_fabrica.assinatura(rodada, servicos, novidades),
+        )
+    novidades = revisao_trechos.novidades_da_rodada(rodada, servicos.arquivos)
+    return (
+        revisao_trechos.estimar(rodada, servicos, novidades),
+        revisao_trechos.assinatura(rodada, servicos, novidades),
+    )
+
+
+def _guardar_estimativa(
+    estado: _Estado, rodada: str, e: revisao_trechos.Estimativa, assinatura: str
+) -> dict[str, Any]:
     codigo = secrets.token_hex(8)
     with estado.trava:
-        estado.estimada = _Estimada(codigo, rodada, assinatura)
+        estado.estimada = _Estimada(codigo, rodada, assinatura, e.classificacoes)
     return {
         "codigo": codigo,
         "retomar": e.retomar,
+        "interrompida": e.interrompida,  # brief 054
         "decisoes": e.decisoes,
         "classificacoes": e.classificacoes,
         "versoes": e.versoes,
         "trechos": e.trechos,
         "chamadas": e.chamadas,  # brief 043
-        "dolares": round(e.dolares, 2),
+        "dolares": propagacao.em_dolares(e.custo_milionesimos),
         "aviso": e.aviso,
         "limite_dolares": e.limite_centavos / 100,
         "avisos": list(e.avisos),  # brief 041
+        # Brief 054: por correção, o que muda no banco inteiro.
+        "alcance": [_do_alcance(a) for a in e.alcances],
+        "fora": list(e.fora),
+        "limite_por_aplicacao": (
+            estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100
+        ),
     }
+
+
+def _do_alcance(a: propagacao.Alcance) -> dict[str, Any]:
+    return {
+        "causa": "" if a.causa.startswith("nova:") else a.causa,
+        "nome": a.nome,
+        "iguais": a.iguais,
+        "formas": a.formas,
+        "ler": a.ler,
+        "ler_dolares": propagacao.em_dolares(a.custo_triagem),
+        "reescrever": a.reescrever,
+        "trecho_dolares": propagacao.em_dolares(a.custo_por_trecho),
+        "desfeitas": a.desfeitas,
+        "descarte": a.descarte,
+    }
+
+
+def _post_estimar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    rodada = _validar_rodada(_texto(corpo, "rodada"))
+    try:
+        e, assinatura = _das_novidades(estado, rodada)
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    return _guardar_estimativa(estado, rodada, e, assinatura)
+
+
+def _assinatura_de_levar(estado: _Estado) -> str:
+    return repr([c.id for c in propagacao.causas(estado.servicos)])
+
+
+def _post_estimar_levar(estado: _Estado, _: dict[str, Any]) -> dict[str, Any]:
+    """Brief 054: o que o botão "Levar ao banco o que já foi decidido" mudaria."""
+    e = revisao_trechos.estimar_levar(estado.servicos)
+    return _guardar_estimativa(estado, LEVAR, e, _assinatura_de_levar(estado))
 
 
 def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
@@ -664,6 +723,9 @@ def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
         "avisos": list(r.avisos),  # brief 041
         "correcoes": len(r.correcoes),
         "versoes": len(r.versoes),
+        "banco": sum(
+            n for x in r.no_banco for k, n in x.contas.items() if k not in ("mantido", "duvida")
+        ),  # brief 054
         "olhados": len(feitas),
         "atualizados": sum(a.situacao == "atualizado" for a in feitas),
         "mantidos": sum(a.situacao == "mantido" for a in feitas),
@@ -680,10 +742,12 @@ def _conferir_estimativa(estado: _Estado, rodada: str, codigo: str) -> None:
     if estimada is None or not codigo or (estimada.codigo, estimada.rodada) != (codigo, rodada):
         raise ErroPedido("falta a estimativa: clique de novo em Aplicar revisão")
     try:
-        if revisao_fabrica.da_fabrica(rodada):
-            agora = revisao_fabrica.assinatura(rodada, estado.servicos.arquivos)
+        if rodada == LEVAR:
+            agora = _assinatura_de_levar(estado)
+        elif revisao_fabrica.da_fabrica(rodada):
+            agora = revisao_fabrica.assinatura(rodada, estado.servicos)
         else:
-            agora = revisao_trechos.assinatura(rodada, estado.servicos.arquivos)
+            agora = revisao_trechos.assinatura(rodada, estado.servicos)
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
     estado.estimada = None
@@ -692,11 +756,14 @@ def _conferir_estimativa(estado: _Estado, rodada: str, codigo: str) -> None:
             "as decisões mudaram depois da estimativa: nada foi aplicado; clique de novo em "
             "Aplicar revisão para ver a estimativa nova"
         )
+    if estimada.classificacoes:  # brief 054: o alcance ainda não foi mostrado
+        raise ErroPedido("há correção por classificar: clique de novo em Aplicar revisão")
 
 
-def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
-    rodada = _validar_rodada(_texto(corpo, "rodada"))
-    _conferir_estimativa(estado, rodada, _texto(corpo, "codigo"))
+def _em_segundo_plano(
+    estado: _Estado, trabalho: Callable[[Callable[[str], None]], dict[str, Any]]
+) -> dict[str, Any]:
+    """Começa o trabalho e responde na hora; a página acompanha por `/api/andamento`."""
     estado.rodando, estado.linhas, estado.erro, estado.resultado = True, [], None, None
 
     def anotar(linha: str) -> None:
@@ -707,16 +774,9 @@ def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         resultado: dict[str, Any] | None = None
         erro: str | None = None
         try:
-            if revisao_fabrica.da_fabrica(rodada):
-                feito = revisao_fabrica.aplicar(rodada, estado.servicos, avisar=anotar)
-            else:
-                feito = revisao_trechos.aplicar(rodada, estado.servicos, avisar=anotar)
-            resultado = _resumo(feito)
+            resultado = trabalho(anotar)
         except revisao_trechos.Parada as parada:
-            erro = (
-                f"parou ({parada.situacao}): clique em Aplicar revisão e em Retomar; "
-                "o que já foi feito não é pedido de novo"
-            )
+            erro = _da_parada(estado, parada)
         except Exception as falha:  # a página mostra a falha em vez de travar
             erro = f"{type(falha).__name__}: {falha}"
         with estado.trava:
@@ -724,6 +784,167 @@ def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
 
     threading.Thread(target=trabalhar, daemon=True).start()
     return {"iniciado": True}
+
+
+def _da_parada(estado: _Estado, parada: revisao_trechos.Parada) -> str:
+    if parada.situacao != "limite":
+        return (
+            f"parou ({parada.situacao}): clique em Aplicar revisão e em Retomar; "
+            "o que já foi feito não é pedido de novo"
+        )
+    limite = estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100
+    levantamento = propagacao.Levantamento(estado.servicos)
+    faltam = [levantamento.alcance(c) for c in propagacao.causas(estado.servicos)]
+    ler, reescrever = sum(a.ler for a in faltam), sum(a.reescrever for a in faltam)
+    return (
+        f"parou no limite de US$ {limite:.2f} por aplicação. Falta a IA ler {ler} trecho(s) e "
+        f"olhar até {reescrever} na petição inteira. O que já foi feito está guardado: clique "
+        "em Aplicar revisão de novo para continuar; nada é pedido duas vezes"
+    )
+
+
+def _post_classificar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Brief 054: o primeiro passo do "Aplicar revisão": a IA classifica o que é novo."""
+    rodada = _validar_rodada(_texto(corpo, "rodada"))
+
+    def classificar(anotar: Callable[[str], None]) -> dict[str, Any]:
+        if revisao_fabrica.da_fabrica(rodada):
+            revisao_fabrica.classificar_rodada(rodada, estado.servicos, anotar)
+        else:
+            revisao_trechos.classificar_rodada(rodada, estado.servicos, anotar)
+        return {"classificado": True}
+
+    return _em_segundo_plano(estado, classificar)
+
+
+def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    rodada = _validar_rodada(_texto(corpo, "rodada"))
+    _conferir_estimativa(estado, rodada, _texto(corpo, "codigo"))
+
+    def aplicar(anotar: Callable[[str], None]) -> dict[str, Any]:
+        if revisao_fabrica.da_fabrica(rodada):
+            return _resumo(revisao_fabrica.aplicar(rodada, estado.servicos, avisar=anotar))
+        return _resumo(revisao_trechos.aplicar(rodada, estado.servicos, avisar=anotar))
+
+    return _em_segundo_plano(estado, aplicar)
+
+
+def _post_levar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Brief 054: só as trocas sem IA das correções e regras que já existem."""
+    _conferir_estimativa(estado, LEVAR, _texto(corpo, "codigo"))
+
+    def levar(anotar: Callable[[str], None]) -> dict[str, Any]:
+        revisao_trechos.levar(estado.servicos, anotar)
+        return {"levado": True}
+
+    return _em_segundo_plano(estado, levar)
+
+
+def _parte(corpo: dict[str, Any]) -> int | None:
+    parte = corpo.get("parte")
+    if parte is not None and (not isinstance(parte, int) or isinstance(parte, bool)):
+        raise ErroPedido("parte: número")
+    return parte
+
+
+def _voltar(
+    estado: _Estado, corpo: dict[str, Any], acao: Callable[..., propagacao.Volta]
+) -> dict[str, Any]:
+    """Desfazer ou refazer: em todas ou, com `peticao`, só nela."""
+    causa = _texto(corpo, "causa")
+    if not causa:
+        raise ErroPedido("causa: qual correção")
+    peticao, parte = _texto(corpo, "peticao") or None, _parte(corpo)
+
+    def voltar(_: Callable[[str], None]) -> dict[str, Any]:
+        volta = acao(causa, estado.servicos, peticao, parte)
+        return {"voltaram": len(volta.mudadas), "ficaram": [list(x) for x in volta.nao_mudadas]}
+
+    return _em_segundo_plano(estado, voltar)
+
+
+def _post_desfazer(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    return _voltar(estado, corpo, propagacao.desfazer)
+
+
+def _post_refazer(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    return _voltar(estado, corpo, propagacao.refazer)
+
+
+def _api_propagacao(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    """Brief 054: o resultado por correção, sem os textos, e o que ficou de fora."""
+    lista = []
+    for causa, itens in propagacao.resultado(estado.servicos):
+        contas: dict[str, set[str]] = {}
+        for i in itens:
+            chave = i.camada if i.situacao == "mudou" else i.situacao
+            contas.setdefault(chave, set()).add(i.peticao)
+        lista.append(
+            {
+                "causa": causa.id,
+                "nome": causa.nome,
+                "contas": {k: len(ids) for k, ids in contas.items()},
+                "itens": [
+                    {
+                        "peticao": i.peticao,
+                        "parte": i.parte,
+                        "situacao": i.situacao,
+                        "camada": i.camada,
+                        "motivo": i.motivo,
+                    }
+                    for i in itens
+                ],
+            }
+        )
+    lido = acervo.ler(estado.servicos)
+    return {
+        "causas": lista,
+        "fora": [*lido.avisos, *(f"{id_}: {motivo}" for id_, motivo in lido.fora)],
+        "duvidas": len(propagacao.duvidas(estado.servicos)),
+    }
+
+
+def _api_troca(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
+    """O antes e o depois de um trecho."""
+    pedido = (q.get("causa"), q.get("peticao"), q.get("parte"))
+    for causa, itens in propagacao.resultado(estado.servicos):
+        for i in itens:
+            if (causa.id, i.peticao, str(i.parte)) == pedido:
+                return {"antes": i.antes, "depois": i.depois, "situacao": i.situacao}
+    raise ErroPedido("esta troca não existe")
+
+
+def _api_duvidas(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    return {
+        "duvidas": [
+            {
+                "id": d.id,
+                "causa": d.causa,
+                "nome": d.nome,
+                "texto": d.texto,
+                "proposta": d.proposta,
+                "motivo": d.motivo,
+                "peticoes": sorted({peticao for peticao, _ in d.onde}),
+            }
+            for d in propagacao.duvidas(estado.servicos)
+        ]
+    }
+
+
+def _post_duvida(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    resposta = _texto(corpo, "resposta")
+    if resposta not in ("fica", "proposta", "texto"):
+        raise ErroPedido("resposta: fica, proposta ou texto")
+    try:
+        volta = propagacao.responder(
+            _texto(corpo, "id"),
+            resposta,  # type: ignore[arg-type]
+            _texto(corpo, "texto"),
+            estado.servicos,
+        )
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"mudadas": len(volta.mudadas), "ficaram": [list(x) for x in volta.nao_mudadas]}
 
 
 ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {
@@ -734,6 +955,9 @@ ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {
     "/api/andamento": _api_andamento,
     "/api/sugestoes": _api_sugestoes,  # brief 037
     "/api/variantes": _api_variantes,  # brief 038
+    "/api/propagacao": _api_propagacao,  # brief 054
+    "/api/propagacao/troca": _api_troca,  # brief 054
+    "/api/duvidas": _api_duvidas,  # brief 054
 }
 ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/decisao": _post_decisao,
@@ -743,11 +967,17 @@ ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/variante": _post_variante,  # brief 038
     "/api/variantes/pedir": _post_pedir_variantes,  # brief 038
     "/api/variantes/validar": _post_validar_variantes,  # brief 038
+    "/api/classificar": _post_classificar,  # brief 054
+    "/api/levar/estimar": _post_estimar_levar,  # brief 054
+    "/api/levar": _post_levar,  # brief 054
+    "/api/desfazer": _post_desfazer,  # brief 054
+    "/api/refazer": _post_refazer,  # brief 054
+    "/api/duvida": _post_duvida,  # brief 054
 }
 
 
 # As que só leem; toda outra rota de ROTAS_POST grava e passa pela trava (brief 041).
-SO_LEITURA = frozenset({"/api/estimar"})
+SO_LEITURA = frozenset({"/api/estimar", "/api/levar/estimar"})
 
 
 def _atender_post(estado: _Estado, caminho: str, corpo: dict[str, Any]) -> dict[str, Any]:

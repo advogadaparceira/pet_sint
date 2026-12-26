@@ -120,8 +120,15 @@ class Pagina:
         return lida
 
     def aplicar(self) -> tuple[int, Any]:
-        """Brief 043: aplicar exige o código da estimativa."""
+        """Brief 043: aplicar exige o código da estimativa. Brief 054: antes, a
+        classificação do que é novo."""
+        self.classificar()
         return self.post("/api/aplicar", {"rodada": RODADA, "codigo": self.estimar()["codigo"]})
+
+    def classificar(self, rodada: str = RODADA) -> None:
+        assert self.post("/api/classificar", {"rodada": rodada})[0] == 200
+        andamento = self.esperar()
+        assert andamento["erro"] is None, andamento
 
     def esperar(self) -> dict[str, Any]:
         """O andamento, depois de a aplicação terminar."""
@@ -294,21 +301,24 @@ def test_estimar_antes_de_aplicar(amb: Ambiente, pagina: Pagina) -> None:
     enviados = len(amb.api.enviados)
     status, estimativa = pagina.post("/api/estimar", {"rodada": RODADA})
     assert status == 200
-    # Brief 043: a correção ainda não classificada conta todos os trechos da outra petição.
-    assert estimativa["classificacoes"] == 1 and estimativa["trechos"] == 9
-    assert estimativa["chamadas"] == 2 + 6 * 9
+    # Brief 054: antes da classificação, só o custo dela; o alcance vem depois.
+    assert estimativa["classificacoes"] == 1 and estimativa["trechos"] == 0
+    assert estimativa["chamadas"] == 2 and estimativa["alcance"] == []
     assert estimativa["dolares"] > 0
     assert estimativa["aviso"] == (estimativa["dolares"] > 5)
     assert len(amb.api.enviados) == enviados  # estimar não chama a API
-    # No Terminal, sem confirmação nada é aplicado.
+    # No Terminal, sem confirmação nada é aplicado: só a classificação foi feita.
     argumentos = ["revisao", "--aplicar", "--rodada", RODADA]
     pagina.fechar()
     assert principal.executar(argumentos, amb.servicos, lambda pergunta: "n") == 1
-    assert len(amb.api.enviados) == enviados
+    assert len(amb.api.enviados) == enviados + 1
     assert revisao_trechos.ler_correcoes(amb.arquivos) == []
     # Pela página: aplicar e acompanhar o andamento.
     nova = Pagina(amb)
     try:
+        estimativa = nova.estimar()  # a classificação ficou guardada
+        assert estimativa["classificacoes"] == 0 and estimativa["trechos"] == 1
+        assert estimativa["chamadas"] == 2 + 6 and estimativa["alcance"][0]["ler"] == 1
         status, corpo = nova.aplicar()
         assert status == 200 and corpo["iniciado"] is True
         andamento = nova.esperar()
@@ -525,8 +535,8 @@ def test_com_a_aplicacao_em_andamento_nada_grava(
     assert pagina.aplicar()[0] == 200
     try:
         assert comecou.wait(10)
-        gravam = set(servidor.ROTAS_POST) - {"/api/estimar"}
-        assert len(gravam) == 6
+        gravam = set(servidor.ROTAS_POST) - {"/api/estimar", "/api/levar/estimar"}
+        assert len(gravam) == 11
         for rota in sorted(gravam):
             status, resposta = pagina.post(rota, _decisao(decisao="aprovo"))
             assert status == 400 and "sendo aplicada" in resposta["erro"], rota
@@ -659,6 +669,11 @@ def test_aplicar_sem_estimativa_e_recusado(amb: Ambiente, pagina: Pagina) -> Non
     assert status == 400 and "mudaram depois da estimativa" in corpo["erro"]
     assert len(amb.api.enviados) == enviados
     assert revisao_trechos.ler_correcoes(amb.arquivos) == []
+    # Brief 054: com correção por classificar, o alcance ainda não foi mostrado.
+    dados = {"rodada": RODADA, "codigo": pagina.estimar()["codigo"]}
+    status, corpo = pagina.post("/api/aplicar", dados)
+    assert status == 400 and "por classificar" in corpo["erro"]
+    pagina.classificar()
     # O código vale uma vez.
     codigo = pagina.estimar()["codigo"]
     dados = {"rodada": RODADA, "codigo": codigo}
@@ -740,7 +755,7 @@ def test_portas_tentadas_vem_do_config(tmp_path: Path) -> None:
 def test_pagina_diz_o_que_a_estimativa_conta(pagina: Pagina) -> None:
     aplicar = _funcao(pagina.get("/"), "aoAplicar")
     assert "e.chamadas" in aplicar
-    for frase in ("segundo pedido", "maior alcance possível", "uma conferência"):
+    for frase in ("segundo pedido", "uma conferência", "Limite por aplicação"):
         assert frase in aplicar
 
 
@@ -760,8 +775,18 @@ def da_mesa(amb: Ambiente) -> Iterator[Pagina]:
 
 
 IDS_DA_PAGINA = [
-    *("titulo", "n-aprov", "n-reprov", "n-pend", "peticoes", "nome-peticao", "sub-peticao"),
-    *("filtro", "trechos", "parecidos", "correcoes", "cobertura", "resumo", "aplicar", "janela"),
+    *(
+        "titulo",
+        "ensaios-antigos",
+        "n-aprov",
+        "n-reprov",
+        "n-pend",
+        "peticoes",
+        "nome-peticao",
+        "sub-peticao",
+    ),
+    *("filtro", "trechos", "parecidos", "correcoes", "cobertura", "resumo", "levar"),
+    *("aplicar", "janela"),
 ]
 
 
@@ -910,6 +935,8 @@ def test_a_estrutura_da_pagina_e_a_mesma(pagina: Pagina) -> None:
         ("atualizados", "Atualizados pelo agente"),
         ("sugestoes", "Sugestões de elemento "),
         ("variantes", "Variantes a validar "),
+        ("banco", "Banco inteiro"),  # brief 054
+        ("duvidas", "Dúvidas "),  # brief 054
     ]
     corpo = html.split("<body>", 1)[1].split("<script", 1)[0]
     assert re.findall(r'id="([^"]+)"', corpo) == IDS_DA_PAGINA

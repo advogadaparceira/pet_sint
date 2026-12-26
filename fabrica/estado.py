@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
 from fabrica.comum.api_claude import ApiClaude
-from fabrica.comum.arquivos import Arquivos
+from fabrica.comum.arquivos import Arquivos, PastaDeLeitura
 from fabrica.comum.config import Config
 from fabrica.comum.congelamento import Congelamento
 from fabrica.comum.formatos import (
@@ -123,6 +123,7 @@ class Servicos:
     gasto: ControleGasto
     relogio: Callable[[], datetime.datetime]
     modo_teste: bool
+    lotes: PastaDeLeitura | None = None  # brief 054: a pasta dos lotes, só para ler
 
 
 def passou_do_alerta(servicos: Servicos) -> bool:

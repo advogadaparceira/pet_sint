@@ -1,0 +1,646 @@
+"""O banco inteiro: tudo o que uma correção do responsável alcança (brief 054).
+
+| Parte               | Onde está                                       |
+|---------------------|-------------------------------------------------|
+| petições-modelo     | `saida/base/` (`b01_B03`), pelas versões dela   |
+| lotes               | `pasta_dos_lotes`, linhas `conferida` do índice |
+| rodadas aprovadas   | `saida/aprovadas/` (`rNN`), depois de publicadas |
+
+Os ensaios (`eNN`) ficam de fora: eles medem o que a fábrica escreveu.
+
+O original dos lotes e das rodadas nunca muda. A versão corrigida é gravada em
+`saida/acervo/versoes/<id>_r<n>.md`, e o `<id>_r<n>.json`, por último: sem ele a versão não
+existe, e o `.md` de uma interrupção é aceito se for igual. O `.json` guarda o SHA-256 do
+original; se o original mudar depois, a petição sai do alcance, com o motivo.
+
+`versao_atual` devolve o texto mais novo de uma petição: é por ela que se lê o banco.
+"""
+
+from __future__ import annotations
+
+import csv
+import functools
+import hashlib
+import io
+import itertools
+import json
+import re
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit
+
+from fabrica import atualizacao, elementos, revisao_fabrica, revisao_trechos
+from fabrica.comum.arquivos import Arquivos, ErroArquivo
+from fabrica.comum.formatos import CamadaDaTroca, Diploma, TabelaNormas, VersaoAcervo
+from fabrica.conferencia import citacoes
+from fabrica.estado import RefPeca, Servicos
+
+__all__ = [
+    "Acervo",
+    "ErroAcervo",
+    "NormasDosLotes",
+    "Peticao",
+    "Trecho",
+    "ler",
+    "versao_atual",
+]
+
+VERSOES = "saida/acervo/versoes"
+APROVADAS = "saida/aprovadas"
+INDICE = "indice.csv"
+NORMAS = "normas_conferidas.csv"
+CONFERIDA = "conferida"
+BASE, LOTES, RODADAS = "base", "lotes", "rodadas"
+MUDOU = "o original mudou depois da correção"
+_NOME_SEGURO = re.compile(r"[A-Za-z0-9_-]{1,80}")
+_DA_BASE = re.compile(r"^(b\d{2})_(B\d{2}.*)$")
+_DA_RODADA = re.compile(r"^(r\d{2})_([a-z_]+)_(\d{3})_v(\d)$")
+
+
+class ErroAcervo(Exception):
+    """Petição que não está no banco, ou original que mudou depois da correção."""
+
+
+@dataclass(frozen=True)
+class Trecho:
+    parte: int
+    codigo: str
+    variante: str | None
+    texto: str  # sem as linhas em branco das pontas
+    inicio: int = 0  # as linhas do texto dentro da petição, só fora da base
+    fim: int = 0
+    exemplo: str = ""  # na base, o id do trecho no banco de exemplos
+    aprovado: bool = False  # na base, aprovado pelo responsável
+
+
+@dataclass(frozen=True)
+class Peticao:
+    id: str
+    origem: str  # base, lotes ou rodadas
+    tipo: str  # o nome completo do tipo de peça
+    area: str
+    rito: str
+    texto: str  # com os marcadores, quando a petição os tem
+    numero: int  # 1 é o original
+    trechos: tuple[Trecho, ...]
+    sha256: str = ""
+    ficha: str = ""  # o que o pedido de reescrita leva do caso
+
+    @property
+    def contexto(self) -> str:
+        return f"tipo: {self.tipo}; área: {self.area or 'não informada'}; rito: {self.rito}"
+
+    def trecho(self, parte: int) -> Trecho | None:
+        return next((t for t in self.trechos if t.parte == parte), None)
+
+
+# ---------------------------------------------------------------------------
+# As partes de uma petição de fora da base
+# ---------------------------------------------------------------------------
+
+
+def _miolo(linhas: Sequence[str], inicio: int, fim: int) -> tuple[int, int]:
+    """As linhas do texto, sem as em branco das pontas."""
+    while inicio < fim and not linhas[inicio].strip():
+        inicio += 1
+    while fim > inicio and not linhas[fim - 1].strip():
+        fim -= 1
+    return inicio, fim
+
+
+def _dos_marcadores(texto: str) -> tuple[Trecho, ...]:
+    linhas = texto.split("\n")
+    partes = [p for p in elementos.ler_marcadores(texto) if p.codigo is not None]
+    trechos = []
+    for n, (parte, faixa) in enumerate(zip(partes, elementos.faixas(texto), strict=True), start=1):
+        inicio, fim = _miolo(linhas, faixa[0] + 1, faixa[1])
+        do_trecho = "\n".join(linhas[inicio:fim])
+        trechos.append(Trecho(n, parte.codigo or "", parte.variante, do_trecho, inicio, fim))
+    return tuple(trechos)
+
+
+def _dos_titulos(texto: str, tipo: str, arquivos: Arquivos) -> tuple[Trecho, ...]:
+    """A petição da fábrica não tem marcador: o elemento é o do bloco, pelo título."""
+    linhas = texto.split("\n")
+    titulos = revisao_fabrica.linhas_dos_titulos(texto)
+    codigos = revisao_fabrica.codigos_dos_titulos([t for _, t in titulos], tipo, arquivos)
+    trechos = []
+    limites = [i for i, _ in titulos[1:]] + [len(linhas)]
+    for n, ((onde, _), limite, codigo) in enumerate(
+        zip(titulos, limites, codigos, strict=True), start=1
+    ):
+        inicio, fim = _miolo(linhas, onde + 1, limite)
+        trechos.append(Trecho(n, codigo, None, "\n".join(linhas[inicio:fim]), inicio, fim))
+    return tuple(trechos)
+
+
+def estrutura(texto: str) -> list[str]:
+    """As linhas de marcador e de título: nenhuma troca pode mudá-las."""
+    return [li for li in texto.split("\n") if li.startswith(("<!--", "#"))]
+
+
+def _trocar_linhas(texto: str, trecho: Trecho, novo: str) -> str:
+    """Só as linhas do trecho mudam; o resto da petição fica igual, byte a byte."""
+    linhas = texto.split("\n")
+    return "\n".join([*linhas[: trecho.inicio], *novo.split("\n"), *linhas[trecho.fim :]])
+
+
+# ---------------------------------------------------------------------------
+# Leitura do banco
+# ---------------------------------------------------------------------------
+
+
+def _impressao(conteudo: bytes) -> str:
+    return hashlib.sha256(conteudo).hexdigest()
+
+
+def _csv(conteudo: bytes) -> list[dict[str, str]]:
+    texto = conteudo.decode("utf-8-sig")
+    return list(csv.DictReader(io.StringIO(texto, newline=""), delimiter=";"))
+
+
+def _versoes(arquivos: Arquivos) -> dict[str, list[VersaoAcervo]]:
+    achadas: dict[str, list[VersaoAcervo]] = {}
+    for caminho in arquivos.listar(VERSOES, "*_r*.json"):
+        v = arquivos.ler_json(caminho, VersaoAcervo)
+        achadas.setdefault(v.peticao, []).append(v)
+    for lista in achadas.values():
+        lista.sort(key=lambda v: v.numero)
+    return achadas
+
+
+@dataclass
+class Acervo:
+    """O banco inteiro na memória, na versão mais nova de cada petição."""
+
+    servicos: Servicos
+    peticoes: dict[str, Peticao] = field(default_factory=dict)
+    versoes: dict[str, list[VersaoAcervo]] = field(default_factory=dict)
+    fora: list[tuple[str, str]] = field(default_factory=list)  # petição e motivo
+    avisos: list[str] = field(default_factory=list)
+
+    # --- cada parte do banco --------------------------------------------------
+
+    def _ler_base(self) -> None:
+        arquivos = self.servicos.arquivos
+        banco = elementos.Banco(arquivos)
+        aprovados = {e.id for e in revisao_trechos._aprovados_pelo_responsavel(banco)}
+        for rodada, ficha in atualizacao.peticoes(arquivos):
+            self._por_da_base(rodada, ficha.id, banco, aprovados)
+
+    def reler_da_base(self, id_: str) -> None:
+        """A petição-modelo depois de uma versão nova."""
+        banco = elementos.Banco(self.servicos.arquivos)
+        aprovados = {e.id for e in revisao_trechos._aprovados_pelo_responsavel(banco)}
+        self._por_da_base(*da_base(id_), banco, aprovados)
+
+    def _por_da_base(
+        self, rodada: str, caso: str, banco: elementos.Banco, aprovados: Collection[str]
+    ) -> None:
+        arquivos = self.servicos.arquivos
+        ficha = atualizacao._ficha(arquivos, rodada, caso)
+        versao, lista = atualizacao.blocos_atuais(arquivos, rodada, caso, banco)
+        id_ = f"{rodada}_{caso}"
+        self.peticoes[id_] = Peticao(
+            id=id_,
+            origem=BASE,
+            tipo=ficha.rotulo,
+            area=ficha.area,
+            rito=ficha.rito,
+            texto=versao.marcada,
+            numero=versao.numero,
+            trechos=tuple(
+                Trecho(
+                    b.parte,
+                    b.codigo,
+                    b.variante,
+                    b.texto,
+                    exemplo=b.trecho,
+                    aprovado=b.trecho in aprovados,
+                )
+                for b in lista
+            ),
+        )
+
+    def _ler_lotes(self) -> None:
+        pasta = self.servicos.lotes
+        if pasta is None:  # programa montado sem os lotes
+            return
+        if not pasta.existe():
+            onde = self.servicos.config.geral.acervo.pasta_dos_lotes
+            self.avisos.append(f"A pasta dos lotes ({onde}) não existe: eles ficaram de fora.")
+            return
+        for linha in _csv(pasta.ler_bytes(INDICE)):
+            if linha["situacao"] != CONFERIDA:
+                continue
+            id_, lote = linha["id"], linha["lote"]
+            if not (_NOME_SEGURO.fullmatch(id_) and _NOME_SEGURO.fullmatch(lote)):
+                self.fora.append((id_, "id ou lote que não serve para nome de arquivo"))
+                continue
+            try:
+                original = pasta.ler_bytes(f"lote_{lote}/{id_}.md")
+                ficha = json.loads(pasta.ler_bytes(f"lote_{lote}/{id_}.json"))
+                rito = str(ficha["rito"])
+            except (ErroArquivo, ValueError, KeyError, TypeError) as erro:
+                self.fora.append((id_, f"não consegui ler: {erro}"))
+                continue
+            campos = ("id", "tipo", "area", "materia", "tese", "rito", "polo", "situacao_de_fato")
+            do_caso = {c: ficha.get(c, "") for c in campos}
+            self._por(
+                Peticao(
+                    id=id_,
+                    origem=LOTES,
+                    tipo=linha["tipo"],
+                    area=linha["area"],
+                    rito=rito,
+                    texto=original.decode("utf-8"),
+                    numero=1,
+                    trechos=(),
+                    sha256=_impressao(original),
+                    ficha=json.dumps(do_caso, ensure_ascii=False, indent=2),
+                )
+            )
+
+    def _ler_rodadas(self) -> None:
+        arquivos = self.servicos.arquivos
+        for caminho in arquivos.listar(APROVADAS, "r[0-9][0-9]_*_v?.md"):
+            id_ = PurePosixPath(caminho).stem
+            achado = _DA_RODADA.match(id_)
+            if achado is None or not arquivos.existe(f"saida/pacotes/{achado[2]}/{id_}.md"):
+                continue  # só depois de publicada
+            ref = RefPeca(achado[1], achado[2], int(achado[3]), int(achado[4]))
+            ficha = revisao_fabrica._ficha(ref, arquivos)
+            original = arquivos.ler_bytes(caminho)
+            do_caso = {
+                "id": id_,
+                "tipo": ficha.tipo,
+                "materia": ficha.casa_matriz.materia,
+                "tese": ficha.casa_matriz.tese,
+                "rito": ficha.processo.rito,
+                "polo": ficha.casa_matriz.polo,
+                "situacao_de_fato": "; ".join(f.descricao for f in ficha.fatos),
+            }
+            self._por(
+                Peticao(
+                    id=id_,
+                    origem=RODADAS,
+                    tipo=ficha.tipo,
+                    area="",
+                    rito=ficha.processo.rito,
+                    texto=original.decode("utf-8"),
+                    numero=1,
+                    trechos=(),
+                    sha256=_impressao(original),
+                    ficha=json.dumps(do_caso, ensure_ascii=False, indent=2),
+                )
+            )
+
+    def _por(self, p: Peticao) -> None:
+        """Fora da base: o original, ou a versão corrigida mais nova dele."""
+        feitas = self.versoes.get(p.id, [])
+        if any(v.sha256_original != p.sha256 for v in feitas):
+            self.fora.append((p.id, MUDOU))
+            return
+        if feitas:
+            numero = feitas[-1].numero
+            texto = self.servicos.arquivos.ler_bytes(_caminho(p.id, numero)).decode("utf-8")
+            p = replace(p, texto=texto, numero=numero)
+        try:
+            self.peticoes[p.id] = self._com_trechos(p)
+        except ValueError as erro:  # marcador fora do lugar
+            self.fora.append((p.id, f"não consegui separar os trechos: {erro}"))
+
+    def _com_trechos(self, p: Peticao) -> Peticao:
+        if p.origem == LOTES:
+            return replace(p, trechos=_dos_marcadores(p.texto))
+        achado = _DA_RODADA.match(p.id)
+        assert achado is not None
+        return replace(p, trechos=_dos_titulos(p.texto, achado[2], self.servicos.arquivos))
+
+    # --- a troca de um trecho -------------------------------------------------
+
+    def previa(self, p: Peticao, trecho: Trecho, novo: str) -> str:
+        """A petição de fora da base com o trecho trocado, sem gravar."""
+        return _trocar_linhas(p.texto, trecho, novo)
+
+    def trocar(
+        self,
+        p: Peticao,
+        trecho: Trecho,
+        novo: str,
+        causa: str,
+        camada: CamadaDaTroca,
+        acao: str = "trocar",
+        ocorrencias: int = 1,
+        justificativa: str = "",
+        restaura: str | None = None,
+        exemplo: str | None = None,
+    ) -> None:
+        """Grava a versão nova da petição e passa a usá-la. `restaura`: na base, o trecho
+        que volta no desfazer e no refazer. `exemplo`: na base, o do banco que já tem o
+        texto novo."""
+        servicos = self.servicos
+        if p.origem == BASE:
+            rodada, caso = da_base(p.id)
+            atualizacao.trocar_sem_ia(
+                rodada,
+                caso,
+                trecho.exemplo,
+                novo,
+                servicos,
+                origem=camada if acao == "trocar" else acao,
+                causa=causa,
+                justificativa=justificativa,
+                existente=exemplo,
+                restaura=restaura,
+                ocorrencias=ocorrencias,
+            )
+            self.reler_da_base(p.id)
+            return
+        texto = _trocar_linhas(p.texto, trecho, novo)
+        numero = self._gravar_texto(p, texto)
+        versao = VersaoAcervo.model_validate(
+            {
+                "peticao": p.id,
+                "numero": numero,
+                "causa": causa,
+                "camada": camada,
+                "acao": acao,
+                "parte": trecho.parte,
+                "codigo": trecho.codigo,
+                "variante": trecho.variante,
+                "texto_antigo": trecho.texto,
+                "texto_novo": novo,
+                "ocorrencias": ocorrencias,
+                "justificativa": justificativa,
+                "sha256_original": p.sha256,
+                "data": servicos.relogio(),
+            }
+        )
+        servicos.arquivos.gravar_json(f"{VERSOES}/{p.id}_r{numero}.json", versao)
+        self.versoes.setdefault(p.id, []).append(versao)
+        self.peticoes[p.id] = self._com_trechos(replace(p, texto=texto, numero=numero))
+
+    def _gravar_texto(self, p: Peticao, texto: str) -> int:
+        """O `.md` da versão nova; o de uma interrupção serve se for igual."""
+        arquivos = self.servicos.arquivos
+        for numero in itertools.count(p.numero + 1):
+            caminho = _caminho(p.id, numero)
+            if not arquivos.existe(caminho):
+                arquivos.gravar_texto(caminho, texto)
+                return numero
+            if arquivos.ler_bytes(caminho) == texto.encode("utf-8"):
+                return numero
+        raise AssertionError("inalcançável")
+
+
+def _caminho(id_: str, numero: int) -> str:
+    return f"{VERSOES}/{id_}_r{numero}.md"
+
+
+def da_base(id_: str) -> tuple[str, str]:
+    """`b01_B03` → rodada e petição."""
+    achado = _DA_BASE.match(id_)
+    if achado is None:
+        raise ErroAcervo(f"{id_}: não é petição-modelo")
+    return achado[1], achado[2]
+
+
+def ler(servicos: Servicos) -> Acervo:
+    acervo = Acervo(servicos, versoes=_versoes(servicos.arquivos))
+    acervo._ler_base()
+    acervo._ler_lotes()
+    acervo._ler_rodadas()
+    return acervo
+
+
+def versao_atual(id_: str, servicos: Servicos) -> str:
+    """O texto mais novo da petição, como está gravado: a versão corrigida ou, sem ela, o
+    original. Original que mudou depois da correção levanta `ErroAcervo`."""
+    if _DA_BASE.match(id_):
+        rodada, caso = da_base(id_)
+        return atualizacao.versao_atual(servicos.arquivos, rodada, caso).marcada
+    acervo = Acervo(servicos, versoes=_versoes(servicos.arquivos))
+    if _DA_RODADA.match(id_):
+        acervo._ler_rodadas()
+    else:
+        acervo._ler_lotes()
+    peticao = acervo.peticoes.get(id_)
+    if peticao is None:
+        motivo = dict(acervo.fora).get(id_, "não está no banco")
+        raise ErroAcervo(f"{id_}: {motivo}")
+    return peticao.texto
+
+
+# ---------------------------------------------------------------------------
+# As normas conferidas nos lotes
+# ---------------------------------------------------------------------------
+
+_OFICIAIS = (".gov.br", ".jus.br", ".leg.br", ".mp.br")
+# Como cada lei da lista também é citada; os mesmos nomes de `scripts/conferir_normas.py`.
+OUTRAS_FORMAS = {
+    "CPP": ["Código de Processo Penal", "Decreto-Lei 3.689/1941"],
+    "CP": ["Código Penal", "Decreto-Lei 2.848/1940"],
+    "CLT": ["Consolidação das Leis do Trabalho", "Decreto-Lei 5.452/1943"],
+    "CTN": ["Código Tributário Nacional", "Lei 5.172/1966"],
+    "CTB": ["Código de Trânsito Brasileiro", "Lei 9.503/1997"],
+    "LEP": ["Lei de Execução Penal", "Lei 7.210/1984"],
+    "LINDB": ["Lei de Introdução às Normas do Direito Brasileiro", "Decreto-Lei 4.657/1942"],
+    "Código Eleitoral": ["Lei 4.737/1965"],
+    "ADCT": ["Ato das Disposições Constitucionais Transitórias"],
+    "Lei 8.069/1990": ["ECA", "Estatuto da Criança e do Adolescente"],
+    "Lei 10.741/2003": ["Estatuto da Pessoa Idosa", "Estatuto do Idoso"],
+    "Lei 8.906/1994": ["Estatuto da Advocacia"],
+    "Lei 8.245/1991": ["Lei do Inquilinato"],
+    "Lei 11.340/2006": ["Lei Maria da Penha"],
+}
+_TRIBUNAIS = {
+    "STJ": "Superior Tribunal de Justiça",
+    "STF": "Supremo Tribunal Federal",
+    "TST": "Tribunal Superior do Trabalho",
+    "TNU": "Turma Nacional de Uniformização",
+    "TSE": "Tribunal Superior Eleitoral",
+    "TCU": "Tribunal de Contas da União",
+}
+_NOMES = "|".join([*_TRIBUNAIS, *_TRIBUNAIS.values()])
+_ENUNCIADO = re.compile(
+    r"\b(?P<especie>(?i:s[úu]mula\s+vinculante|s[úu]mula|tema))"
+    rf"(?:\s+(?:d[oa]\s+)?(?P<antes>{_NOMES}))?\s+(?:n[.º°]*\s*)?(?P<numero>\d+(?:\.\d{{3}})*)"
+    rf"(?:\s+(?:da\s+repercuss[ãa]o\s+geral\s+)?d[oa]\s+(?P<depois>{_NOMES}))?"
+)
+_ATO = re.compile(r"(\d[\d.]*)(?:-[A-Z])?/\d{4}")
+
+Chave = tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Lidas:
+    """O que um texto cita: as chaves, e o começo do que ficou sem lei."""
+
+    artigos: frozenset[Chave]
+    enunciados: frozenset[Chave]
+    sem_lei: frozenset[str]
+
+
+def _oficial(fonte: str) -> bool:
+    endereco = urlsplit(fonte.strip())
+    return endereco.scheme in ("http", "https") and (endereco.hostname or "").endswith(_OFICIAIS)
+
+
+def _dobrado(texto: str) -> str:
+    return " ".join(citacoes.dobrar(texto).lower().split())
+
+
+def _enunciados(texto: str) -> list[tuple[str, Chave]]:
+    lidos: list[tuple[str, Chave]] = []
+    for m in _ENUNCIADO.finditer(texto):
+        dito = m["antes"] or m["depois"] or ""
+        tribunal = next((s for s, nome in _TRIBUNAIS.items() if dito in (s, nome)), "")
+        especie = _dobrado(m["especie"])
+        if "vinculante" in especie:
+            tribunal = "STF"
+        numero = str(int(m["numero"].replace(".", "")))
+        lidos.append((m.group(), (especie, numero, tribunal)))
+    return lidos
+
+
+class NormasDosLotes:
+    """`normas_conferidas.csv`, só as linhas com link oficial, e a tabela da fábrica.
+
+    `novas_sem_prova` diz as normas que o texto novo cita, o antigo não citava e nenhuma
+    das duas listas confirma. O que não dá para identificar conta como não confirmado."""
+
+    def __init__(self, servicos: Servicos) -> None:
+        self._normas = citacoes.normas(servicos.arquivos)
+        pasta = servicos.lotes
+        linhas: list[dict[str, str]] = []
+        if pasta is not None and pasta.existe():
+            try:
+                linhas = _csv(pasta.ler_bytes(NORMAS))
+            except ErroArquivo:
+                linhas = []
+        self._linhas = [x for x in linhas if _oficial(x["fonte"])]
+        self._diplomas = self._ler_diplomas()
+        self._ja_provados: dict[str, frozenset[Chave]] = {}
+
+    def _ler_diplomas(self) -> list[Diploma]:
+        tabela: TabelaNormas = self._normas.tabela
+        da_tabela = [[d.nome, *d.formas] for d in tabela.diplomas]
+        nomes = dict.fromkeys(
+            x["diploma"] for x in self._linhas if x["dispositivo"].strip().lower().startswith("art")
+        )
+        diplomas = []
+        for nome in nomes:
+            formas = [nome, *OUTRAS_FORMAS.get(nome, [])]
+            formas += [f for grupo in da_tabela if nome in grupo for f in grupo]
+            diplomas.append(Diploma(id=nome, nome=nome, formas=list(dict.fromkeys(formas))))
+        ja_lidas = {f for d in diplomas for f in d.formas}
+        diplomas += [
+            Diploma(id=d.nome, nome=d.nome, formas=[d.nome, *d.formas])
+            for d in tabela.diplomas
+            if d.nome not in ja_lidas
+        ]
+        return diplomas
+
+    def _presentes(self, texto: str) -> list[Diploma]:
+        """Só os que podem estar no texto: com a lista inteira a leitura demora muito."""
+        liso = _dobrado(texto)
+        numeros = liso.replace(".", "")
+
+        def esta(forma: str) -> bool:
+            ato = _ATO.search(forma)
+            if ato is not None:
+                return ato[1].replace(".", "") in numeros
+            return _dobrado(forma) in liso
+
+        return [d for d in self._diplomas if any(esta(f) for f in d.formas)]
+
+    def _ler(self, texto: str) -> _Lidas:
+        leitura = citacoes.ler(texto, self._presentes(texto))
+        return _Lidas(
+            frozenset(
+                (c.diploma, c.artigo, c.paragrafo, c.inciso or "", c.alinea or "")
+                for c in leitura.resolvidas
+            ),
+            frozenset(chave for _, chave in _enunciados(texto)),
+            frozenset(_dobrado(n.trecho) for n in leitura.nao_resolvidas),
+        )
+
+    @functools.cached_property
+    def _artigos_por_diploma(self) -> Mapping[str, list[str]]:
+        achados: dict[str, list[str]] = {}
+        for x in self._linhas:
+            achados.setdefault(x["diploma"], []).append(x["dispositivo"])
+        return achados
+
+    def _provados(self, diploma: str) -> frozenset[Chave]:
+        """Os dispositivos da lista, lidos pelo mesmo leitor das petições."""
+        if diploma in self._ja_provados:
+            return self._ja_provados[diploma]
+        d = next(d for d in self._diplomas if d.id == diploma)
+        chaves: set[Chave] = set()
+        for dispositivo in self._artigos_por_diploma.get(diploma, []):
+            for c in citacoes.ler(f"{dispositivo} do {d.formas[0]}", [d]).resolvidas:
+                chaves.add((c.diploma, c.artigo, c.paragrafo, c.inciso or "", c.alinea or ""))
+                chaves.add((c.diploma, c.artigo, "caput", "", ""))  # o artigo existe
+        self._ja_provados[diploma] = frozenset(chaves)
+        return self._ja_provados[diploma]
+
+    @functools.cached_property
+    def _enunciados_provados(self) -> frozenset[Chave]:
+        return frozenset(
+            chave
+            for x in self._linhas
+            for _, chave in _enunciados(f"{x['dispositivo'].split('(')[0]} do {x['diploma']}")
+        )
+
+    def novas_sem_prova(self, antigo: str, novo: str) -> list[str]:
+        if antigo == novo:
+            return []
+        fora: list[str] = []
+        antes, depois = self._ler(antigo), self._ler(novo)
+        na_fabrica = self._na_tabela_da_fabrica(novo)
+        for chave in sorted(depois.artigos - antes.artigos):
+            if chave not in self._provados(chave[0]) and chave not in na_fabrica:
+                partes = [f"art. {chave[1]}", *(x for x in chave[2:] if x and x != "caput")]
+                fora.append(f"{', '.join(partes)} ({chave[0]})")
+        for especie, numero, tribunal in sorted(depois.enunciados - antes.enunciados):
+            if not tribunal or (especie, numero, tribunal) not in self._enunciados_provados:
+                fora.append(f"{especie} {numero}{f' do {tribunal}' if tribunal else ''}")
+        fora += [f"artigo sem o nome da lei: {x}" for x in sorted(depois.sem_lei - antes.sem_lei)]
+        # O que a tabela da fábrica não conhece e nenhuma leitura acima explicou.
+        ja_bloqueadas = {_dobrado(x) for x in self._normas.bloqueadas(antigo)}
+        fora += [
+            trecho
+            for trecho in self._normas.bloqueadas(novo)
+            if _dobrado(trecho) not in ja_bloqueadas
+            and not _ENUNCIADO.fullmatch(trecho)  # súmula ou tema: conferido acima
+            and not self._cita_a_lista(trecho)  # o artigo da lei foi conferido acima
+        ]
+        return list(dict.fromkeys(fora))
+
+    def _cita_a_lista(self, trecho: str) -> bool:
+        """ "Lei nº 9.656, de 3 de junho de 1998" é o diploma "Lei 9.656/1998" da lista; e
+        "art. 35-C da Lei 9.656/1998" cita um dispositivo dele."""
+        presentes = self._presentes(trecho)
+        if not presentes:
+            return False
+        lida = citacoes.ler(trecho, presentes)
+        if not lida.resolvidas:
+            lida = citacoes.ler(f"art. 1º da {trecho}", presentes)
+        return bool(lida.resolvidas) and not lida.nao_resolvidas
+
+    def _na_tabela_da_fabrica(self, texto: str) -> frozenset[Chave]:
+        """As citações do texto que a tabela da fábrica confirma, com o nome da lista."""
+        conferida = self._normas.conferir(texto)
+        reprovados = {d.extraido for d in conferida.item.divergencias}
+        nomes = {d.id: {d.nome, *d.formas} for d in self._normas.tabela.diplomas}
+        chaves: set[Chave] = set()
+        for c in conferida.resolvidas:
+            if c.trecho in reprovados:
+                continue
+            for d in self._diplomas:
+                if nomes[c.diploma] & {d.nome, *d.formas}:
+                    chaves.add((d.id, c.artigo, c.paragrafo, c.inciso or "", c.alinea or ""))
+        return frozenset(chaves)

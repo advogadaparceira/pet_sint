@@ -8,13 +8,11 @@
   passa a apontar para ele (`base:`).
 - Versão correta do responsável: entra literalmente, numa versão nova; o que o
   programa achar vira aviso, e não impede a troca.
-- Atualização: cada correção do revisor e cada versão correta é uma "origem". Para
-  cada origem, o agente (tarefa `atualizar_trecho`) olha os trechos parecidos das
-  outras petições aprovadas e decide manter ou atualizar. A troca passa pelas regras
-  do programa e pela conferência completa (`base_conferencia`) antes de valer. Cada
-  trecho olhado vira uma linha de `saida/correcoes/atualizacoes.jsonl`; a origem com
-  todos os trechos olhados vai para `origens_concluidas.jsonl`, e a retomada não pede
-  nada de novo.
+- Atualização: o agente (tarefa `atualizar_trecho`) olha um trecho parecido de outra
+  petição aprovada e decide manter ou atualizar. A troca passa pelas regras do programa
+  e pela conferência completa (`base_conferencia`) antes de valer. Cada trecho olhado
+  vira uma linha de `saida/correcoes/atualizacoes.jsonl`. Quais trechos olhar, no banco
+  inteiro, e as trocas que não precisam da IA são de `propagacao.py` (brief 054).
 - Interrupção (brief 043): o `.json` é gravado por último e vale como a marca de que a
   versão existe. Sem ele, os arquivos `.md` já gravados são aceitos se forem iguais; se
   não, a versão nova usa o número seguinte. Com ele, `completar` grava o exemplo, os
@@ -39,12 +37,10 @@ from fabrica.comum.formatos import (
     AtualizacaoTrecho,
     CasoBase,
     Correcao,
-    CorrecaoClassificada,
     EventoBanco,
     EventoExemplo,
     ExemploElemento,
     FichaEscolha,
-    OrigemConcluida,
     OrigemExemplo,
     OrigemVersao,
     Resposta,
@@ -62,14 +58,11 @@ __all__ = [
     "Alvo",
     "Origem",
     "Versao",
-    "alvos",
     "aplicar_formula",
     "aplicar_versao",
-    "atualizar_parecidos",
     "completar",
     "ler_origem",
     "origens_da_peticao",
-    "pendentes",
     "peticoes",
     "reprovada_inteira",
     "todas_as_origens",
@@ -80,10 +73,14 @@ __all__ = [
 # Os mesmos caminhos de revisao_trechos.py, escritos aqui: os dois módulos se importam.
 PASTA_BASE = "saida/base"
 ATUALIZACOES = "saida/correcoes/atualizacoes.jsonl"
-CONCLUIDAS = "saida/correcoes/origens_concluidas.jsonl"
 INSTRUCAO = "instrucoes/atualizar_trecho.md"
 TAREFA = "atualizar_trecho"
 VERSAO_CORRETA = "versão correta do responsável"
+# Brief 054: as trocas da propagação que não passam pela IA. A decisão do trecho antigo
+# passa para o novo, como na fórmula do endereçamento.
+SEM_IA = frozenset(
+    {"enderecamento", "texto_igual", "troca_de_forma", "resposta", "desfazer", "refazer"}
+)
 TENTATIVAS = 2  # t1 e, fora do formato, o t2 igual (ARQUITETURA 5.12.8), em toda tarefa
 PEDIDOS_AO_AGENTE = 2  # brief 036, seção 3: o segundo leva o motivo da recusa do programa
 ENVIOS_POR_TRECHO = PEDIDOS_AO_AGENTE * TENTATIVAS + TENTATIVAS  # e a conferência
@@ -436,6 +433,74 @@ def aplicar_formula(
     return origem, revisao_trechos.atualizar_pasta(rodada, caso, servicos)
 
 
+def trocar_sem_ia(
+    rodada: str,
+    caso: str,
+    trecho: str,
+    texto: str,
+    servicos: Servicos,
+    origem: str,
+    causa: str,
+    justificativa: str,
+    existente: str | None = None,
+    restaura: str | None = None,
+    ocorrencias: int = 1,
+) -> OrigemVersao:
+    """Brief 054: o trecho trocado sem IA numa versão nova da petição-modelo, por uma
+    correção que se propaga (`causa`), pelo desfazer ou pelo refazer dela. `existente`: o
+    exemplo do banco que já tem o texto. `restaura`: o trecho que volta."""
+    arquivos = servicos.arquivos
+    banco = elementos.Banco(arquivos)
+    ficha = _ficha(arquivos, rodada, caso)
+    versao, lista = blocos_atuais(arquivos, rodada, caso, banco)
+    bloco = next(b for b in lista if b.trecho == trecho)
+    if existente is None:
+        quem = _quem_escreveu(banco, restaura)
+        nova, exemplo = _trocar(servicos, banco, ficha, rodada, versao, bloco, texto, quem)
+        numero, novo_id = exemplo.versao_aprovada, exemplo.id
+    else:
+        novo_id = existente
+        nova = trocar_parte(
+            versao.marcada, bloco.parte, bloco.codigo, novo_id, texto, bloco.variante
+        )
+        numero = next(
+            n
+            for n in itertools.count(versao.numero + 1)
+            if _textos_servem(arquivos, rodada, caso, n, nova)
+        )
+    feita = OrigemVersao.model_validate(
+        {
+            "caso": caso,
+            "rodada": rodada,
+            "numero": numero,
+            "origem": origem,
+            "causa": causa,
+            "parte": bloco.parte,
+            "trecho_antigo": bloco.trecho,
+            "trecho_novo": novo_id,
+            "texto_antigo": bloco.texto,
+            "texto_novo": texto,
+            "justificativa": justificativa,
+            "avisos": [],
+            "data": servicos.relogio(),
+            "restaura": restaura,
+            "ocorrencias": ocorrencias,
+        }
+    )
+    _gravar_versao(arquivos, feita, nova)
+    _completar(feita, servicos, banco)
+    revisao_trechos.atualizar_pasta(rodada, caso, servicos)
+    return feita
+
+
+def _quem_escreveu(banco: elementos.Banco, trecho: str | None) -> OrigemExemplo:
+    """O texto que volta continua sendo de quem o escreveu; o da troca, do responsável."""
+    exemplo = banco.exemplo(trecho) if trecho is not None else None
+    if exemplo is None:
+        return "pessoa"
+    return exemplo.origem or "ia_forte"  # os gravados antes do brief 043 são da conferência
+
+
 def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco) -> None:
     """Brief 043: grava o que falta de uma versão que existe: o exemplo, tirado da própria
     petição, os eventos e a linha do trecho olhado. O que já está gravado fica como está,
@@ -450,7 +515,9 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
         novo, pai = origem.trecho_novo, origem.trecho_antigo
         if banco.normas.bloqueadas(parte.texto):
             return  # brief 047: versão antiga com norma fora da lista não vira exemplo
-        quem: OrigemExemplo = "ia_forte" if origem.origem == "correcao" else "pessoa"
+        quem: OrigemExemplo = (
+            "ia_forte" if origem.origem == "correcao" else _quem_escreveu(banco, origem.restaura)
+        )
         banco.gravar_exemplo(
             _exemplo_novo(servicos, ficha, rodada, numero, codigo, novo, pai, parte, quem)
         )
@@ -464,21 +531,20 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
     novo_id, antigo = origem.trecho_novo, origem.trecho_antigo
     # Brief 043: o exemplo com a fórmula do endereçamento pode ser o de outra versão, usado
     # de novo; ele não recebe outro `criado` nem o elemento do trecho antigo.
-    if _usado_de_novo(origem, banco):
-        _manter_aprovacao(origem, servicos, banco, falta)
-        return
-    if falta(novo_id, "criado"):
-        _evento(banco, novo_id, "criado", rodada, caso, numero, servicos)
-    herdado = banco.atribuicao(antigo)
-    if herdado is not None and banco.atribuicao(novo_id) is None:
-        banco.registrar(
-            herdado.model_copy(
-                update={"exemplo": novo_id, "versao": numero, "quando": servicos.relogio()}
+    if not _usado_de_novo(origem, banco):
+        if falta(novo_id, "criado"):
+            _evento(banco, novo_id, "criado", rodada, caso, numero, servicos)
+        herdado = banco.atribuicao(antigo)
+        if herdado is not None and banco.atribuicao(novo_id) is None:
+            banco.registrar(
+                herdado.model_copy(
+                    update={"exemplo": novo_id, "versao": numero, "quando": servicos.relogio()}
+                )
             )
-        )
-    if origem.origem == "enderecamento":
+    if origem.origem in SEM_IA:
         _manter_aprovacao(origem, servicos, banco, falta)
-        return
+        if origem.origem == "enderecamento":
+            return
     if origem.origem == "versao_correta":
         if falta(novo_id, "aprovado_pelo_responsavel"):
             _evento(banco, novo_id, "aprovado_pelo_responsavel", rodada, caso, numero, servicos)
@@ -525,9 +591,11 @@ def _manter_aprovacao(
     banco: elementos.Banco,
     falta: Callable[[str, EventoBanco], bool],
 ) -> None:
-    """Brief 043: a aprovação já aplicada ao endereçamento antigo passa para a fórmula."""
+    """Brief 043: a aprovação já aplicada ao endereçamento antigo passa para a fórmula.
+    Brief 054: no desfazer e no refazer, passa a do trecho que volta."""
     rodada, caso, novo_id = origem.rodada, origem.caso, origem.trecho_novo
-    ultima = banco.ultimas_decisoes().get((origem.trecho_antigo, rodada, caso))
+    antes = origem.restaura or origem.trecho_antigo
+    ultima = banco.ultimas_decisoes().get((antes, rodada, caso))
     aprovado = ultima is not None and ultima.evento == "aprovado_pelo_responsavel"
     if aprovado and falta(novo_id, "aprovado_pelo_responsavel"):
         numero = origem.numero
@@ -588,50 +656,23 @@ class Alvo:
     bloco: revisao_trechos.Bloco
 
 
-def _concluidas(arquivos: Arquivos) -> set[str]:
-    return {o.origem for o in arquivos.ler_linhas(CONCLUIDAS, OrigemConcluida)}
-
-
 def _versoes_corretas(arquivos: Arquivos) -> list[OrigemVersao]:
     """Brief 043: a que o responsável já trocou por outra, ou pela fórmula do
     endereçamento, não é modelo para ninguém."""
     todas = todas_as_origens(arquivos)
     lidas = [o for o in todas if o.origem == "versao_correta"]
-    trocadas = {(o.rodada, o.caso, o.trecho_antigo) for o in todas if o.origem != "correcao"}
+    # Brief 054: a troca de forma por cima dela não a tira de modelo.
+    trocadas = {
+        (o.rodada, o.caso, o.trecho_antigo)
+        for o in todas
+        if o.origem in ("versao_correta", "enderecamento")
+    }
     da_base = [o for o in lidas if (o.rodada, o.caso, o.trecho_novo) not in trocadas]
     return sorted(
         # Brief 046: e as escritas nas petições da fábrica, que não têm versão nova.
         [*da_base, *revisao_fabrica.versoes_corretas(arquivos)],
         key=lambda o: (o.data, o.causa),
     )
-
-
-def pendentes(arquivos: Arquivos) -> list[Origem]:
-    """As origens com trechos ainda não olhados, na ordem de criação."""
-    feitas = _concluidas(arquivos)
-    lista = [
-        Origem(
-            c.id,
-            c.rodada,
-            c.caso,
-            c.codigo,
-            c.tipo_peca,
-            c,
-            None,
-            c.variante if c.classificada.alcance == "variante" else None,
-        )
-        for c in revisao_trechos.ler_correcoes(arquivos)
-        if c.id not in feitas
-    ]
-    banco = elementos.Banco(arquivos)
-    for v in _versoes_corretas(arquivos):
-        # Brief 047: a versão antiga com norma fora da lista não é modelo para ninguém.
-        if v.causa not in feitas and not banco.normas.bloqueadas(v.texto_novo):
-            tipo = _ficha(arquivos, v.rodada, v.caso).tipo
-            codigo = banco.codigo_de(v.trecho_novo)  # brief 043: também o validado
-            variante = banco.variante_de(v.trecho_novo)  # brief 038: modelo daquela variante
-            lista.append(Origem(v.causa, v.rodada, v.caso, codigo, tipo, None, v, variante))
-    return lista
 
 
 def reprovada_inteira(arquivos: Arquivos, rodada: str, caso: str) -> bool:
@@ -680,19 +721,6 @@ def _violado(correcao: Correcao, alvo: Alvo) -> bool:
     return False  # fórmula da petição inteira: não se acha num trecho
 
 
-def _no_alcance(origem: Origem, alvo: Alvo) -> bool:
-    if origem.variante is not None and alvo.bloco.variante != origem.variante:
-        return False  # brief 038: só a mesma variante
-    c = origem.correcao
-    if c is None:  # versão correta: o mesmo elemento, em todos os tipos de peça
-        return _do_mesmo_elemento(origem.codigo, origem.tipo_peca, alvo)
-    if c.classificada.tipo == "regra_do_programa":
-        return _violado(c, alvo)
-    if c.classificada.alcance == "tipo_de_peca" and alvo.ficha.tipo != c.tipo_peca:
-        return False
-    return _do_mesmo_elemento(c.codigo, c.tipo_peca, alvo)
-
-
 def todos_os_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[Alvo]:
     todos: list[Alvo] = []
     for rodada, ficha in peticoes(arquivos):
@@ -701,108 +729,10 @@ def todos_os_trechos(arquivos: Arquivos, banco: elementos.Banco) -> list[Alvo]:
     return todos
 
 
-def alvos(
-    origem: Origem,
-    arquivos: Arquivos,
-    banco: elementos.Banco,
-    todos: Sequence[Alvo] | None = None,
-) -> list[Alvo]:
-    """Os trechos que o agente ainda vai olhar para esta origem."""
-    olhados = {
-        (a.rodada, a.caso, a.trecho)
-        for a in arquivos.ler_linhas(ATUALIZACOES, AtualizacaoTrecho)
-        if a.origem == origem.id
-    }
-    criados = {
-        o.trecho_novo
-        for o in todas_as_origens(arquivos)
-        if o.origem == "correcao" and o.causa == origem.id
-    }
-    lista = todos if todos is not None else todos_os_trechos(arquivos, banco)
-    return [
-        a
-        for a in lista
-        if (a.rodada, a.ficha.id) != (origem.rodada, origem.caso)
-        and (a.rodada, a.ficha.id, a.bloco.trecho) not in olhados
-        and a.bloco.trecho not in criados
-        and _no_alcance(origem, a)
-    ]
-
-
 def todas_as_origens(arquivos: Arquivos) -> list[OrigemVersao]:
     return [
         arquivos.ler_json(c, OrigemVersao)
         for c in arquivos.listar(PASTA_BASE, "*/versoes/*_r*.json")
-    ]
-
-
-def por_estimar(
-    rodada: str,
-    caso: str,
-    reprovado: ExemploElemento,
-    motivo: str,
-    versao: str,
-    servicos: Servicos,
-) -> Origem:
-    """Para a estimativa (brief 043): a origem que a decisão ainda vai criar. Não é gravada."""
-    agora = servicos.relogio()
-    correcao = Correcao(
-        id="K0000",
-        data=agora.date(),
-        rodada=rodada,
-        trecho=reprovado.id,
-        caso=caso,
-        tipo_peca=reprovado.tipo,
-        codigo=reprovado.codigo,
-        motivo=motivo,
-        classificada=CorrecaoClassificada(
-            tipo="regra_do_programa",
-            alcance="todas",
-            texto=motivo,
-            padrao_proibido="",
-            formula_obrigatoria="",
-            justificativa="",
-        ),
-        rebaixada="",
-    )
-    nova = OrigemVersao(
-        caso=caso,
-        rodada=rodada,
-        numero=2,
-        origem="versao_correta",
-        causa=reprovado.id,
-        parte=1,
-        trecho_antigo=reprovado.id,
-        trecho_novo=reprovado.id,
-        texto_antigo=reprovado.texto,
-        texto_novo=versao,
-        justificativa=VERSAO_CORRETA,
-        avisos=[],
-        data=agora,
-    )
-    return Origem(
-        "estimativa",
-        rodada,
-        caso,
-        reprovado.codigo,
-        reprovado.tipo,
-        correcao if motivo else None,
-        nova if versao else None,
-    )
-
-
-def das_outras_peticoes(origem: Origem, todos: Sequence[Alvo]) -> list[Alvo]:
-    """Para a estimativa de uma correção ainda não classificada (brief 043): o maior
-    alcance possível, uma regra que valha para todos os trechos das outras petições."""
-    return [a for a in todos if (a.rodada, a.ficha.id) != (origem.rodada, origem.caso)]
-
-
-def do_mesmo_elemento(origem: Origem, todos: Sequence[Alvo]) -> list[Alvo]:
-    """Para a estimativa de uma versão correta ainda não aplicada."""
-    return [
-        a
-        for a in das_outras_peticoes(origem, todos)
-        if _do_mesmo_elemento(origem.codigo, origem.tipo_peca, a)
     ]
 
 
@@ -1006,6 +936,7 @@ class Andamento:
     linhas: list[AtualizacaoTrecho] = field(default_factory=list)
     trocas: list[OrigemVersao] = field(default_factory=list)
     avisos: list[str] = field(default_factory=list)  # brief 041: decisão não aplicada
+    fora: list[str] = field(default_factory=list)  # brief 054: o que não está no alcance
 
 
 def para_conferir(marcada: str, ficha: FichaEscolha) -> RespostaBase:
@@ -1027,6 +958,39 @@ def _registrar(
     return linha
 
 
+def registrar_olhado(
+    causa: str,
+    alvo: Alvo,
+    situacao: str,
+    justificativa: str,
+    motivo: str,
+    versao: int | None,
+    servicos: Servicos,
+    andamento: Andamento,
+) -> AtualizacaoTrecho:
+    """A linha do trecho olhado numa petição-modelo."""
+    feita = _registrar(
+        servicos.arquivos,
+        andamento,
+        AtualizacaoTrecho.model_validate(
+            {
+                "origem": causa,
+                "rodada": alvo.rodada,
+                "caso": alvo.ficha.id,
+                "trecho": alvo.bloco.trecho,
+                "situacao": situacao,
+                "justificativa": justificativa,
+                "motivo": motivo,
+                "versao": versao,
+                "quando": servicos.relogio(),
+            }
+        ),
+    )
+    if situacao == "a_revisar":  # brief 043: volta a "a revisar", com o motivo da falha
+        andamento.avisos += revisao_trechos.atualizar_pasta(alvo.rodada, alvo.ficha.id, servicos)
+    return feita
+
+
 def _um_trecho(
     origem: Origem,
     alvo: Alvo,
@@ -1046,26 +1010,9 @@ def _um_trecho(
     def linha(
         situacao: str, justificativa: str, motivo: str = "", versao: int | None = None
     ) -> AtualizacaoTrecho:
-        feita = _registrar(
-            arquivos,
-            andamento,
-            AtualizacaoTrecho.model_validate(
-                {
-                    "origem": origem.id,
-                    "rodada": rodada,
-                    "caso": ficha.id,
-                    "trecho": alvo.bloco.trecho,
-                    "situacao": situacao,
-                    "justificativa": justificativa,
-                    "motivo": motivo,
-                    "versao": versao,
-                    "quando": servicos.relogio(),
-                }
-            ),
+        return registrar_olhado(
+            origem.id, alvo, situacao, justificativa, motivo, versao, servicos, andamento
         )
-        if situacao == "a_revisar":  # brief 043: volta a "a revisar", com o motivo da falha
-            andamento.avisos += revisao_trechos.atualizar_pasta(rodada, ficha.id, servicos)
-        return feita
 
     versao, lista = blocos_atuais(arquivos, rodada, ficha.id, banco)
     valem = {b.parte: b for b in lista}  # a troca não muda o elemento nem a variante
@@ -1161,32 +1108,3 @@ def _um_trecho(
     andamento.trocas.append(origem_versao)
     andamento.avisos += revisao_trechos.atualizar_pasta(rodada, ficha.id, servicos)
     return linha("atualizado", resposta.justificativa, versao=origem_versao.numero)
-
-
-def atualizar_parecidos(
-    servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None
-) -> Andamento:
-    """Olha, para cada origem pendente, os trechos parecidos (seção 3)."""
-    arquivos = servicos.arquivos
-    andamento = Andamento()
-    contextos: dict[str, object] = {}
-    for origem in pendentes(arquivos):
-        banco = elementos.Banco(arquivos)
-        for alvo in alvos(origem, arquivos, banco):
-            # A petição pode ter mudado por um trecho anterior: o trecho é relido.
-            _, lista = blocos_atuais(arquivos, alvo.rodada, alvo.ficha.id, banco)
-            atual = next((b for b in lista if b.parte == alvo.bloco.parte), None)
-            if atual is None or atual.trecho != alvo.bloco.trecho:
-                continue
-            ditos = len(andamento.avisos)
-            feita = _um_trecho(origem, alvo, servicos, contextos, andamento)
-            avisar(
-                f"{feita.rodada} {feita.caso}, trecho {alvo.bloco.codigo}: {feita.situacao} "
-                f"({origem.id})"
-            )
-            for aviso in andamento.avisos[ditos:]:
-                avisar(aviso)
-        arquivos.acrescentar_linha(
-            CONCLUIDAS, OrigemConcluida(origem=origem.id, quando=servicos.relogio())
-        )
-    return andamento

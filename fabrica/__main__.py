@@ -38,7 +38,7 @@ from fabrica import (
 )
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude, ErroApi
-from fabrica.comum.arquivos import Arquivos, ComandoRodando
+from fabrica.comum.arquivos import Arquivos, ComandoRodando, PastaDeLeitura
 from fabrica.comum.congelamento import ErroCongelamento
 from fabrica.comum.gasto import ControleGasto
 from fabrica.comum.modelo_local import ModeloLocal
@@ -94,6 +94,7 @@ def montar_servicos(raiz: Path) -> Servicos:
         gasto=gasto,
         relogio=_agora,
         modo_teste=False,
+        lotes=PastaDeLeitura(Path(lida.geral.acervo.pasta_dos_lotes)),  # brief 054
     )
 
 
@@ -527,13 +528,21 @@ def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bo
     def confirmar(estimativa: revisao_trechos.Estimativa) -> bool:
         print(
             f"revisao: {estimativa.decisoes} decisão(ões) nova(s); "
-            f"{estimativa.classificacoes} correção(ões) a classificar; "
             f"{estimativa.versoes} versão(ões) correta(s); "
             f"{estimativa.trechos} trecho(s) para o agente olhar; "
             f"até {estimativa.chamadas} envio(s) à API; "
             f"custo estimado, no pior caso: US$ {estimativa.dolares:.2f}.",
             flush=True,
         )
+        for a in estimativa.alcances:  # brief 054: o banco inteiro
+            print(
+                f"- {a.nome}: texto igual em {a.iguais} petição(ões) e troca de forma em "
+                f"{a.formas}, de graça; a IA lê {a.ler} trecho(s) e reescreve até "
+                f"{a.reescrever}.",
+                flush=True,
+            )
+        for fora in estimativa.fora:
+            print(f"- fica de fora: {fora}", flush=True)
         if estimativa.aviso:
             limite = estimativa.limite_centavos / 100
             print(f"ATENÇÃO: a estimativa passa de US$ {limite:.2f}.", flush=True)

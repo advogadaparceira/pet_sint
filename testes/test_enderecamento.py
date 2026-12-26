@@ -14,7 +14,15 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import atualizacao, base, elementos, enderecamento, pendencia, revisao_trechos
+from fabrica import (
+    atualizacao,
+    base,
+    elementos,
+    enderecamento,
+    pendencia,
+    propagacao,
+    revisao_trechos,
+)
 from fabrica.comum import arquivos as modulo_arquivos
 from fabrica.comum.formatos import EventoExemplo, ResultadoProgramaBase
 from fabrica.conferencia import regras
@@ -285,12 +293,12 @@ def test_versao_correta_pendente_fora_da_formula_nao_vira_modelo(amb: Ambiente) 
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B01", {1: ("reprovo", "", VARA)})
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(atualizacao, "atualizar_parecidos", lambda *a: 1 / 0)
+        m.setattr(propagacao, "propagar", lambda *a: 1 / 0)
         with pytest.raises(ZeroDivisionError):
             revisao_trechos.aplicar(RODADA, amb.servicos)
-    assert len(atualizacao.pendentes(amb.arquivos)) == 1
+    assert [c.caso for c in propagacao.causas(amb.servicos) if c.versao] == ["B01"]
     assert _trocar(amb) == 0
-    assert atualizacao.pendentes(amb.arquivos) == []
+    assert [c for c in propagacao.causas(amb.servicos) if c.versao] == []
     assert JUIZADO in atualizacao.versao_atual(amb.arquivos, RODADA, "B01").marcada
 
 

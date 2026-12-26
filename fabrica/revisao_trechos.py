@@ -44,7 +44,15 @@ from typing import Literal
 
 from pydantic import ValidationError
 
-from fabrica import atualizacao, elementos, pendencia, revisao_fabrica, variantes
+from fabrica import (
+    acervo,
+    atualizacao,
+    elementos,
+    pendencia,
+    propagacao,
+    revisao_fabrica,
+    variantes,
+)
 from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -62,7 +70,10 @@ from fabrica.comum.formatos import (
     Pedido,
     PeticaoARefazer,
     PeticaoRefeita,
+    Propagacao,
+    Reprovacao,
     Resposta,
+    VersaoAcervo,
 )
 from fabrica.conferencia import citacoes
 from fabrica.conferencia.regras import MARCA
@@ -112,6 +123,7 @@ TAREFA = "classificar_correcao"
 APROVADOS_DO_ELEMENTO = "## Trechos do mesmo elemento aprovados pelo revisor"
 RODADA = re.compile(r"^b\d{2}$")
 SEM_ELEMENTO = "Trecho sem elemento do catálogo"
+SEM_MOTIVO = "(o revisor não escreveu motivo; só a versão correta)"  # brief 054
 ITEM = "correcao_{id}"  # nome do item da conferência de uma pergunta ao conferente
 
 APROVO = frozenset({"aprovo", "a", "ok", "sim"})
@@ -977,6 +989,17 @@ def atualizar_pasta(rodada: str, caso: str, servicos: Servicos) -> list[str]:
                         "depois da interrupção passou para o trecho novo"
                     )
                 continue
+            if primeira.origem in atualizacao.SEM_IA - {"enderecamento"}:  # brief 054
+                ultima = ultimas.get((bloco.trecho, rodada, caso))
+                anteriores[bloco.trecho] = _com_a_correcao(bloco, antigo, primeira, ultima)
+                if antigo.erro or antigo.decisao == "reprovo":
+                    avisos.append(
+                        f"rodada {rodada}, {caso}, trecho {bloco.numero} (`{bloco.trecho}`): "
+                        f"{primeira.causa} mudou o trecho, que tinha uma reprovação ainda não "
+                        "aplicada; a decisão ficou vazia, e o que estava escrito continua no "
+                        "formulário"
+                    )
+                continue
             if primeira.origem == "enderecamento":
                 anteriores[bloco.trecho] = _com_a_formula(bloco, antigo, primeira)
                 if antigo.erro or antigo.decisao == "reprovo":
@@ -1036,6 +1059,22 @@ def _com_a_formula(bloco: Bloco, antigo: BlocoLido, troca: OrigemVersao) -> Deci
         antigo.motivo,
         antigo.versao,
     )
+
+
+def _com_a_correcao(
+    bloco: Bloco, antigo: BlocoLido, troca: OrigemVersao, ultima: EventoExemplo | None
+) -> DecisaoLida:
+    """Brief 054: a troca sem IA mantém a aprovação, também a que ainda não foi aplicada;
+    o desfazer e o refazer trazem a decisão do trecho que volta."""
+    do_banco = ultima is not None and ultima.evento == "aprovado_pelo_responsavel"
+    na_pagina = (
+        troca.restaura is None
+        and antigo.decisao == "aprovo"
+        and not antigo.erro
+        and bloco.trecho == troca.trecho_novo
+    )
+    decisao: Decisao | None = "aprovo" if do_banco or na_pagina else None
+    return DecisaoLida(bloco.numero, bloco.trecho, decisao, antigo.motivo, antigo.versao)
 
 
 def _mudou_depois_da_versao(
@@ -1313,6 +1352,14 @@ def _refazer_leia_mes(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class NoBanco:
+    """Brief 054: em quantas petições uma correção fez cada coisa."""
+
+    causa: str
+    contas: dict[str, int]
+
+
 @dataclass
 class ResultadoRevisao:
     aprovados: list[tuple[str, int, str]] = field(default_factory=list)  # caso, nº, trecho
@@ -1327,6 +1374,8 @@ class ResultadoRevisao:
     avisos: list[str] = field(default_factory=list)
     versoes: list[OrigemVersao] = field(default_factory=list)  # brief 036
     atualizacoes: list[AtualizacaoTrecho] = field(default_factory=list)  # brief 036
+    no_banco: list[NoBanco] = field(default_factory=list)  # brief 054
+    fora: list[str] = field(default_factory=list)  # brief 054: petições fora do alcance
     custo_milionesimos: int = 0  # brief 036: o gasto desta aplicação
     arquivo: Path | None = None
 
@@ -1342,6 +1391,7 @@ class ResultadoRevisao:
                 self.versoes,
                 self.atualizacoes,
                 self.exemplos_retirados,
+                self.no_banco,
             )
         )
 
@@ -1601,6 +1651,84 @@ def _ficha(arquivos: Arquivos, rodada: str, caso: str) -> FichaEscolha:
     )
 
 
+def segura(
+    classificada: CorrecaoClassificada,
+    reprovado: ExemploElemento,
+    aprovados: Sequence[ExemploElemento],
+) -> tuple[CorrecaoClassificada, str]:
+    """A classificação como ela vale, e por que mudou: a regra do programa insegura vira
+    orientação ao redator, e o alcance de variante, num trecho sem variante, o do elemento."""
+    if classificada.alcance == "variante" and reprovado.variante is None:
+        classificada = classificada.model_copy(update={"alcance": "elemento"})
+    porque = _insegura(classificada, reprovado, aprovados)
+    if not porque:
+        return classificada, ""
+    orientacao = {
+        "tipo": "orientacao_ao_redator",
+        "padrao_proibido": "",
+        "formula_obrigatoria": "",
+    }
+    return classificada.model_copy(update=orientacao), f"regra do programa insegura: {porque}"
+
+
+def _reprovacao_lida(
+    arquivos: Arquivos, rodada: str, caso: str, trecho: str, motivo: str, versao: str
+) -> Reprovacao | None:
+    chave = (rodada, caso, trecho, motivo, versao)
+    lidas = arquivos.ler_linhas(propagacao.REPROVACOES, Reprovacao)
+    return next(
+        (r for r in lidas if (r.rodada, r.caso, r.trecho, r.motivo, r.versao) == chave), None
+    )
+
+
+def classificar_reprovacao(
+    rodada: str,
+    caso: str,
+    reprovado: ExemploElemento,
+    motivo: str,
+    versao: str,
+    servicos: Servicos,
+    aprovados: Sequence[ExemploElemento],
+) -> Reprovacao:
+    """Brief 054: toda reprovação é classificada, também a que só tem a versão correta, e
+    uma vez só: a resposta fica guardada, mesmo que a aplicação seja cancelada."""
+    arquivos = servicos.arquivos
+    lida = _reprovacao_lida(arquivos, rodada, caso, reprovado.id, motivo, versao)
+    if lida is not None:
+        return lida
+    if servicos.api_claude is None:
+        raise ErroRevisao("há trecho reprovado e falta a chave da API (variável ANTHROPIC_API_KEY)")
+    vez = 1 + sum(
+        (c.rodada, c.caso, c.trecho) == (rodada, caso, reprovado.id)
+        for c in ler_correcoes(arquivos)
+    )
+    classificada, porque = _classificar(
+        servicos.api_claude,
+        servicos,
+        rodada,
+        caso,
+        reprovado,
+        motivo or SEM_MOTIVO,
+        _ficha(arquivos, rodada, caso),
+        aprovados,
+        versao,
+        vez,
+    )
+    nova = Reprovacao(
+        rodada=rodada,
+        caso=caso,
+        trecho=reprovado.id,
+        texto=reprovado.texto,
+        motivo=motivo,
+        versao=versao,
+        classificada=classificada,
+        porque=porque,
+        quando=servicos.relogio(),
+    )
+    arquivos.acrescentar_linha(propagacao.REPROVACOES, nova)
+    return nova
+
+
 def _criar_correcao(
     rodada: str,
     caso: str,
@@ -1618,25 +1746,9 @@ def _criar_correcao(
     ja = next((c for c in do_trecho if c.motivo == motivo), None)
     if ja is not None:  # retomada, ou reprovado de novo pelo mesmo motivo (brief 041)
         return ja
-    if servicos.api_claude is None:
-        raise ErroRevisao("há trecho reprovado e falta a chave da API (variável ANTHROPIC_API_KEY)")
-    ficha = _ficha(arquivos, rodada, caso)
-    variante = reprovado.variante  # brief 038; a que vale (`_que_valem`)
-    classificada, rebaixada = _classificar(
-        servicos.api_claude,
-        servicos,
-        rodada,
-        caso,
-        reprovado,
-        motivo,
-        ficha,
-        aprovados,
-        versao,
-        len(do_trecho) + 1,
-    )
-    if classificada is not None and classificada.alcance == "variante" and variante is None:
-        classificada = classificada.model_copy(update={"alcance": "elemento"})
-    if classificada is None:
+    lida = classificar_reprovacao(rodada, caso, reprovado, motivo, versao, servicos, aprovados)
+    if lida.classificada is None:
+        rebaixada = lida.porque
         classificada = CorrecaoClassificada(
             tipo="orientacao_ao_redator",
             alcance="elemento",
@@ -1646,16 +1758,7 @@ def _criar_correcao(
             justificativa=rebaixada,
         )
     else:
-        porque = _insegura(classificada, reprovado, aprovados)
-        if porque:
-            rebaixada = f"regra do programa insegura: {porque}"
-            classificada = classificada.model_copy(
-                update={
-                    "tipo": "orientacao_ao_redator",
-                    "padrao_proibido": "",
-                    "formula_obrigatoria": "",
-                }
-            )
+        classificada, rebaixada = segura(lida.classificada, reprovado, aprovados)
     correcao = Correcao(
         id=f"K{len(existentes) + 1:04d}",
         data=servicos.relogio().date(),
@@ -1667,7 +1770,7 @@ def _criar_correcao(
         motivo=motivo,
         classificada=classificada,
         rebaixada=rebaixada,
-        variante=variante,
+        variante=reprovado.variante,  # brief 038; a que vale (`_que_valem`)
     )
     arquivos.acrescentar_linha(CORRECOES, correcao)
     return correcao
@@ -1763,9 +1866,10 @@ class Estimativa:
     """Brief 036: antes de gastar, quantos trechos o agente vai olhar e quanto custa.
 
     Pessimista (brief 043): `chamadas` é o máximo de envios. Conta, com o teto de saída das
-    tarefas, o segundo pedido e a repetição da resposta fora do formato, e uma conferência
-    completa por trecho. A correção ainda não classificada conta o maior alcance possível:
-    todos os trechos das outras petições.
+    tarefas, o segundo pedido e a repetição da resposta fora do formato, e a conferência de
+    cada trecho. Brief 054: `alcances` diz, por correção, o que muda no banco inteiro; a
+    correção ainda não classificada conta só a classificação, que vem antes da
+    confirmação. O custo das petições parecidas nunca passa do limite por aplicação.
     """
 
     decisoes: int
@@ -1776,11 +1880,18 @@ class Estimativa:
     custo_milionesimos: int
     limite_centavos: int
     avisos: tuple[str, ...] = ()  # brief 041: texto mudado que não é aplicado de novo
-    retomar: bool = False  # brief 043: a aplicação anterior parou antes do fim
+    retomar: bool = False  # brief 043: há o que fazer mesmo sem decisão nova
+    alcances: tuple[propagacao.Alcance, ...] = ()  # brief 054
+    interrompida: bool = False  # brief 054: a aplicação anterior parou antes do fim
+    fora: tuple[str, ...] = ()  # brief 054: o que do banco ficou de fora, com o motivo
 
     @property
     def dolares(self) -> float:
         return self.custo_milionesimos / MILIONESIMOS_POR_DOLAR
+
+    @property
+    def pede_confirmacao(self) -> bool:
+        return self.custo_milionesimos > 0 or bool(self.alcances)
 
     @property
     def aviso(self) -> bool:
@@ -1791,6 +1902,76 @@ MILIONESIMOS_POR_CENTAVO = 1_000_000
 MILIONESIMOS_POR_DOLAR = 100 * MILIONESIMOS_POR_CENTAVO
 
 
+@dataclass(frozen=True)
+class AEstimar:
+    """Brief 054: uma reprovação que a aplicação vai tratar."""
+
+    caso: str
+    decisao: DecisaoLida
+    reprovado: ExemploElemento
+    versao: str  # a que vira modelo; vazia se não há ou se não entra no banco
+
+
+def _a_estimar(novas: Sequence[tuple[str, DecisaoLida]], banco: elementos.Banco) -> list[AEstimar]:
+    lista = []
+    for caso, d in novas:
+        exemplo = banco.exemplo(d.trecho) if d.decisao == "reprovo" else None
+        if exemplo is not None:
+            lista.append(AEstimar(caso, d, _que_valem([exemplo], banco)[0], d.versao))
+    return lista
+
+
+def aprovados_para(
+    novas: Sequence[tuple[str, DecisaoLida]], banco: elementos.Banco
+) -> list[ExemploElemento]:
+    """Os aprovados como ficam depois das decisões novas, que são aplicadas antes da
+    classificação valer: com os aprovados agora e sem os reprovados agora."""
+    reprovados = [d.trecho for _, d in novas if d.decisao == "reprovo"]
+    antes = _aprovados_pelo_responsavel(banco)
+    ids = {a.id for a in antes}
+    agora = [
+        e
+        for _, d in novas
+        if d.decisao == "aprovo" and d.trecho not in ids and (e := banco.exemplo(d.trecho))
+    ]
+    return _sem_os([*antes, *_que_valem(agora, banco)], reprovados)
+
+
+def _ja_tem_correcao(rodada: str, a: AEstimar, correcoes: Sequence[Correcao]) -> Correcao | None:
+    chave = (rodada, a.caso, a.decisao.trecho, a.decisao.motivo)
+    return next((c for c in correcoes if (c.rodada, c.caso, c.trecho, c.motivo) == chave), None)
+
+
+def classificar(
+    rodada: str,
+    servicos: Servicos,
+    lista: Sequence[AEstimar],
+    aprovados: Sequence[ExemploElemento],
+    avisar: Callable[[str], None] = lambda linha: None,
+) -> None:
+    """Brief 054, seção 5: o primeiro passo do "Aplicar revisão". Custa alguns centavos e
+    fica guardado: a correção cancelada não é cobrada de novo."""
+    correcoes = ler_correcoes(servicos.arquivos)
+    with propagacao.com_limite(servicos):
+        for a in lista:
+            d = a.decisao
+            if d.motivo and _ja_tem_correcao(rodada, a, correcoes) is not None:
+                continue
+            classificar_reprovacao(
+                rodada, a.caso, a.reprovado, d.motivo, d.versao, servicos, aprovados
+            )
+            avisar(f"{a.caso}, trecho {d.numero}: correção classificada")
+
+
+def classificar_rodada(
+    rodada: str, servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None
+) -> None:
+    _rodada(rodada)
+    banco = elementos.Banco(servicos.arquivos)
+    novas = _novidades(rodada, servicos.arquivos, banco).decisoes
+    classificar(rodada, servicos, _a_estimar(novas, banco), aprovados_para(novas, banco), avisar)
+
+
 def estimar(rodada: str, servicos: Servicos, novidades: Novidades | None = None) -> Estimativa:
     """A estimativa da aplicação das decisões novas da rodada, sem chamar a API."""
     _rodada(rodada)
@@ -1798,60 +1979,93 @@ def estimar(rodada: str, servicos: Servicos, novidades: Novidades | None = None)
     banco = elementos.Banco(arquivos)
     if novidades is None:
         novidades = _novidades(rodada, arquivos, banco)
-    novas = novidades.decisoes
-    existentes = {(c.rodada, c.caso, c.trecho, c.motivo) for c in ler_correcoes(arquivos)}
-    todos = atualizacao.todos_os_trechos(arquivos, banco)
-    estimador = atualizacao.Estimador(servicos)
-    aprovados = _aprovados_pelo_responsavel(banco)
-    custo = classificacoes = versoes = trechos = 0
-
-    def olhar(origem: atualizacao.Origem, alvos: Sequence[atualizacao.Alvo]) -> None:
-        nonlocal custo, trechos
-        trechos += len(alvos)
-        custo += estimador.custo(origem, alvos)
-
-    for caso, d in novas:
-        exemplo = banco.exemplo(d.trecho) if d.decisao == "reprovo" else None
-        if exemplo is None:
-            continue
-        [reprovado] = _que_valem([exemplo], banco)
-        if d.motivo and (rodada, caso, d.trecho, d.motivo) not in existentes:
-            classificacoes += 1
-            partes = _partes_da_classificacao(
-                reprovado, d.motivo, _ficha(arquivos, rodada, caso), aprovados, d.versao, servicos
-            )
-            custo += atualizacao.TENTATIVAS * atualizacao.custo_previsto(
-                servicos, TAREFA, partes, CorrecaoClassificada
-            )
-            origem = atualizacao.por_estimar(rodada, caso, reprovado, d.motivo, "", servicos)
-            olhar(origem, atualizacao.das_outras_peticoes(origem, todos))
-        if d.versao:
-            versoes += 1
-            origem = atualizacao.por_estimar(rodada, caso, reprovado, "", d.versao, servicos)
-            olhar(origem, atualizacao.do_mesmo_elemento(origem, todos))
-    origens_pendentes = atualizacao.pendentes(arquivos)
-    for origem in origens_pendentes:
-        olhar(origem, atualizacao.alvos(origem, arquivos, banco, todos))
-    chamadas = atualizacao.TENTATIVAS * classificacoes + atualizacao.ENVIOS_POR_TRECHO * trechos
-    return Estimativa(
-        decisoes=len(novas),
-        classificacoes=classificacoes,
-        versoes=versoes,
-        trechos=trechos,
-        chamadas=chamadas,
-        custo_milionesimos=custo,
-        limite_centavos=servicos.config.geral.revisao.aviso_estimativa_centavos,
-        avisos=tuple(novidades.avisos),
-        retomar=bool(origens_pendentes) or _aplicacao_aberta(rodada, arquivos) is not None,
+    lista = _a_estimar(novidades.decisoes, banco)
+    return estimar_lista(
+        rodada, servicos, novidades, lista, aprovados_para(novidades.decisoes, banco)
     )
 
 
-def assinatura(rodada: str, arquivos: Arquivos, novidades: Novidades | None = None) -> str:
+def estimar_lista(
+    rodada: str,
+    servicos: Servicos,
+    novidades: Novidades,
+    lista: Sequence[AEstimar],
+    aprovados: Sequence[ExemploElemento],
+) -> Estimativa:
+    arquivos = servicos.arquivos
+    correcoes = ler_correcoes(arquivos)
+    levantamento = propagacao.Levantamento(servicos)
+    custo = classificacoes = 0
+    causas = propagacao.causas(servicos)
+    textos = [a.texto for a in aprovados]
+    trocadas: set[tuple[str, str]] = set()  # a petição e o trecho com versão correta nova
+    for a in lista:
+        d = a.decisao
+        ja = _ja_tem_correcao(rodada, a, correcoes) if d.motivo else None
+        classificada = ja.classificada if ja is not None else None
+        if ja is None:
+            lida = _reprovacao_lida(arquivos, rodada, a.caso, d.trecho, d.motivo, d.versao)
+            if lida is None:
+                classificacoes += 1
+                partes = _partes_da_classificacao(
+                    a.reprovado,
+                    d.motivo or SEM_MOTIVO,
+                    _ficha(arquivos, rodada, a.caso),
+                    aprovados,
+                    d.versao,
+                    servicos,
+                )
+                custo += atualizacao.TENTATIVAS * atualizacao.custo_previsto(
+                    servicos, TAREFA, partes, CorrecaoClassificada
+                )
+                continue
+            if lida.classificada is not None:
+                classificada, _ = segura(lida.classificada, a.reprovado, aprovados)
+        elif not a.versao:
+            continue  # a correção já existe e está entre as causas
+        if not d.motivo and not a.versao:
+            continue  # brief 046: versão de um bloco sem elemento, que não é modelo
+        causas = [c for c in causas if ja is None or c.id != ja.id]
+        causas.append(
+            propagacao.prevista(
+                rodada, a.reprovado, d.motivo, a.versao, classificada, servicos, textos
+            )
+        )
+        if a.versao:
+            trocadas.add((a.caso, d.trecho))
+    # A versão correta que o responsável está trocando agora já não é modelo.
+    causas = [
+        c for c in causas if c.versao is None or (c.caso, c.versao.trecho_novo) not in trocadas
+    ]
+    alcances = tuple(x for c in causas if (x := levantamento.alcance(c)).ha)
+    interrompida = _aplicacao_aberta(rodada, arquivos) is not None
+    do_banco = levantamento.banco
+    return Estimativa(
+        decisoes=len(novidades.decisoes),
+        classificacoes=classificacoes,
+        versoes=sum(bool(a.versao) for a in lista),
+        trechos=sum(x.reescrever for x in alcances),
+        chamadas=atualizacao.TENTATIVAS * classificacoes + sum(x.envios for x in alcances),
+        custo_milionesimos=custo + propagacao.previsao(alcances, servicos),
+        limite_centavos=servicos.config.geral.revisao.aviso_estimativa_centavos,
+        avisos=tuple(novidades.avisos),
+        retomar=interrompida or bool(alcances),
+        alcances=alcances,
+        interrompida=interrompida,
+        fora=(*do_banco.avisos, *(f"{id_}: {motivo}" for id_, motivo in do_banco.fora)),
+    )
+
+
+def assinatura(rodada: str, servicos: Servicos, novidades: Novidades | None = None) -> str:
     """Brief 043: o que a aplicação faria agora. A página só aplica o que foi estimado."""
     if novidades is None:
-        novidades = novidades_da_rodada(rodada, arquivos)
-    pendentes = [o.id for o in atualizacao.pendentes(arquivos)]
-    return repr((rodada, novidades.decisoes, novidades.avisos, pendentes))
+        novidades = novidades_da_rodada(rodada, servicos.arquivos)
+    return assinatura_das(rodada, servicos, novidades)
+
+
+def assinatura_das(rodada: str, servicos: Servicos, novidades: Novidades) -> str:
+    causas = [c.id for c in propagacao.causas(servicos)]
+    return repr((rodada, novidades.decisoes, novidades.avisos, causas))
 
 
 def novidades_da_rodada(rodada: str, arquivos: Arquivos) -> Novidades:
@@ -1901,8 +2115,10 @@ def aplicar(
     acertos = acertar_pastas(servicos)
     novidades = _novidades(rodada, arquivos, banco)
     novas = novidades.decisoes
-    estimativa = estimar(rodada, servicos, novidades)
-    if estimativa.custo_milionesimos > 0 and not confirmar(estimativa):
+    lista, aprovados = _a_estimar(novas, banco), aprovados_para(novas, banco)
+    classificar(rodada, servicos, lista, aprovados, avisar)
+    estimativa = estimar_lista(rodada, servicos, novidades, lista, aprovados)
+    if estimativa.pede_confirmacao and not confirmar(estimativa):
         raise Cancelada("o responsável não confirmou a estimativa; nada foi aplicado")
     inicio = _aplicacao_aberta(rodada, arquivos)
     com_marca = inicio is not None or bool(novas) or estimativa.retomar
@@ -1913,16 +2129,17 @@ def aplicar(
     avisos = [*acertos, *novidades.avisos]
     for aviso in avisos:
         avisar(aviso)
-    _aplicar_decisoes(rodada, novas, servicos, avisar)
-    # Brief 036, seção 3: as petições parecidas, trecho a trecho.
-    andamento = atualizacao.atualizar_parecidos(servicos, avisar)
-    avisos += andamento.avisos
-    reconferido = _reconferir(rodada, servicos)
+    with propagacao.com_limite(servicos):
+        _aplicar_decisoes(rodada, novas, servicos, avisar)
+        # Brief 054: o banco inteiro, e não só as petições-modelo.
+        andamento = propagacao.propagar(servicos, avisar)
+        avisos += andamento.avisos
+        reconferido = _reconferir(rodada, servicos)
     mudadas = reconferido.pastas | {rodada}
     abertas = a_refazer_abertas(arquivos)
     _refazer_leia_mes(arquivos, mudadas, abertas)
     resultado = _resultado_desde(inicio, servicos)
-    resultado.avisos = avisos
+    resultado.avisos, resultado.fora = avisos, andamento.fora
     resultado.a_refazer = abertas
     destino = pasta / RESULTADO
     if resultado.tem_novidade or reconferido.lista_mudou:
@@ -1931,6 +2148,42 @@ def aplicar(
     if com_marca:
         arquivos.acrescentar_linha(APLICACOES, _marcas(rodada, "concluida", servicos))
     return resultado
+
+
+def levar(servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None) -> None:
+    """Brief 054, seção 5: "Levar ao banco o que já foi decidido". Só as trocas sem IA das
+    correções e regras que já existem; nenhuma decisão nova é aplicada."""
+    atualizacao.completar(servicos)
+    for aviso in acertar_pastas(servicos):
+        avisar(aviso)
+    andamento = propagacao.propagar(servicos, avisar, so_de_graca=True)
+    for aviso in andamento.avisos:
+        avisar(aviso)
+
+
+def estimar_levar(servicos: Servicos) -> Estimativa:
+    """O que o botão mudaria: só as trocas de graça."""
+    levantamento = propagacao.Levantamento(servicos)
+    alcances = []
+    for causa in propagacao.causas(servicos):
+        lido = levantamento.alcance(causa)
+        if lido.iguais or lido.formas:
+            alcances.append(lido.sem_a_ia())
+    return Estimativa(
+        decisoes=0,
+        classificacoes=0,
+        versoes=0,
+        trechos=0,
+        chamadas=0,
+        custo_milionesimos=0,
+        limite_centavos=servicos.config.geral.revisao.aviso_estimativa_centavos,
+        retomar=bool(alcances),
+        alcances=tuple(alcances),
+        fora=(
+            *levantamento.banco.avisos,
+            *(f"{id_}: {motivo}" for id_, motivo in levantamento.banco.fora),
+        ),
+    )
 
 
 def _aplicar_decisoes(
@@ -2060,8 +2313,33 @@ def _resultado_desde(inicio: AplicacaoRevisao, servicos: Servicos) -> ResultadoR
     r.versoes.sort(key=lambda o: o.data)
     linhas = arquivos.ler_linhas(atualizacao.ATUALIZACOES, AtualizacaoTrecho)
     r.atualizacoes = linhas[inicio.atualizacoes :]
+    r.no_banco = no_banco_desde(inicio.quando, arquivos)
     r.custo_milionesimos = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
     return r
+
+
+def no_banco_desde(quando: datetime.datetime, arquivos: Arquivos) -> list[NoBanco]:
+    """Brief 054: o que as correções fizeram, desde `quando`, sem passar pela IA das
+    petições-modelo: nelas, as trocas de graça; nos lotes e nas rodadas, tudo."""
+    contas: dict[str, dict[str, set[str]]] = {}
+
+    def somar(causa: str, camada: str, peticao: str) -> None:
+        contas.setdefault(causa, {}).setdefault(camada, set()).add(peticao)
+
+    for o in atualizacao.todas_as_origens(arquivos):
+        if o.data >= quando and o.origem in ("texto_igual", "troca_de_forma"):
+            somar(o.causa, o.origem, f"{o.rodada}_{o.caso}")
+    for caminho in arquivos.listar(acervo.VERSOES, "*_r*.json"):
+        v = arquivos.ler_json(caminho, VersaoAcervo)
+        if v.data >= quando and v.acao == "trocar":
+            somar(v.causa, v.camada, v.peticao)
+    for x in arquivos.ler_linhas(propagacao.PROPAGACAO, Propagacao):
+        if x.quando >= quando and x.situacao in ("mantido", "duvida"):
+            somar(x.causa, x.situacao, x.peticao)
+    return [
+        NoBanco(causa, {camada: len(ids) for camada, ids in dela.items()})
+        for causa, dela in sorted(contas.items())
+    ]
 
 
 def _resultado_markdown(rodada: str, r: ResultadoRevisao, da_fabrica: bool = False) -> str:
@@ -2163,6 +2441,19 @@ def _secoes_036(r: ResultadoRevisao, da_fabrica: bool) -> list[str]:
         for a in pendentes:
             linhas.append(f"{onde(a)}: {a.motivo.splitlines()[0] if a.motivo else ''}")
             linhas += [f"  {li}" for li in a.motivo.splitlines()[1:]]
+    nomes = {
+        "texto_igual": "texto igual, sem IA",
+        "troca_de_forma": "troca de forma, sem IA",
+        "conteudo": "conteúdo, com IA",
+        "mantido": "mantidas",
+        "duvida": "em dúvida",
+    }
+    if r.no_banco or r.fora:  # brief 054
+        linhas += ["", "## Banco inteiro: petições por correção", ""]
+        for x in r.no_banco:
+            contas = "; ".join(f"{nomes.get(k, k)}: {n}" for k, n in sorted(x.contas.items()))
+            linhas.append(f"- {x.causa} — {contas}")
+        linhas += [f"- fora do alcance — {motivo}" for motivo in r.fora]
     linhas += [
         "",
         "## Custo desta aplicação",

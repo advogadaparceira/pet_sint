@@ -13,7 +13,13 @@ Para regra_do_programa, dê um padrao_proibido (expressão regular, sem diferen�
 
 Escreva o texto em português claro. Não corrija o trecho: o aplicativo refaz as petições.
 
-Se o revisor também escreveu a versão correta, use-a para entender o motivo; ela será aplicada à parte.
+Se o revisor também escreveu a versão correta, use-a para entender o motivo; ela será aplicada à parte. Se só há a versão correta, sem motivo, compare-a com o trecho reprovado e tire dela a correção.
+
+A correção vai valer para todas as petições parecidas. Diga também como achá-las:
+- depende_do_caso: verdadeiro se o texto certo muda conforme os fatos, as partes, o rito, o juízo ou os valores do caso; falso só se a versão correta serve, palavra por palavra, a qualquer petição que tenha o mesmo texto reprovado. Na dúvida, verdadeiro.
+- trocas: a lista de trocas de texto exato, quando a correção é só de forma (uma expressão, uma grafia, um campo entre colchetes). Em cada uma, "de" é o texto como está no trecho reprovado, com as mesmas maiúsculas e a mesma pontuação, e "para" é o texto que entra no lugar. Havendo versão correta, as trocas, juntas, têm de transformar o trecho reprovado exatamente nela. Se a correção muda o conteúdo, ou se a troca puder dar errado em outra petição, deixe a lista vazia.
+- termos_de_busca: palavras ou expressões curtas que aparecem nos trechos com o mesmo problema, sem diferença entre maiúsculas e minúsculas. Servem para separar o que será lido.
+- busca_completa: verdadeiro se o problema não se acha por palavras (por exemplo, falta de uma informação) e é preciso ler todos os trechos do elemento; falso se os termos ou as trocas bastam.
 
 ## Material recebido
 

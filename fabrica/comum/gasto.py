@@ -7,8 +7,9 @@ Não abre arquivo: recebe a configuração, o registro e os pedidos pendentes.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 from fabrica.comum.config import Config
@@ -45,6 +46,10 @@ class ErroGasto(Exception):
     """Modelo sem preço na configuração ou conta impossível."""
 
 
+class LimiteDaAplicacao(Exception):
+    """Brief 054: o próximo pedido poderia passar do limite de um "Aplicar revisão"."""
+
+
 @dataclass(frozen=True)
 class Previsto:
     """Pedido enviado e não coletado, ou pedido novo, para a previsão pessimista."""
@@ -78,6 +83,7 @@ class ControleGasto:
         self._corte = config.gasto.corte_centavos * MILIONESIMOS_POR_CENTAVO
         self._alerta = config.gasto.alerta_centavos * MILIONESIMOS_POR_CENTAVO
         self._alertou = self.total_gasto() > self._alerta
+        self._teto_da_aplicacao: int | None = None  # brief 054
 
     @property
     def corte_milionesimos(self) -> int:
@@ -152,6 +158,17 @@ class ControleGasto:
 
     # --- decisão ------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def limitar(self, centavos: int, desde: int | None = None) -> Iterator[None]:
+        """Brief 054: dentro do bloco, o pedido que poderia levar o gasto além de `centavos`
+        a mais do que `desde` (o total de agora) levanta `LimiteDaAplicacao`."""
+        inicio = self.total_gasto() if desde is None else desde
+        self._teto_da_aplicacao = inicio + centavos * MILIONESIMOS_POR_CENTAVO
+        try:
+            yield
+        finally:
+            self._teto_da_aplicacao = None
+
     def autorizar(
         self,
         novo: Previsto,
@@ -160,6 +177,8 @@ class ControleGasto:
         peca: str | None,
     ) -> Decisao:
         total = self.previsao_pessimista(novo, pendentes)
+        if self._teto_da_aplicacao is not None and total > self._teto_da_aplicacao:
+            raise LimiteDaAplicacao
         if total > self._corte:
             momento = self._relogio()
             self._registro.ocorrencia(

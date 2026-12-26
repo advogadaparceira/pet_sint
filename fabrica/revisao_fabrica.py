@@ -23,15 +23,23 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from fabrica import atualizacao, elementos, estruturas, pendencia, revisao, revisao_trechos
+from fabrica import (
+    atualizacao,
+    elementos,
+    estruturas,
+    pendencia,
+    propagacao,
+    revisao,
+    revisao_trechos,
+)
 from fabrica.comum import normalizacao as norm
-from fabrica.comum.arquivos import Arquivos
+from fabrica.comum.arquivos import RODADAS, Arquivos, ErroArquivo
+from fabrica.comum.congelamento import Congelamento
 from fabrica.comum.formatos import (
     Amostras,
     AplicacaoRevisao,
     AtualizacaoTrecho,
     Correcao,
-    CorrecaoClassificada,
     Divergencia,
     EstruturaMontada,
     EventoExemplo,
@@ -44,6 +52,7 @@ from fabrica.comum.formatos import (
     RespostaAmostra,
     RespostasCartao,
     ResultadoProgramas,
+    Rodadas,
     TipoCartao,
     ValidacoesRodada,
     ValidacoesTipo,
@@ -452,6 +461,24 @@ def _partes(rascunho: str) -> list[tuple[str, str]]:
     return [(t, x) for t, x in lidas if t or x.strip()]
 
 
+def linhas_dos_titulos(texto: str) -> list[tuple[int, str]]:
+    """Brief 054: (número da linha, título) de cada bloco `##` da petição da fábrica."""
+    from fabrica.conferencia import regras  # aqui: aquele módulo usa este
+
+    return [
+        (n, titulos[0])
+        for n, linha in enumerate(texto.split("\n"))
+        if (titulos := regras.titulos(linha))
+    ]
+
+
+def codigos_dos_titulos(titulos: Sequence[str], tipo: str, arquivos: Arquivos) -> list[str]:
+    """Brief 054: o elemento de cada bloco, pelo título, como na página."""
+    montada = arquivos.ler_json(f"{estruturas.PASTA}/{tipo}_estrutura.json", EstruturaMontada)
+    mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), tipo)
+    return [codigo_do_bloco(titulo, montada, mapa_tipo) for titulo in titulos]
+
+
 def _dos_blocos(peticao: Peticao, arquivos: Arquivos) -> list[_Cartao]:
     ref = peticao.ref
     montada = arquivos.ler_json(f"{estruturas.PASTA}/{ref.tipo}_estrutura.json", EstruturaMontada)
@@ -596,6 +623,21 @@ def _rodadas(arquivos: Arquivos) -> list[str]:
     return sorted(n for n in nomes if da_fabrica(n))
 
 
+def ensaios_antigos(rodadas: Sequence[str], servicos: Servicos) -> set[str]:
+    """Brief 054: os ensaios feitos com arquivos que já mudaram. As petições deles mostram
+    a fábrica de antes, e as correções não chegam a elas."""
+    arquivos = servicos.arquivos
+    ensaios = {r for r in rodadas if r.startswith("e")}
+    if not ensaios or not arquivos.existe(RODADAS):
+        return set()
+    try:
+        agora = Congelamento(arquivos, servicos.registro, servicos.relogio).impressoes()
+    except ErroArquivo:  # sem o git não dá para saber: o ensaio continua na página
+        return set()
+    gravadas = arquivos.ler_json(RODADAS, Rodadas).rodadas
+    return {r.id for r in gravadas if r.id in ensaios and r.impressoes != agora}
+
+
 def preparar(servicos: Servicos) -> int:
     """Grava o formulário de cada petição que falta, de todas as rodadas da fábrica, e
     devolve quantos. O que existe nunca é regravado."""
@@ -631,6 +673,8 @@ def rodada_inicial(servicos: Servicos) -> str | None:
         if (da_fabrica(p.name) and formularios(arquivos, p.name))
         or (revisao_trechos.RODADA.match(p.name) and any(p.glob("B[0-9][0-9]*_revisao.md")))
     ]
+    antigos = ensaios_antigos(rodadas, servicos)  # brief 054: fora da página
+    rodadas = [r for r in rodadas if r not in antigos]
     comecos: dict[str, datetime.datetime] = {}
     for c in servicos.registro.chamadas():
         comecos.setdefault(c.rodada, c.momento)
@@ -808,73 +852,52 @@ def _vai_ao_banco(d: revisao_trechos.DecisaoLida, codigo: str) -> bool:
     return bool(d.versao) and codigo != elementos.SEM_CODIGO
 
 
+def _a_estimar(
+    novas: Sequence[tuple[str, revisao_trechos.DecisaoLida]], servicos: Servicos
+) -> list[revisao_trechos.AEstimar]:
+    """Brief 054: as reprovações de bloco; a dos cartões gerais não vira correção."""
+    lista = []
+    for caso, d in novas:
+        if d.decisao != "reprovo" or especie_do_trecho(d.trecho) != "bloco":
+            continue
+        reprovado = _reprovado(caso, d.trecho, servicos)
+        versao = d.versao if _vai_ao_banco(d, reprovado.codigo) else ""
+        if d.motivo or versao:
+            lista.append(revisao_trechos.AEstimar(caso, d, reprovado, versao))
+    return lista
+
+
+def _aprovados(servicos: Servicos) -> list[ExemploElemento]:
+    return revisao_trechos._aprovados_pelo_responsavel(elementos.Banco(servicos.arquivos))
+
+
+def classificar_rodada(
+    rodada: str, servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None
+) -> None:
+    lista = _a_estimar(novidades_da_rodada(rodada, servicos.arquivos).decisoes, servicos)
+    revisao_trechos.classificar(rodada, servicos, lista, _aprovados(servicos), avisar)
+
+
 def estimar(
     rodada: str, servicos: Servicos, novidades: revisao_trechos.Novidades | None = None
 ) -> revisao_trechos.Estimativa:
     """A estimativa de `revisao_trechos.estimar`, para as decisões da rodada da fábrica."""
-    arquivos = servicos.arquivos
     if novidades is None:
-        novidades = novidades_da_rodada(rodada, arquivos)
-    banco = elementos.Banco(arquivos)
-    existentes = {(c.caso, c.trecho, c.motivo) for c in revisao_trechos.ler_correcoes(arquivos)}
-    todos = atualizacao.todos_os_trechos(arquivos, banco)
-    estimador = atualizacao.Estimador(servicos)
-    aprovados = revisao_trechos._aprovados_pelo_responsavel(banco)
-    custo = classificacoes = versoes = trechos = 0
-
-    def olhar(origem: atualizacao.Origem, alvos: Sequence[atualizacao.Alvo]) -> None:
-        nonlocal custo, trechos
-        trechos += len(alvos)
-        custo += estimador.custo(origem, alvos)
-
-    for caso, d in novidades.decisoes:
-        if d.decisao != "reprovo" or especie_do_trecho(d.trecho) != "bloco":
-            continue
-        reprovado = _reprovado(caso, d.trecho, servicos)
-        if d.motivo and (caso, d.trecho, d.motivo) not in existentes:
-            classificacoes += 1
-            partes = revisao_trechos._partes_da_classificacao(
-                reprovado, d.motivo, ficha_escolha(caso, arquivos), aprovados, d.versao, servicos
-            )
-            custo += atualizacao.TENTATIVAS * atualizacao.custo_previsto(
-                servicos, revisao_trechos.TAREFA, partes, CorrecaoClassificada
-            )
-            origem = atualizacao.por_estimar(rodada, caso, reprovado, d.motivo, "", servicos)
-            olhar(origem, atualizacao.das_outras_peticoes(origem, todos))
-        if _vai_ao_banco(d, reprovado.codigo):
-            versoes += 1
-            origem = atualizacao.por_estimar(rodada, caso, reprovado, "", d.versao, servicos)
-            olhar(origem, atualizacao.do_mesmo_elemento(origem, todos))
-    pendentes = atualizacao.pendentes(arquivos)
-    for origem in pendentes:
-        olhar(origem, atualizacao.alvos(origem, arquivos, banco, todos))
+        novidades = novidades_da_rodada(rodada, servicos.arquivos)
+    lista = _a_estimar(novidades.decisoes, servicos)
+    e = revisao_trechos.estimar_lista(rodada, servicos, novidades, lista, _aprovados(servicos))
     faltam = _prontos(rodada, servicos)
-    interrompida = revisao_trechos._aplicacao_aberta(rodada, arquivos) is not None
-    chamadas = atualizacao.TENTATIVAS * classificacoes + atualizacao.ENVIOS_POR_TRECHO * trechos
-    return revisao_trechos.Estimativa(
-        decisoes=len(novidades.decisoes),
-        classificacoes=classificacoes,
-        versoes=versoes,
-        trechos=trechos,
-        chamadas=chamadas,
-        custo_milionesimos=custo,
-        limite_centavos=servicos.config.geral.revisao.aviso_estimativa_centavos,
-        avisos=(
-            *novidades.avisos,
-            *(f"{c}: sem nada a revisar; a resposta vai ser gravada" for c in faltam),
-        ),
-        retomar=bool(pendentes) or interrompida or bool(faltam),
-    )
+    avisos = (f"{c}: sem nada a revisar; a resposta vai ser gravada" for c in faltam)
+    return replace(e, avisos=(*e.avisos, *avisos), retomar=e.retomar or bool(faltam))
 
 
 def assinatura(
-    rodada: str, arquivos: Arquivos, novidades: revisao_trechos.Novidades | None = None
+    rodada: str, servicos: Servicos, novidades: revisao_trechos.Novidades | None = None
 ) -> str:
     """O que a aplicação faria agora. A página só aplica o que foi estimado."""
     if novidades is None:
-        novidades = novidades_da_rodada(rodada, arquivos)
-    pendentes = [o.id for o in atualizacao.pendentes(arquivos)]
-    return repr((rodada, novidades.decisoes, novidades.avisos, pendentes))
+        novidades = novidades_da_rodada(rodada, servicos.arquivos)
+    return revisao_trechos.assinatura_das(rodada, servicos, novidades)
 
 
 # ---------------------------------------------------------------------------
@@ -1058,8 +1081,10 @@ def aplicar(
     atualizacao.completar(servicos)
     acertos = revisao_trechos.acertar_pastas(servicos)
     novidades = novidades_da_rodada(rodada, arquivos)
+    lista = _a_estimar(novidades.decisoes, servicos)
+    revisao_trechos.classificar(rodada, servicos, lista, _aprovados(servicos), avisar)
     estimativa = estimar(rodada, servicos, novidades)
-    if estimativa.custo_milionesimos > 0 and not confirmar(estimativa):
+    if estimativa.pede_confirmacao and not confirmar(estimativa):
         raise revisao_trechos.Cancelada(
             "o responsável não confirmou a estimativa; nada foi aplicado"
         )
@@ -1072,15 +1097,17 @@ def aplicar(
     avisos = [*acertos, *novidades.avisos]
     for aviso in avisos:
         avisar(aviso)
-    _aplicar_decisoes(rodada, novidades.decisoes, servicos, avisar)
-    _responder(rodada, servicos, avisar)
-    andamento = atualizacao.atualizar_parecidos(servicos, avisar)
-    reconferido = revisao_trechos._reconferir(rodada, servicos)
+    with propagacao.com_limite(servicos):
+        _aplicar_decisoes(rodada, novidades.decisoes, servicos, avisar)
+        _responder(rodada, servicos, avisar)
+        andamento = propagacao.propagar(servicos, avisar)  # brief 054: o banco inteiro
+        reconferido = revisao_trechos._reconferir(rodada, servicos)
     abertas = revisao_trechos.a_refazer_abertas(arquivos)
     revisao_trechos._refazer_leia_mes(arquivos, reconferido.pastas, abertas)
     preparar(servicos)  # a leitura de publicação que a resposta abriu
     resultado = _resultado_desde(inicio, servicos)
     resultado.avisos = [*avisos, *andamento.avisos, *resultado.avisos]
+    resultado.fora = andamento.fora
     resultado.a_refazer = abertas
     destino = revisao_trechos.pasta_de_aprovacao(arquivos, rodada) / revisao_trechos.RESULTADO
     if resultado.tem_novidade or reconferido.lista_mudou:
@@ -1210,5 +1237,6 @@ def _resultado_desde(
     r.atualizacoes = arquivos.ler_linhas(atualizacao.ATUALIZACOES, AtualizacaoTrecho)[
         inicio.atualizacoes :
     ]
+    r.no_banco = revisao_trechos.no_banco_desde(inicio.quando, arquivos)
     r.custo_milionesimos = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
     return r
