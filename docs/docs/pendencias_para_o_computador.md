@@ -46,6 +46,17 @@ porteiro status
 
 Se a medição disser `O porteiro não deu a vez`, outro projeto está usando um modelo: ela não espera na fila. Rode de novo mais tarde.
 
+### Comparação da LLM local com a API na leitura dos trechos (brief 057)
+
+Só para o responsável, com o Ollama.app aberto. Não gasta API e não muda nenhuma petição.
+
+```
+cd ~/github/pet_sint
+uv run python scripts/comparar_triagem_local.py --correcao K0001
+```
+
+O resultado fica em `saida/medicoes/`. **Hoje o programa responde que não há o que comparar:** a API ainda não leu nenhum trecho das outras petições, e os que o responsável mandar pelos "Casos difíceis" já foram separados pela LLM local, o que não mede nada. Para medir, é preciso decidir se a API lê uma vez, de propósito, os trechos de uma correção (relatório do 057, pendências).
+
 ### Revisão das petições dos lotes pela API (brief 053)
 
 Só para o responsável. **Gasta API, até US$ 75.** Tem de começar antes de 26/12/2026, às 19h, horário de Brasília.
