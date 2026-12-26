@@ -73,6 +73,18 @@ Rodado de novo, responde que não há nada a trocar.
 
 A tabela está congelada. A correção do art. 18 do CDC só é trazida para `~/github/pet_sint` com o ensaio `e02` encerrado e antes do próximo ensaio. O responsável disse em 25/12/2026 que o `e02` está encerrado: falta só trazer.
 
+### Correção no banco inteiro (brief 054)
+
+Só para o responsável, com a página de revisão fechada (Control + C no Terminal dela). Trazer não gasta API.
+
+```
+cd ~/github/pet_sint
+git pull --ff-only origin correcoes-antes-do-ensaio
+uv run python -m fabrica revisar --rodada b01
+```
+
+Na página, clicar em "Levar ao banco o que já foi decidido". Tem de mostrar 1.135 petições, de graça. Depois, "Confirmar".
+
 ### Conferência das normas no texto oficial (brief 047)
 
 Só para o responsável. Não gasta API nem usa o modelo local; só abre páginas oficiais, uma a cada 3 segundos.

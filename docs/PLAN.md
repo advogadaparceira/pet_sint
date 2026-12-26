@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 054 · Propagação das correções para o banco inteiro: petições-modelo, lotes e rodadas aprovadas, pela página, com desfazer e dúvidas; espera o responsável trazer a entrega e clicar em "Levar ao banco o que já foi decidido" · concluído · ver o relatório do 054 · 2026-12-26
 - 049, versão 2 · Art. 18 do CDC corrigido na tabela de normas ("com as indicações", link da Câmara), no lugar da decisão do 028 · concluído · ver o relatório do 049 · 2026-12-25
 - 049 · Número do juízo como campo `[Nº]` no endereçamento, no lugar de `___`; espera o responsável rodar `base --trocar-enderecamento` · concluído · ver o relatório do 049 · 2026-12-25
 - 047 · Proibição de norma inventada: o que não se confirma na tabela reprova, em todas as portas da fábrica; `scripts/conferir_normas.py` confere no texto oficial e espera o responsável rodar · concluído · ver o relatório do 047 · 2026-12-25

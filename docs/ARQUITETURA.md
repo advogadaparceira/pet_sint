@@ -151,6 +151,8 @@ pet_sint/
 │   │   ├── casos_base.json
 │   │   ├── campos_padrao.json
 │   │   └── enderecamentos.json    (a fórmula do endereçamento por tipo, brief 043)
+│   ├── acervo/
+│   │   └── regras_de_forma.json   (trocas de forma que valem para o banco inteiro, brief 054)
 │   ├── elementos/
 │   │   ├── catalogo_v<N>.json     (o que está em uso é o da seção [elementos] do config)
 │   │   ├── grupos_de_leitura.json (o que o responsável precisa ler, brief 044; 7.8)
@@ -172,6 +174,8 @@ pet_sint/
 │   ├── base_conferencia.md
 │   ├── classificar_correcao.md    (brief 035)
 │   ├── atualizar_trecho.md        (brief 036)
+│   ├── triar_trechos.md           (brief 054)
+│   ├── confirmar_troca.md         (brief 054)
 │   ├── sugerir_elemento.md        (brief 037)
 │   ├── classificar_variante.md    (brief 038)
 │   └── propor_variantes.md
@@ -216,6 +220,8 @@ pet_sint/
 │   ├── elementos.py               (catálogo de elementos e banco de exemplos, 7.6)
 │   ├── revisao_trechos.py         (revisão por trechos e correções, 7.7)
 │   ├── atualizacao.py             (versões da petição e petições parecidas, 7.8)
+│   ├── acervo.py                  (o banco inteiro e as versões corrigidas, 7.11)
+│   ├── propagacao.py              (a correção no banco inteiro, 7.11)
 │   ├── pendencia.py               (o que está a revisar, 7.8)
 │   ├── revisao_fabrica.py         (as petições da fábrica na página e as validações da rodada, 5.5 e 7.8)
 │   ├── interface/                 (a página de revisão, 7.8)
@@ -258,7 +264,8 @@ pet_sint/
 │   ├── test_teste_conferentes.py  (acréscimo do método)
 │   ├── test_relatorios.py         (acréscimo do método)
 │   ├── test_integracao.py         (acréscimo do método)
-│   ├── apoio_api.py, apoio_config.py
+│   ├── apoio_api.py, apoio_config.py, apoio_acervo.py
+│   ├── test_acervo.py, test_propagacao.py  (brief 054)
 │   ├── test_adaptacao_aos_padroes.py       (brief 030)
 │   ├── test_base.py                        (brief 032)
 │   ├── test_elementos.py                   (brief 033)
@@ -287,6 +294,7 @@ pet_sint/
     ├── pacotes/
     ├── base/<rodada>/             (a base de petições-modelo, 7.5)
     ├── banco_exemplos/            (exemplos e eventos.jsonl, 7.6)
+    ├── acervo/                    (versões corrigidas dos lotes e das rodadas, e o registro da propagação, 7.11)
     ├── correcoes/                 (correções, atualizações, "a refazer" e aplicações, 7.7 e 7.8)
     ├── elementos/                 (sugestões, complemento do catálogo e variantes, 7.9 e 7.10)
     ├── medicoes/                  (da medição do modelo local)
@@ -358,6 +366,7 @@ __pycache__/
 - modelo local, com a etiqueta completa e o digest (a impressão digital que fixa a versão exata do modelo), e seus parâmetros, inclusive a espera na fila do `porteiro` (`porteiro_espera_maxima_minutos`, 15). O caminho e os tempos limite do `porteiro` estão no arquivo copiado dele, e não aqui (brief 045). O tamanho de contexto (`num_ctx`, quantos tokens o modelo lê de uma vez) fica escrito de forma explícita, como o plano manda ("grande o bastante para a peça inteira mais a ficha"). O valor é 32.768 tokens, medido com o `gemma4:26b-mlx` (briefs 039 e 042); era 16.384 com o modelo anterior. Sem ele, o Ollama usa um valor padrão pequeno e corta o texto sem avisar. Ficam aqui também o divisor de caracteres por token do modelo local (2,7, medido) e a fração da janela a partir da qual a leitura não é dada como inteira (0,95), as duas do brief 042;
 - divisor de caracteres por token da API (1,8; brief 043), separado do divisor do modelo local: serve para o tamanho do trecho da tabela de normas e para o custo previsto. É o menor valor medido nos pedidos já gravados, somando o esquema da resposta (1,96), menos 5%, cortado na primeira casa; era 2,0 no brief 042, que não contava o esquema;
 - a página de revisão e a base (seções `[revisao]`, `[base]`, `[banco]` e `[variantes]`, brief 043): portas tentadas, limite do aviso da estimativa e trechos aprovados que vão no pedido; versões por caso e o sorteio do relatório; exemplos oferecidos por código e erros que tiram um exemplo do banco; quantos trechos e quantas variantes na proposta;
+- o banco inteiro (seção `[acervo]`, brief 054): a pasta dos lotes, o limite de gasto por aplicação (US$ 10,00) e os trechos por pedido de triagem (20);
 - o catálogo de elementos e o mapa em uso (seção `[elementos]`, brief 043), que têm de ser da mesma versão;
 - seis chaves que o código não lê, cada uma com um comentário que diz isso: ficam porque documentam escolhas declaradas;
 - janela de horário da conferência local, que o responsável define (de 24 horas ou menos; o plano sugere a noite);
@@ -431,6 +440,8 @@ Há pelo menos uma trava que **proíbe** uma combinação cruzando campos (juiza
 
 **`dados/elementos/`** — O catálogo de elementos aprovado pelo responsável, o mapa dos tipos e as variantes aprovadas (7.6 e 7.10). Cada versão do catálogo é um arquivo novo. `grupos_de_leitura.json` diz, por código de elemento, o que é formal, repetido ou próprio do caso (7.8, item 7).
 
+**`dados/acervo/regras_de_forma.json`** — As trocas de forma que valem para o banco inteiro, sem IA (7.11). A primeira, `F0001`, troca a lacuna `___`, `___ª` ou `___º` por `[Nº]` quando a palavra seguinte é Vara, Juizado, Região, Turma, Câmara, Zona, Junta ou Seção.
+
 ### 2.3 Instruções aos modelos
 
 **`instrucoes/ficha.md`** — O texto enviado ao Haiku para criar o caso fictício de uma combinação: fatos, datas, valores e documentos mencionados, nos campos do Anexo A. Nos tipos que dependem de peça anterior, cria também a decisão fictícia que a peça vai atacar, com o defeito que a matriz pediu e a âncora (Anexo E). Proíbe dados reais e nomes de juiz ou servidor (só o cargo), manda registrar na ficha todo valor que a peça vá usar, inclusive somas e dobros, e exige o formato JSON.
@@ -459,10 +470,12 @@ O programa de regras compara essa extração com a ficha, pelas regras do Anexo 
 - um enviado ao Opus para criar uma cópia da peça com um erro do tipo pedido (Anexo C), sutil ou direto conforme o pedido. O Opus não devolve a peça inteira: devolve o trecho original, copiado literalmente, e o trecho novo que o substitui. O programa faz a troca;
 - outro enviado ao Sonnet, que não sabe qual erro foi pedido, com a original e a cópia, para dizer, escolhendo entre os itens da lista de conferência que se aplicam ao tipo (Anexo B, menos `semelhanca` e `marca`), que item o erro viola, descrever o erro e dizer se a troca criou algum outro problema.
 
-**Da base de petições-modelo, fora da esteira** (seções 7.5 a 7.10), todas para o Opus:
+**Da base de petições-modelo, fora da esteira** (seções 7.5 a 7.11), todas para o Opus:
 - **`instrucoes/base_redacao.md`** e **`instrucoes/base_conferencia.md`** — escrever e conferir a petição-modelo;
 - **`instrucoes/classificar_correcao.md`** — transformar o motivo de uma reprovação em regra do programa, orientação ao redator ou pergunta ao conferente;
 - **`instrucoes/atualizar_trecho.md`** — manter ou atualizar um trecho parecido de outra petição;
+- **`instrucoes/triar_trechos.md`** — dizer, de até 20 trechos numerados, quais a correção muda;
+- **`instrucoes/confirmar_troca.md`** — dizer se o trecho novo serve à petição inteira;
 - **`instrucoes/sugerir_elemento.md`** — sugerir o elemento de um trecho que não tem;
 - **`instrucoes/classificar_variante.md`** e **`instrucoes/propor_variantes.md`** — dizer a variante de um trecho já escrito e propor as variantes de um elemento.
 
@@ -514,6 +527,7 @@ Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente
 - **`test_pendencia.py`** — a regra do que está a revisar, linha por linha da tabela de 7.8.
 - **`test_revisao_fabrica.py`** (brief 046) — as petições do ensaio e da rodada na página: o que aparece, a leitura às cegas, a resposta igual à das perguntas do Terminal e a interrupção depois de cada gravação.
 - **`test_sugestao_elemento.py`** e **`test_variantes.py`** — as sugestões de elemento e as variantes.
+- **`test_acervo.py`** e **`test_propagacao.py`** (brief 054) — o banco inteiro, com lotes e rodada falsos: o alcance, as três camadas, o limite de gasto, a queda em cada gravação, o desfazer, as dúvidas e as rotas da página.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
 - **`test_vez_do_modelo_local.py`** (brief 045) — nenhum envio fora da vez; a recusa, a vez pedida de volta e os avisos; as conferências em lote, com a ordem das etapas e os vereditos de antes. O `conftest.py` barra as três funções do arquivo do porteiro que falam com o mundo.
 - **`test_cerca.py`** e **`test_correcoes_antes_do_ensaio.py`** — as marcas do material e as correções do brief 042.
@@ -568,6 +582,18 @@ Metadados (.json do pacote)
                  ficha completa, identificador do processo fictício e semente; modelo redator, nível de esforço,
                  versão das instruções e custo; versão da tabela de normas; resultado de cada conferência, item por
                  item, e se a conferência local rodou; marca de sintético
+```
+
+Do banco inteiro (brief 054, 7.11):
+
+```
+CorrecaoClassificada  ganha depende_do_caso, trocas[] (de, para), termos_de_busca[] e busca_completa
+Reprovacao            uma linha por trecho reprovado e classificado, também sem motivo
+VersaoAcervo          petição, número, causa, camada, ação (trocar | desfazer | refazer), parte, texto antigo e
+                      novo, SHA-256 do original; gravada por último
+Propagacao            trecho que a correção não mudou: mantido, dúvida ou respondida, com o motivo e a proposta
+Triagem               as respostas da triagem por texto: muda | mantem | precisa_da_peticao
+RegraDeForma          id, nome, lacunas, palavras seguintes e o texto que entra
 ```
 
 Os campos da ficha ficam em `formatos.py` exatamente como no Anexo A. Por isso, uma área nova do direito muda este arquivo além dos dados.
@@ -926,7 +952,7 @@ Três clientes, montados em `fabrica/__main__.py` e entregues aos módulos por p
 | Verificação da cópia | Sonnet | Médio | 8 mil tokens |
 | `base_redacao` | Opus | Alto | 32 mil tokens |
 | `base_conferencia` | Opus | Alto | 16 mil tokens |
-| `classificar_correcao`, `atualizar_trecho` e `sugerir_elemento` | Opus | Médio | 8 mil tokens |
+| `classificar_correcao`, `atualizar_trecho`, `triar_trechos`, `confirmar_troca` e `sugerir_elemento` | Opus | Médio | 8 mil tokens |
 | `classificar_variante` | Opus | Baixo | 2 mil tokens |
 | `propor_variantes` | Opus | Médio | 6 mil tokens |
 
@@ -947,7 +973,7 @@ Nunca se conserta saída malformada com expressão regular.
 
 A chave da API vem de variável de ambiente da máquina que roda a fábrica; nunca fica no repositório.
 
-**Exceção da base de petições-modelo:** `coletar` é chamado só pelo `estado.py`, salvo nos módulos que rodam fora da esteira e chamam `gravar_pedido`, `gravar_pedido_igual` e `coletar` diretamente: `base.py` (brief 032), `revisao_trechos.py` (035), `atualizacao.py` (036), `sugestao_elemento.py` (037) e `variantes.py` (038). Cada pedido passa pelo mesmo controle de gasto. Na retomada, o pedido já gravado só é usado se ainda for o que se quer pedir: com motivo, versão correta ou pergunta do revisor diferentes, um pedido novo, com outro nome, toma o lugar dele (brief 043).
+**Exceção da base de petições-modelo:** `coletar` é chamado só pelo `estado.py`, salvo nos módulos que rodam fora da esteira e chamam `gravar_pedido`, `gravar_pedido_igual` e `coletar` diretamente: `base.py` (brief 032), `revisao_trechos.py` (035), `atualizacao.py` (036), `sugestao_elemento.py` (037) `variantes.py` (038) e `propagacao.py` (054). Cada pedido passa pelo mesmo controle de gasto. Na retomada, o pedido já gravado só é usado se ainda for o que se quer pedir: com motivo, versão correta ou pergunta do revisor diferentes, um pedido novo, com outro nome, toma o lugar dele (brief 043).
 
 ### 7.2 Modelo local (`modelo_local.py`)
 
@@ -979,6 +1005,8 @@ Lê e grava os arquivos de `saida/`, com os nomes padronizados e a gravação at
 ### 7.4 Controle de gasto e registro
 
 **`gasto.py`** — Antes de cada pedido, soma o gasto já registrado com o custo previsto dos pedidos enviados e ainda não coletados, mais o do pedido novo. O custo previsto é pessimista: os tokens de entrada contados mais o teto de saída da tarefa, ao preço do modelo. Se passar do corte, não envia (5.12.5). Calcula também o custo marginal por peça aprovada, sem os custos únicos do MVP, e alerta no gatilho.
+
+**Limite por aplicação** (brief 054): dentro de `ControleGasto.limitar`, a soma dos pedidos de um "Aplicar revisão" não passa de `[acervo] limite_por_aplicacao_centavos`. O pedido que passaria não é enviado, e a aplicação para, retomável. O corte e o alerta continuam valendo.
 
 O alerta de `gasto.toml` aparece no fim de todo comando que gasta (`avancar`, `base`, `revisao` e `elementos`) e no andamento da página de revisão (brief 043).
 
@@ -1043,8 +1071,8 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 1. **Página** (`python -m fabrica revisar [--rodada <rodada>]`): `fabrica/interface/servidor.py` (só `http.server`) escuta só em 127.0.0.1, na primeira porta livre a partir de `[revisao] porta_inicial` (8765; `portas_tentadas`, 50), e abre o navegador padrão; `Ctrl+C` encerra. A página (`fabrica/interface/revisao.html`, JavaScript simples, sem biblioteca nem internet) lê e grava os mesmos formulários `_revisao.md` do caminho pelo Terminal; a decisão é gravada na hora. Rotas JSON: `GET /api/rodadas`, `/api/peticoes`, `/api/peticao`, `/api/parecidos`, `/api/andamento`, `/api/sugestoes`, `/api/variantes`; `POST /api/decisao`, `/api/estimar`, `/api/aplicar`, `/api/sugestao`, `/api/variante`, `/api/variantes/pedir`, `/api/variantes/validar`. O `POST` é recusado (403) se o `Host` ou o `Origin` não for o do próprio servidor, ou se não vier como `application/json`; `/api/aplicar` só roda com o código que `/api/estimar` devolveu, e com as mesmas decisões (brief 043). Uma gravação por vez, e nenhuma durante a aplicação; decisão sobre texto que mudou depois de a página abrir é recusada (brief 041). Escrita só dentro de `peticoes_para_aprovar/` ou `saida/`. O comando segura a trava de comandos enquanto a página está aberta.
 2. **Correção em dois campos.** O formulário ganha `Versão correta:` (várias linhas, até o próximo `###`) depois de `Motivo:`; reprovar exige um dos dois. Motivo: classificação do brief 035 (com a versão correta no `conteudo`, se houver). Versão correta: entra literalmente numa versão nova da petição; o que as regras do programa acharem vira aviso e não impede a troca; o trecho novo vira exemplo (`pai` = o antigo, `criado` e `aprovado_pelo_responsavel`) e o antigo sai do banco.
 3. **Versões** (`saida/base/<rodada>/versoes/<id>_r<n>.md`, `_marcada.md` e `.json` com a origem, modelo `OrigemVersao`): `r1` é a aprovada em `aprovadas/`, que não muda. O trecho trocado ganha o exemplo `<código>_<rodada>r<n>_<caso>_<parte>`, e o marcador da parte aponta para ele. A pasta de aprovação mostra sempre a versão mais nova; o formulário é regravado: trecho sem mudança mantém a decisão, também a escrita com erro de preenchimento; o motivo e a versão correta ainda não aplicados passam para o trecho novo, com aviso (brief 041); trecho do agente volta a "a revisar" com "atualizado pelo agente" no título, e a versão correta do responsável fica aprovada. O `.json` é gravado por último e diz que a versão existe. **Interrupção** (brief 043): a aplicação seguinte começa terminando o que ficou pela metade, em todas as rodadas (o exemplo, os eventos, a linha do trecho olhado e a pasta de aprovação); arquivo pela metade com outro conteúdo não é sobrescrito, e a versão usa o número seguinte.
-4. **Atualização das parecidas** (`fabrica/atualizacao.py`). Cada correção e cada versão correta é uma origem. Alvos: em todas as petições aprovadas de todas as rodadas, menos a própria e as reprovadas pelo responsável (`base --reprovar`); regra do programa, só os trechos em que ela acha a violação; orientação ou pergunta, os trechos do mesmo elemento (com alcance `tipo_de_peca`, só no mesmo tipo); versão correta, os trechos do mesmo elemento em todos os tipos. Um pedido `atualizar_trecho` (Opus, esforço médio, teto 8000) por trecho; resposta `RespostaAtualizacao`. Atualiza: regras do programa na petição nova (divergência nova → segundo pedido com a divergência no `motivo`; de novo → a revisar pelo responsável), depois a conferência completa (`base_conferencia`; reprovada → a mudança não é gravada e o trecho fica a revisar pelo responsável); passou → versão nova, exemplo novo e `atualizado_por_correcao` no antigo, que deixa de ser oferecido, salvo o aprovado ainda em uso (7.6). O erro que a correção manda tirar, se continua no texto novo, também gera o segundo pedido. Trecho que o agente não conseguiu atualizar volta a "a revisar", com o porquê no formulário; o `aprovo` fica sem efeito, e a reprovação do responsável continua (brief 043). Cada trecho olhado: `saida/correcoes/atualizacoes.jsonl`; origem terminada: `origens_concluidas.jsonl` (retomada sem repetir pedidos). A reconferência do 035 roda depois, sobre a versão mais nova: o que não se consertou por trecho vai para "a refazer".
-5. **Estimativa** antes de gastar (`POST /api/estimar` e o Terminal, que pede `s` para seguir): decisões, classificações, versões, trechos, número máximo de envios e custo no pior caso. Conta todo envio que pode acontecer: o segundo pedido ao agente, o segundo pedido por resposta fora do formato em cada tarefa e a conferência; correção ainda não classificada conta com o maior alcance possível, isto é, todos os trechos das outras petições (brief 043). Por isso, o número fica bem acima do gasto real. Tokens pelos caracteres, com o esquema da resposta, sem chamar a API. Sem decisão nova, mas com trechos pendentes, a página oferece "Retomar". Acima de `[revisao] aviso_estimativa_centavos` (US$ 5,00), aviso em destaque.
+4. **Atualização das parecidas** (`fabrica/atualizacao.py`). Desde o brief 054, quem escolhe os trechos, no banco inteiro, é `propagacao.py` (7.11); o que segue vale para as petições-modelo que a IA relê. Cada correção e cada versão correta é uma origem; as duas da mesma reprovação são uma só. Alvos: em todas as petições aprovadas de todas as rodadas, menos a própria e as reprovadas pelo responsável (`base --reprovar`); regra do programa, só os trechos em que ela acha a violação; orientação ou pergunta, os trechos do mesmo elemento (com alcance `tipo_de_peca`, só no mesmo tipo); versão correta, os trechos do mesmo elemento em todos os tipos. Um pedido `atualizar_trecho` (Opus, esforço médio, teto 8000) por trecho; resposta `RespostaAtualizacao`. Atualiza: regras do programa na petição nova (divergência nova → segundo pedido com a divergência no `motivo`; de novo → a revisar pelo responsável), depois a conferência completa (`base_conferencia`; reprovada → a mudança não é gravada e o trecho fica a revisar pelo responsável); passou → versão nova, exemplo novo e `atualizado_por_correcao` no antigo, que deixa de ser oferecido, salvo o aprovado ainda em uso (7.6). O erro que a correção manda tirar, se continua no texto novo, também gera o segundo pedido. Trecho que o agente não conseguiu atualizar volta a "a revisar", com o porquê no formulário; o `aprovo` fica sem efeito, e a reprovação do responsável continua (brief 043). Cada trecho olhado: `saida/correcoes/atualizacoes.jsonl` (a retomada não repete pedidos). A reconferência do 035 roda depois, sobre a versão mais nova: o que não se consertou por trecho vai para "a refazer".
+5. **Estimativa** antes de gastar (`POST /api/estimar` e o Terminal, que pede `s` para seguir): decisões, classificações, versões, trechos, número máximo de envios e custo no pior caso. Conta todo envio que pode acontecer: o segundo pedido ao agente, o segundo pedido por resposta fora do formato em cada tarefa e a conferência; a correção nova é classificada antes, e a estimativa vem depois, com o alcance de cada uma (brief 054, 7.11). Por isso, o número fica bem acima do gasto real. Tokens pelos caracteres, com o esquema da resposta, sem chamar a API. Sem decisão nova, mas com trechos pendentes, a página oferece "Retomar". Acima de `[revisao] aviso_estimativa_centavos` (US$ 5,00), aviso em destaque.
 6. **Cartões** (correção de 2026-12-09): no alto, a situação por escrito ("Aprovado", "Reprovado", "Atualizado pelo agente" ou, no trecho sem decisão, o rótulo do item 7; nas sugestões, "A validar", "Aprovada" ou "Recusada"); só os botões das ações possíveis (a revisar: Aprovar e Reprovar; aprovado: Reprovar e Desfazer aprovação; reprovado: Aprovar e Desfazer reprovação; o mesmo nas sugestões), cada um no seu lugar reservado, nenhum "aceso". De aprovado, Reprovar abre os dois campos com o texto já escrito. Desde o brief 046, a página abre no filtro "A revisar", também ao trocar de rodada, e o trecho sem decisão que não está a revisar mostra só o Reprovar, para o caso de o responsável discordar. O painel "Mesmo trecho nas outras petições" abre pelo botão "Ver nas outras petições" ou pelo clique no cartão sem texto selecionado; abri-lo não refaz os cartões, e a seleção de texto continua.
 7. **O que está a revisar** (`fabrica/pendencia.py`, brief 044; decisão do responsável de 24/12/2026). O número do alto, o de cada petição da lista, o filtro "A revisar" e o `LEIA-ME.md` da pasta de aprovação saem da mesma função, `situacoes`, que lê os formulários de todas as rodadas e o banco e não grava nada: sair da conta não é aprovação. Os grupos ficam em `dados/elementos/grupos_de_leitura.json`; vale o código que o banco dá ao trecho; código fora das listas e trecho sem elemento são próprios do caso; código em dois grupos é recusado. Vale a primeira linha que couber:
 
@@ -1093,6 +1121,19 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 3. **Cobertura:** cada variante precisa de pelo menos uma petição aprovada em cada tipo em que o elemento aparece. A variante pedida a cada caso segue essa conta e fica em `<id>_variantes.json`. `base --rodada bNN --cobrir-variantes` monta, uma vez por rodada (`casos_cobertura.json`), os casos que faltam; variante aprovada depois pede uma rodada nova, e a mensagem diz isso.
 4. **Classificação:** `elementos --classificar-variantes --rodada bNN`, tarefa `classificar_variante`, para as partes já escritas. Se nenhuma variante descreve o texto, a resposta é `nenhuma_destas`, com a justificativa (brief 043): não há segundo pedido, o trecho fica "sem variante", o evento `nenhuma_variante` guarda a justificativa e as variantes oferecidas, e a página a mostra. O trecho só é pedido de novo quando as variantes do elemento mudarem. `nenhuma_destas` não é variante: não vale no marcador nem entra na cobertura.
 5. **Proposta:** `elementos --propor-variantes`, tarefa `propor_variantes`, para os elementos marcados na página com "Este elemento tem tipos diferentes": de duas a quatro variantes, a partir de até 10 trechos (`[variantes]`). A validação é na página.
+
+### 7.11 A correção no banco inteiro (`acervo.py` e `propagacao.py`, brief 054)
+
+1. **O banco** (`acervo.ler`): as petições-modelo aprovadas (`saida/base/`), as petições `conferida` do `indice.csv` dos lotes (`[acervo] pasta_dos_lotes`, só leitura) e as rodadas aprovadas já publicadas (`rNN`). Ensaio (`eNN`) nunca entra. Pasta dos lotes que não existe: aviso, e o resto funciona.
+2. **Versões.** O original dos lotes e das rodadas nunca muda. Cada troca grava `saida/acervo/versoes/<id>_r<n>.md` e, por último, o `.json` com a origem e o SHA-256 do original. `acervo.versao_atual(id)` devolve o texto em uso. Original que mudou depois da primeira versão sai do alcance e aparece no resultado. Nas petições-modelo, valem as versões de 7.8.
+3. **Causas.** A regra de forma de `dados/acervo/`, a correção (`K0001`…) e a versão correta sem motivo. A correção e a versão correta da mesma reprovação são uma causa só. A cada aplicação, todas as causas são comparadas com todas as petições: a petição que entrou depois também recebe.
+4. **Camadas 1 e 2, sem IA.** Texto igual, no mesmo elemento e variante, recebe a versão correta, se ela não depende do caso. Troca de forma: cada `de` tem de existir no trecho reprovado e em nenhum aprovado, e as trocas têm de reproduzir a versão correta; senão, são descartadas, e a correção segue para a camada 3. Trecho aprovado pelo responsável só muda pela regra de forma, e continua aprovado.
+5. **Camada 3, com a IA.** Candidatos pelos termos de busca, ou todos os do elemento (`busca_completa`); textos iguais vão uma vez. Triagem em grupos de 20, só com o tipo, a área e o rito; resposta com defeito tem um reenvio, e o trecho sem resposta vira dúvida. Depois, um pedido `atualizar_trecho` por trecho, com a petição inteira. Nas petições-modelo, a confirmação é a conferência completa de 7.8; nos lotes e nas rodadas, é `confirmar_troca`, e `nao_serve` não troca nada.
+6. **Conferência do programa, nas três camadas:** marcas e títulos iguais; norma nova só da tabela da fábrica ou de `normas_conferidas.csv` com link oficial; nenhum dado que pareça real; colchetes do padrão, da própria petição ou da versão correta. O que reprova fica como está e vai para as dúvidas.
+7. **Na página.** "Aplicar revisão" primeiro classifica o que é novo (`/api/classificar`; custa alguns centavos, não é cobrado de novo se o responsável cancelar) e depois mostra o alcance de cada correção. "Levar ao banco o que já foi decidido" (`/api/levar`) faz só as camadas 1 e 2 do que já existe, sem custo. O filtro "Banco inteiro" mostra o resultado por correção, com o antes e o depois, "Desfazer em todas", "Desfazer nesta" e "Aplicar de novo". O filtro "Dúvidas" faz uma pergunta por texto igual, e a resposta vale para o grupo; são opcionais. Nada dos lotes conta em "a revisar".
+8. **Desfazer** grava uma versão nova com o texto anterior. Se outra correção mexeu depois no mesmo trecho, ele fica como está e aparece na lista. O que foi desfeito só volta por "Aplicar de novo".
+9. **Ensaios antigos.** O ensaio feito com arquivos congelados diferentes dos atuais sai do seletor da página, que diz quantos são. `revisar --rodada eNN` ainda o abre.
+10. **Registro:** `saida/acervo/reprovacoes.jsonl`, `triagens.jsonl` e `propagacao.jsonl`, só acrescentados. Os pedidos levam a peça `acervo_<causa>_…`.
 
 ---
 
