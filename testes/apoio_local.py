@@ -1,4 +1,4 @@
-"""A LLM local de mentira (brief 057): responde pela tarefa que o esquema do pedido mostra."""
+"""A LLM local de mentira (briefs 057 e 058): responde pela tarefa que o esquema mostra."""
 
 from __future__ import annotations
 
@@ -28,34 +28,32 @@ LIDA = {
 
 
 class LocalDeTeste:
-    """No lugar do HTTP do Ollama. `decisoes`, uma por texto lido, na ordem: as respostas das
-    duas perguntas; sem mais nenhuma, vale `sempre`. `reescritas`: o trecho novo de cada
-    pedido; a última se repete. `confirmacoes`: na ordem; sem mais nenhuma, vale
-    `confirma`."""
+    """No lugar do HTTP do Ollama. `reescritas`: o trecho novo de cada pedido; a última se
+    repete. `decisoes`, só para a medição (`scripts/comparar_triagem_local.py`), uma por
+    texto lido, na ordem: as respostas das duas perguntas; sem mais nenhuma, vale `sempre`.
+    `api`: a API de mentira, que é quem diz quais trechos mudam (brief 058)."""
 
     def __init__(self) -> None:
         self.decisoes: list[tuple[str, str]] = []
         self.sempre = MANTEM
-        self.pelo_texto: dict[str, tuple[str, str]] = {}  # pedaço do texto → a decisão
         self.reescritas: list[str] = []
-        self.confirmacoes: list[str] = []
-        self.confirma = "serve"  # sem mais nenhuma na fila
         self.leituras: list[dict[str, Any]] = []
         self.cruas: dict[str, list[Any]] = {}  # tarefa → respostas postas como estão
         self.ao_pedir: Callable[[str], None] = lambda tarefa: None
         self.enviados: list[tuple[str, str]] = []  # (tarefa, texto enviado)
+        self.api: Any = None
         self._atende = ""
         self._gasta = False  # a última reescrita já serviu
 
     def muda(self, *novos: str) -> None:
-        """Cada texto lido muda, e a reescrita é a que se diz."""
+        """A API diz que cada texto lido muda, e a LLM local escreve o que se diz."""
         if self._gasta:
             self.reescritas, self._gasta = [], False
-        self.decisoes += [MUDA] * len(novos)
+        self.api.sempre = "muda"
         self.reescritas += novos
 
     def sempre_muda(self, novo: str) -> None:
-        self.sempre = MUDA
+        self.api.sempre = "muda"
         self.reescritas = [novo]
 
     def pedidos(self, tarefa: str) -> list[str]:
@@ -74,14 +72,9 @@ class LocalDeTeste:
             novo = self.reescritas.pop(0) if muitas else self.reescritas[0]
             self._gasta = not muitas
             dados = {"justificativa": "Pela regra.", "trecho_novo": novo}
-        elif "confirmacao" in propriedades:
-            tarefa = "local_confirmar"
-            resposta = self.confirmacoes.pop(0) if self.confirmacoes else self.confirma
-            dados = {"porque": "O rito desta petição é outro.", "confirmacao": resposta}
         elif "nao_tem" in json.dumps(propriedades):
             tarefa = "local_tem_o_problema"
-            sempre = next((d for t, d in self.pelo_texto.items() if t in texto), self.sempre)
-            tem, self._atende = self.decisoes.pop(0) if self.decisoes else sempre
+            tem, self._atende = self.decisoes.pop(0) if self.decisoes else self.sempre
             dados = {"porque": "por causa da correção", "resposta": tem}
         else:
             tarefa = "local_ja_atende"

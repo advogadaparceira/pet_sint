@@ -317,8 +317,8 @@ def test_estimar_antes_de_aplicar(amb: Ambiente, pagina: Pagina) -> None:
     try:
         estimativa = nova.estimar()  # a classificação ficou guardada
         assert estimativa["classificacoes"] == 0 and estimativa["trechos"] == 1
-        # Brief 057: quem lê é a LLM local; depois da classificação, nada vai para a API.
-        assert estimativa["chamadas"] == 0 and estimativa["dolares"] == 0
+        # Brief 058: um pedido para ler e um para conferir, cada um com um reenvio possível.
+        assert estimativa["chamadas"] == 4 and estimativa["dolares"] > 0
         assert estimativa["alcance"][0]["trechos"] == 1
         status, corpo = nova.aplicar()
         assert status == 200 and corpo["iniciado"] is True
@@ -537,7 +537,7 @@ def test_com_a_aplicacao_em_andamento_nada_grava(
     try:
         assert comecou.wait(10)
         gravam = set(servidor.ROTAS_POST) - set(servidor.SEM_TRAVA)
-        assert len(gravam) == 13
+        assert len(gravam) == 14
         for rota in sorted(gravam):
             status, resposta = pagina.post(rota, _decisao(decisao="aprovo"))
             assert status == 400 and "sendo aplicada" in resposta["erro"], rota
@@ -691,12 +691,18 @@ def test_pagina_retoma_trechos_pendentes(amb: Ambiente, pagina: Pagina) -> None:
     pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos."))
 
     amb.porteiro.respostas = ["vez_nao_veio"]
+    amb.local.sempre_muda(
+        "[NOME DA PARTE AUTORA] descobriu, em [DATA DA CONSULTA], a inscrição de R$ 1.380,00, "
+        "com rito especial."
+    )
     assert pagina.aplicar()[0] == 200
     andamento = pagina.esperar()
     assert "Clique em Continuar mais tarde." in andamento["erro"]
     estimativa = pagina.estimar()
     assert (estimativa["decisoes"], estimativa["trechos"]) == (0, 1)
-    assert estimativa["retomar"] is True and estimativa["dolares"] == 0
+    # Brief 058: a leitura já está paga; falta conferir o que a LLM local escrever.
+    assert estimativa["retomar"] is True and estimativa["alcance"][0]["leituras"] == 0
+    assert estimativa["alcance"][0]["conferencias"] == 1 and estimativa["dolares"] > 0
     assert pagina.aplicar()[0] == 200
     andamento = pagina.esperar()
     assert andamento["erro"] is None and andamento["resultado"]["olhados"] == 1
@@ -753,9 +759,9 @@ def test_portas_tentadas_vem_do_config(tmp_path: Path) -> None:
 def test_pagina_diz_o_que_a_estimativa_conta(pagina: Pagina) -> None:
     aplicar = _funcao(pagina.get("/"), "aoAplicar")
     for frase in (
-        "para a LLM local ler no banco inteiro, sem custo",
-        "Nenhum trecho das outras petições vai para a API",
-        "da leitura das correções",
+        "das outras petições para a API ler",
+        "Custo provável: US$ ",
+        "da leitura e da conferência",
     ):
         assert frase in aplicar
 

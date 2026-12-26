@@ -1105,7 +1105,7 @@ def aplicar(
     inicio = revisao_trechos._aplicacao_aberta(rodada, arquivos)
     com_marca = inicio is not None or bool(novidades.decisoes) or estimativa.retomar
     if inicio is None:
-        inicio = _marcas(rodada, "iniciada", servicos)
+        inicio = _marcas(rodada, "iniciada", servicos, estimativa)
         if com_marca:
             arquivos.acrescentar_linha(revisao_trechos.APLICACOES, inicio)
     avisos = [*acertos, *novidades.avisos]
@@ -1114,7 +1114,7 @@ def aplicar(
     with propagacao.com_limite(servicos):
         _aplicar_decisoes(rodada, novidades.decisoes, servicos, avisar)
         _responder(rodada, servicos, avisar)
-        # Brief 054: o banco inteiro; brief 057: sem a API.
+        # Brief 054: o banco inteiro.
         andamento = propagacao.propagar(servicos, avisar, controle=controle)
         reconferido = revisao_trechos._reconferir(rodada, servicos)
     abertas = revisao_trechos.a_refazer_abertas(arquivos)
@@ -1136,9 +1136,14 @@ def aplicar(
     return resultado
 
 
-def _marcas(rodada: str, situacao: str, servicos: Servicos) -> AplicacaoRevisao:
+def _marcas(
+    rodada: str,
+    situacao: str,
+    servicos: Servicos,
+    estimativa: revisao_trechos.Estimativa | None = None,
+) -> AplicacaoRevisao:
     """`eventos` conta as decisões da fábrica, e não os eventos do banco."""
-    marcas = revisao_trechos._marcas(rodada, situacao, servicos)
+    marcas = revisao_trechos._marcas(rodada, situacao, servicos, estimativa)
     return marcas.model_copy(update={"eventos": len(_decisoes(servicos.arquivos))})
 
 
@@ -1254,5 +1259,7 @@ def _resultado_desde(
     ]
     r.no_banco = revisao_trechos.no_banco_desde(inicio.quando, arquivos)
     r.normas = propagacao.normas_desde(inicio.quando, arquivos)
+    r.da_local = propagacao.da_local_desde(inicio.quando, servicos)
+    r.vistos = propagacao.vistos_desde(inicio.quando, arquivos)
     r.custo_milionesimos = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
     return r

@@ -10,17 +10,19 @@ uma versão correta sem motivo (o id do exemplo dela) ou uma regra de forma (`F0
    correção não depende do caso.
 2. Troca de forma, sem IA: as trocas de texto exato que a classificação propôs, se o
    programa as confirmar (`trocas_que_valem`); e as regras de forma.
-3. Conteúdo, com a LLM local (brief 057), sem custo: cada texto candidato recebe duas
-   perguntas, em pedidos separados ("tem o problema?" e "já atende à correção?"). O que
-   muda é reescrito com a petição inteira à vista e confirmado noutro pedido. O texto
-   idêntico em várias petições dos lotes e das rodadas é tratado uma vez só (brief 055).
+3. Conteúdo (brief 058): a API lê os textos candidatos, em grupos, e diz quais têm o
+   problema; a LLM local reescreve só esses, com a petição inteira à vista; o programa
+   confere o texto novo e, depois, a API confere as trocas, também em grupos. Nenhum texto
+   de IA entra sem essa conferência. O texto idêntico em várias petições dos lotes e das
+   rodadas é tratado uma vez só (brief 055).
 
-O programa, e não o modelo, separa os casos difíceis: as perguntas não combinam, a troca não
-foi confirmada ou não passa na conferência, traz norma de fora da correção e da petição,
-tira palavras demais do trecho, ou a resposta não serve. Neles nada muda na petição. O
-responsável os resolve (`responder`) ou os manda para a API (`mandar`), que só então os lê,
-com a triagem, a reescrita e a confirmação dos briefs 054 e 055. "Aplicar revisão" nunca
-manda trecho das outras petições para a API.
+A correção que obriga a escolher uma norma (`falta_de_norma`) não passa pela LLM local: o
+que a API achou vira caso difícil, e ela só escreve depois do clique do responsável. Também
+são casos difíceis o trecho que só se entende com a petição inteira, a resposta que não
+serve e a troca recusada pelo programa ou pela API. Neles nada muda na petição. O
+responsável os resolve (`responder`) ou os manda para a API (`mandar`): a proposta que ela
+já tinha escrito é conferida primeiro, e só é escrita de novo se não servir. Problema antigo
+em outro trecho não barra a troca: vai para a lista `vistos_desde`.
 
 Nas três, a troca que mude marca ou título, traga norma sem prova, dado que pareça real ou
 colchete fora do padrão não é feita: o trecho fica como está e é caso difícil. Brief 056: o
@@ -42,10 +44,11 @@ import contextlib
 import datetime
 import functools
 import hashlib
+import itertools
 import math
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any, Literal
@@ -54,13 +57,13 @@ from pydantic import BaseModel, ValidationError
 
 from fabrica import acervo, atualizacao, base, elementos, pendencia, revisao_fabrica
 from fabrica import revisao_trechos as revisao
-from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
+from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, ErroApi, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
     ROTULO_POR_NOME,
     AtualizacaoTrecho,
     CamadaDaTroca,
-    ComparacaoLocal,
+    ConferenciaDeTrocas,
     Correcao,
     CorrecaoClassificada,
     ExemploElemento,
@@ -76,14 +79,14 @@ from fabrica.comum.formatos import (
     Reprovacao,
     Resposta,
     RespostaAtualizacao,
-    RespostaConfirmacao,
-    RespostaConfirmacaoLocal,
+    RespostaConferencia,
     RespostaJaAtende,
     RespostaReescrita,
     RespostaTemOProblema,
     RespostaTriagem,
     TabelaNormas,
     Triagem,
+    TrocaConferida,
     TrocaDeTexto,
     esquema_resposta,
 )
@@ -97,16 +100,25 @@ TRIAGENS = "saida/acervo/triagens.jsonl"
 REPROVACOES = "saida/acervo/reprovacoes.jsonl"
 REESCRITAS = "saida/acervo/reescritas.jsonl"
 INSTRUCAO_TRIAGEM = "instrucoes/triar_trechos.md"
-INSTRUCAO_CONFIRMACAO = "instrucoes/confirmar_troca.md"
-TRIAGEM, CONFIRMACAO = "triar_trechos", "confirmar_troca"
+INSTRUCAO_CONFERENCIA = "instrucoes/conferir_trocas.md"
+CONFERENCIAS = "saida/acervo/conferencias.jsonl"  # brief 058
+TRIAGEM, CONFERENCIA = "triar_trechos", "conferir_trocas"
 MEDICOES = "saida/medicoes"
-# Brief 057: as tarefas da LLM local, com a instrução de cada uma.
+# Brief 057: as tarefas da LLM local. As duas perguntas só servem à medição (brief 058).
 LOCAL_TEM, LOCAL_ATENDE = "local_tem_o_problema", "local_ja_atende"
-LOCAL_REESCREVER, LOCAL_CONFIRMAR = "local_reescrever", "local_confirmar"
+LOCAL_REESCREVER = "local_reescrever"
 FORA_DO_FORMATO = "a LLM local respondeu fora do formato duas vezes"
 NAO_CABE = "o pedido não cabe na janela da LLM local"
 SEM_CHAVE = "falta a chave da API (variável ANTHROPIC_API_KEY)"
 SEM_RESPOSTA = "a IA não respondeu sobre este trecho"
+ESCOLHER_NORMA = (
+    "a correção obriga a escolher uma norma: a API só escreve depois do seu clique em “Mandar "
+    "para a API”"
+)
+SEM_API = (
+    "a API não respondeu. O que ela já fez está guardado, e o que falta continua na lista: "
+    "mande de novo mais tarde"
+)
 JA_RESOLVIDO = "um dos casos já foi resolvido; abra a aba de novo"
 OUTRA_DEPOIS = "outra correção mexeu depois no mesmo trecho"
 COMO_ACERTAR = (
@@ -144,6 +156,18 @@ class Causa:
     regra: RegraDeForma | None = None
 
     @property
+    def so_de_forma(self) -> bool:
+        """Brief 058: só mudaram o subtítulo, os espaços ou as quebras de linha. Não propaga."""
+        return bool(self.versao_texto and self.reprovado) and (
+            _sem_forma(self.versao_texto) == _sem_forma(self.reprovado)
+        )
+
+    @property
+    def escolhe_norma(self) -> bool:
+        """Brief 058: escolher a lei é da API, e só depois do clique do responsável."""
+        return self.classificada is not None and self.classificada.falta_de_norma
+
+    @property
     def ids(self) -> set[str]:
         """Os nomes com que a causa pode estar gravada: até o brief 054, a versão correta
         com motivo era olhada à parte da correção."""
@@ -173,6 +197,14 @@ class Causa:
     @property
     def depende_do_caso(self) -> bool:
         return self.classificada is None or self.classificada.depende_do_caso
+
+
+def _sem_titulos(texto: str) -> str:
+    return "\n".join(li for li in texto.split("\n") if not li.lstrip().startswith("#"))
+
+
+def _sem_forma(texto: str) -> str:
+    return "".join(_sem_titulos(texto).split())
 
 
 def ler_regras(arquivos: Arquivos) -> list[RegraDeForma]:
@@ -254,8 +286,11 @@ def montar(
     classificada: CorrecaoClassificada | None,
     servicos: Servicos,
     aprovados: Iterable[str],
+    modelo: str = "",
 ) -> Causa:
-    versao_texto = _com_as_regras(texto_da_versao, ler_regras(servicos.arquivos))
+    """`modelo`: a versão correta com o subtítulo reposto (brief 058); as trocas propostas
+    foram lidas contra o texto sem ele."""
+    versao_texto = _com_as_regras(modelo or texto_da_versao, ler_regras(servicos.arquivos))
     propostas = classificada.trocas if classificada is not None else []
     trocas, descarte = trocas_que_valem(propostas, texto_reprovado, texto_da_versao, aprovados)
     if trocas and not texto_da_versao:  # com a versão correta, as trocas levam só a ela
@@ -356,6 +391,7 @@ def causas(servicos: Servicos) -> list[Causa]:
     versoes = atualizacao._versoes_corretas(arquivos)
     da_correcao = {v.correcao: v for v in versoes if v.correcao}
     por_id = {v.causa: v for v in versoes}
+    repostos = atualizacao.subtitulos_repostos(arquivos)
     trecho_da_versao = {v.causa: v.trecho_antigo for v in versoes}
     for e in revisao_fabrica._decisoes(arquivos):  # na fábrica, a ligação está na decisão
         if e.novo_exemplo in por_id:
@@ -376,7 +412,16 @@ def causas(servicos: Servicos) -> list[Causa]:
         if v is not None:
             com_k.add(v.causa)
         causa = montar(
-            c.id, reprovado, reprovado.texto, c, v, texto, c.classificada, servicos, aprovados
+            c.id,
+            reprovado,
+            reprovado.texto,
+            c,
+            v,
+            texto,
+            c.classificada,
+            servicos,
+            aprovados,
+            repostos.get(v.causa, "") if v is not None else "",
         )
         ordenadas.append(((c.data, 0, c.id), causa))
     lidas = arquivos.ler_linhas(REPROVACOES, Reprovacao)
@@ -404,7 +449,16 @@ def causas(servicos: Servicos) -> list[Causa]:
         # Na fábrica, a versão escrita antes deste brief não diz de que trecho veio.
         texto = v.texto_antigo or (reprovado.texto if reprovado is not None else "")
         causa = montar(
-            v.causa, base_, texto, None, v, v.texto_novo, classificada, servicos, aprovados
+            v.causa,
+            base_,
+            texto,
+            None,
+            v,
+            v.texto_novo,
+            classificada,
+            servicos,
+            aprovados,
+            repostos.get(v.causa, ""),
         )
         ordenadas.append(((v.data.date(), 1, v.data.isoformat()), causa))
     return [*lista, *(causa for _, causa in sorted(ordenadas, key=lambda par: par[0]))]
@@ -465,7 +519,7 @@ def sem_ia(causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> SemIA | None:
     if causa.regra is not None:
         novo, quantas = aplicar_regra(causa.regra, t.texto)
         return SemIA(novo, "troca_de_forma", quantas) if quantas else None
-    if t.aprovado or not _no_alcance(causa, p, t):
+    if t.aprovado or causa.so_de_forma or not _no_alcance(causa, p, t):
         return None
     if (
         causa.versao_texto
@@ -486,10 +540,11 @@ type SemNorma = Callable[[acervo.Peticao, acervo.Trecho], bool]
 
 def _candidato(causa: Causa, p: acervo.Peticao, t: acervo.Trecho, sem_norma: SemNorma) -> bool:
     """Camada 3: a IA tem de ler este texto? `sem_norma`: a seção do trecho não cita nenhuma."""
-    if causa.regra is not None or p.id == causa.peticao:
+    if causa.regra is not None or causa.so_de_forma or p.id == causa.peticao:
         return False
     igual = _igualar(t.texto)
-    if causa.versao_texto and igual == _igualar(causa.versao_texto):
+    sem_titulos = _igualar(_sem_titulos(t.texto))
+    if causa.versao_texto and sem_titulos == _igualar(_sem_titulos(causa.versao_texto)):
         return False
     do_elemento = _do_mesmo_elemento(causa, p, t) and _no_alcance(causa, p, t)
     if causa.classificada is not None and causa.classificada.falta_de_norma:  # brief 056
@@ -538,6 +593,34 @@ _ACOES: dict[str, Literal["trocar", "desfazer", "refazer"]] = {
 }
 
 
+def _proposta_gravada(a: AtualizacaoTrecho, parte: int, arquivos: Arquivos) -> str:
+    """O último texto que a API escreveu para o trecho, na resposta guardada; ou vazio."""
+    nome = f"{a.rodada}_{a.caso}_{a.origem}_p{parte}_{a.trecho}_v*_{atualizacao.TAREFA}_t*.json"
+    proposta = ""
+    for caminho in arquivos.listar(RESPOSTAS, nome):
+        with contextlib.suppress(ValidationError):
+            conteudo = arquivos.ler_json(caminho, Resposta).conteudo
+            lida = RespostaAtualizacao.model_validate_json(conteudo)
+            if lida.decisao == "atualiza":
+                proposta = lida.trecho_novo.strip("\n") or proposta
+    return proposta
+
+
+def _barrada_antes(a: AtualizacaoTrecho, id_: str, t: acervo.Trecho, proposta: str) -> Propagacao:
+    """Só em memória: a linha gravada continua a de `atualizacoes.jsonl`."""
+    return Propagacao(
+        causa=a.origem,
+        peticao=id_,
+        parte=t.parte,
+        situacao="duvida",
+        camada="conteudo",
+        motivo=a.motivo,
+        texto=t.texto,
+        proposta=proposta,
+        quando=a.quando,
+    )
+
+
 class Historico:
     """O que está no disco, por petição e parte."""
 
@@ -550,8 +633,9 @@ class Historico:
             id_ = f"{o.rodada}_{o.caso}"
             for trecho in (o.trecho_antigo, o.trecho_novo):
                 self._parte_de[id_, trecho] = o.parte
-            # A versão do próprio responsável e a fórmula ficam na pilha, sem causa.
-            causa = "" if o.origem in ("versao_correta", "enderecamento") else o.causa
+            # A versão do próprio responsável, a fórmula e o subtítulo ficam na pilha, sem causa.
+            sem_causa = ("versao_correta", "enderecamento", "subtitulo")
+            causa = "" if o.origem in sem_causa else o.causa
             camada = "conteudo" if o.origem == "correcao" else o.origem
             self._somar(
                 (id_, o.parte),
@@ -597,14 +681,28 @@ class Historico:
     def _somar(self, onde: Onde, feita: Feita) -> None:
         self.feitas.setdefault(onde, []).append(feita)
 
-    def situar(self, peticoes: Iterable[acervo.Peticao]) -> None:
-        """A parte dos trechos olhados que nunca foram trocados."""
+    def situar(self, peticoes: Collection[acervo.Peticao]) -> None:
+        """A parte dos trechos olhados que nunca foram trocados. Brief 058: o trecho "a
+        revisar" que a API tinha escrito, barrado pela conferência da petição inteira, é um
+        caso difícil com a proposta dela."""
         for p in peticoes:
             if p.origem != acervo.BASE:
                 continue
             for t in p.trechos:
                 for a in self._sem_parte.get((p.id, t.exemplo), []):
                     self.olhados[a.origem, p.id, t.parte] = a
+        por_onde = {
+            (p.id, t.parte): t for p in peticoes if p.origem == acervo.BASE for t in p.trechos
+        }
+        for (causa, id_, parte), a in self.olhados.items():
+            atual = por_onde.get((id_, parte))
+            chave = (causa, id_, parte)
+            if a.situacao != "a_revisar" or atual is None or atual.exemplo != a.trecho:
+                continue
+            if chave in self.linhas:
+                continue
+            if proposta := _proposta_gravada(a, parte, self.arquivos):
+                self.linhas[chave] = _barrada_antes(a, id_, atual, proposta)
 
     def por_cima(self, onde: Onde) -> list[Feita]:
         """As trocas que ainda valem no trecho, a mais nova no fim."""
@@ -827,18 +925,16 @@ class Falta:
     prontos: list[tuple[acervo.Peticao, acervo.Trecho, ReescritaUnica]] = field(
         default_factory=list
     )
+    # Brief 058: o que a API já tinha escrito é conferido antes de escrever de novo.
+    propostas: list[tuple[acervo.Peticao, acervo.Trecho, str]] = field(default_factory=list)
     desfeitas: int = 0
     _por_chave: dict[str, Grupo] = field(default_factory=dict)
 
     @property
     def trechos(self) -> int:
         """Brief 057: os que passam pela camada 3, para o andamento."""
-        return sum(len(g.trechos) for g in self.grupos) + len(self.respondidos) + len(self.prontos)
-
-    @property
-    def pede(self) -> bool:
-        """Há o que perguntar à LLM local?"""
-        return bool(self.grupos) or any(x.resposta == "muda" for _, _, x in self.respondidos)
+        por_ler = sum(len(g.trechos) for g in self.grupos)
+        return por_ler + len(self.respondidos) + len(self.prontos) + len(self.propostas)
 
     def somar(
         self,
@@ -875,12 +971,15 @@ def _exato(t: acervo.Trecho) -> Exato:
 
 
 def _reescritas(
-    arquivos: Arquivos, so_da_api: bool = False
+    arquivos: Arquivos, sem_duvidas: bool = False
 ) -> dict[tuple[str, Exato], ReescritaUnica]:
+    """O que a API escreveu ou conferiu (brief 058). `sem_duvidas`: só o que se resolveu, ou
+    o que ela já tentou escrever e não conseguiu."""
     return {
         (x.causa, (x.codigo, x.variante, x.texto_antigo)): x
         for x in arquivos.ler_linhas(REESCRITAS, ReescritaUnica)
-        if not (so_da_api and x.quem != "api")
+        if (x.quem == "api" or x.conferida)
+        and not (sem_duvidas and x.situacao == "duvida" and not x.esgotada)
     }
 
 
@@ -902,11 +1001,12 @@ def _de_uma_vez(
     )
 
 
-def _triagens(arquivos: Arquivos, so_da_api: bool = False) -> dict[tuple[str, str, str], Triagem]:
-    """(causa, texto, contexto) → a resposta que vale."""
+def _triagens(arquivos: Arquivos, com_falhas: bool = False) -> dict[tuple[str, str, str], Triagem]:
+    """(causa, texto, contexto) → a resposta que vale. Brief 058: só as da API; as da LLM
+    local, gravadas antes dele, não valem. `com_falhas`: também a que não veio."""
     lidas: dict[tuple[str, str, str], Triagem] = {}
     for x in arquivos.ler_linhas(TRIAGENS, Triagem):
-        if x.resposta != "sem_resposta" and not (so_da_api and x.quem != "api"):
+        if x.quem == "api" and (com_falhas or x.resposta != "sem_resposta"):
             lidas |= {(x.causa, x.grupo, contexto): x for contexto in x.contextos}
     return lidas
 
@@ -940,8 +1040,9 @@ def _falta(
 
 @dataclass(frozen=True)
 class Alcance:
-    """O que a página mostra de uma causa antes de aplicar. Brief 057: a LLM local lê e
-    reescreve sem custo; os custos só existem no que o responsável manda para a API."""
+    """O que a página mostra de uma causa antes de aplicar. Brief 058: paga-se a leitura e a
+    conferência; a LLM local escreve sem custo. A reescrita só custa no que o responsável
+    manda para a API."""
 
     causa: str
     nome: str
@@ -958,6 +1059,14 @@ class Alcance:
     prontas: int = 0  # brief 055: petições com o texto que a IA já reescreveu para todas
     provavel: int | None = None  # brief 055: o custo esperado; None se não há como saber
     trechos: int = 0  # brief 057: os trechos com esses textos
+    leituras: int = 0  # brief 058: os pedidos, sem contar a repetição
+    conferencias: int = 0
+    custo_conferencia: int = 0
+    escolhe_norma: bool = False  # brief 058: só escreve depois do clique
+
+    @property
+    def custo(self) -> int:
+        return self.custo_triagem + self.custo_reescrita + self.custo_conferencia
 
     @property
     def ha(self) -> bool:
@@ -976,6 +1085,9 @@ class Alcance:
             prontas=0,
             provavel=0,
             trechos=0,
+            leituras=0,
+            conferencias=0,
+            custo_conferencia=0,
         )
 
 
@@ -1012,52 +1124,81 @@ class Levantamento:
         return self._secoes[secao]
 
     def alcance(self, causa: Causa) -> Alcance:
-        """O que "Aplicar revisão" faz com a causa: nada disto vai para a API."""
+        """O que "Aplicar revisão" faz com a causa: a API lê e confere, a LLM local escreve."""
         falta = self.falta(causa)
-        do_grupo = sum(len(g.trechos) for g in falta.grupos)
+        custo_triagem, leituras = self._custo_de_ler(falta)
+        por_ler = [par for g in falta.grupos for par in g.trechos]
+        a_escrever = [*por_ler, *((p, t) for p, t, x in falta.respondidos if x.resposta == "muda")]
+        custo_conferencia, conferencias = 0, 0
+        if causa.escolhe_norma:
+            esperados = {TRIAGEM: leituras}
+        else:
+            custo_conferencia, conferencias = self._custo_de_conferir(causa, a_escrever)
+            esperados = {
+                TRIAGEM: leituras,
+                CONFERENCIA: self._em_lotes(self._textos(falta)),
+            }
         return Alcance(
             causa=causa.id,
             nome=causa.nome,
             iguais=len(falta.iguais),
             formas=len(falta.formas),
             ler=len(falta.grupos),
-            custo_triagem=0,
-            reescrever=do_grupo + sum(x.resposta == "muda" for _, _, x in falta.respondidos),
+            custo_triagem=custo_triagem,
+            reescrever=len(a_escrever),
             custo_reescrita=0,
             custo_por_trecho=0,
-            envios=0,
+            envios=atualizacao.TENTATIVAS * (leituras + conferencias),
             desfeitas=falta.desfeitas,
             descarte=causa.descarte,
             prontas=len({p.id for p, _, _ in falta.prontos}),
-            provavel=0,
-            trechos=do_grupo + len(falta.respondidos),
+            provavel=self._provavel(esperados, custo_triagem + custo_conferencia),
+            trechos=len(por_ler) + len(falta.respondidos),
+            leituras=leituras,
+            conferencias=conferencias,
+            custo_conferencia=custo_conferencia,
+            escolhe_norma=causa.escolhe_norma,
         )
 
     def da_api(self, causa: Causa, onde: Iterable[Onde]) -> Falta:
-        """Brief 057, seção 4: só estes trechos, com o que a API já tiver respondido."""
+        """Brief 057, seção 4: só estes trechos, com o que a API já tiver respondido. Brief
+        058: a proposta que ela já escreveu vem antes de tudo."""
         arquivos = self.servicos.arquivos
         triagens, reescritas = _triagens(arquivos, True), _reescritas(arquivos, True)
         falta = Falta(causa)
         for peticao, parte in sorted(onde):
             p = self.banco.peticoes.get(peticao)
             t = p.trecho(parte) if p is not None else None
-            if p is not None and t is not None:
+            if p is None or t is None:
+                continue
+            x = self.historico.linha(causa, (peticao, parte))
+            da_api = x is not None and (x.camada, x.quem) == ("conteudo", "api")
+            decidida = (causa.id, _exato(t)) in reescritas
+            if x is not None and da_api and x.proposta and not decidida:
+                falta.propostas.append((p, t, x.proposta))
+            else:
                 falta.somar(p, t, triagens, reescritas)
         return falta
 
     def alcance_da_api(self, falta: Falta) -> Alcance:
         """O que custa mandar estes trechos para a API."""
         causa = falta.causa
-        custo_triagem = envios = 0
-        for lote in _lotes(falta.grupos, self.servicos):
-            partes = _partes_da_triagem(causa, lote, self.servicos)
-            custo_triagem += atualizacao.TENTATIVAS * atualizacao.custo_previsto(
-                self.servicos, TRIAGEM, partes, RespostaTriagem
-            )
-            envios += atualizacao.TENTATIVAS
-        a_reescrever = [(p, t) for g in falta.grupos for p, t in g.trechos]
-        a_reescrever += [(p, t) for p, t, x in falta.respondidos if x.resposta != "mantem"]
+        custo_triagem, leituras = self._custo_de_ler(falta)
+        outros = [(p, t) for g in falta.grupos for p, t in g.trechos]
+        outros += [(p, t) for p, t, x in falta.respondidos if x.resposta != "mantem"]
+        prontas = [(p, t) for p, t, _ in falta.propostas]
+        # O pior caso: nenhuma proposta serve, e todas são escritas e conferidas de novo.
+        a_reescrever = [*prontas, *outros]
         custos = [self._custo_de_reescrever(causa, p, t) for p, t in a_reescrever]
+        primeira, lotes = self._custo_de_conferir(causa, prontas)
+        segunda, mais = self._custo_de_conferir(causa, a_reescrever)
+        textos = self._textos(falta)
+        esperados = {
+            TRIAGEM: leituras,
+            atualizacao.TAREFA: textos,
+            CONFERENCIA: self._em_lotes(len(prontas)) + self._em_lotes(textos),
+        }
+        pedidos = leituras + lotes + mais + atualizacao.PEDIDOS_AO_AGENTE * len(a_reescrever)
         return Alcance(
             causa=causa.id,
             nome=causa.nome,
@@ -1068,13 +1209,69 @@ class Levantamento:
             reescrever=len(a_reescrever),
             custo_reescrita=sum(custos),
             custo_por_trecho=max(custos, default=0),
-            envios=envios + atualizacao.ENVIOS_POR_TRECHO * len(a_reescrever),
+            envios=atualizacao.TENTATIVAS * pedidos,
             desfeitas=falta.desfeitas,
             descarte=causa.descarte,
             prontas=len({p.id for p, _, _ in falta.prontos}),
-            provavel=self._provavel(falta, custo_triagem + sum(custos)),
+            provavel=self._provavel(esperados, custo_triagem + sum(custos) + primeira + segunda),
             trechos=falta.trechos,
+            leituras=leituras,
+            conferencias=lotes + mais,
+            custo_conferencia=primeira + segunda,
+            escolhe_norma=causa.escolhe_norma,
         )
+
+    def _custo_de_ler(self, falta: Falta) -> tuple[int, int]:
+        """O custo máximo da leitura e quantos pedidos ela faz."""
+        custo = quantos = 0
+        for lote in _lotes(falta.grupos, self.servicos):
+            partes = _partes_da_triagem(falta.causa, lote, self.servicos)
+            custo += atualizacao.TENTATIVAS * atualizacao.custo_previsto(
+                self.servicos, TRIAGEM, partes, RespostaTriagem
+            )
+            quantos += 1
+        return custo, quantos
+
+    def _em_lotes(self, trocas: int) -> int:
+        return math.ceil(trocas / self.servicos.config.geral.acervo.trocas_por_conferencia)
+
+    def _custo_de_conferir(self, causa: Causa, pares: Sequence[Par]) -> tuple[int, int]:
+        """O máximo: todos os trechos mudam, cada um com um texto só dele. O texto novo ainda
+        não existe: conta como o dobro do antigo."""
+        if not pares:
+            return 0, 0
+        arquivos = self.servicos.arquivos
+        cabeca = len(arquivos.ler_texto(INSTRUCAO_CONFERENCIA))
+        cabeca += len("\n".join(_cabeca_da_conferencia(causa, self.normas)))
+        custo = quantos = 0
+        tamanho = self.servicos.config.geral.acervo.trocas_por_conferencia
+        for lote in itertools.batched(pares, tamanho):
+            caracteres = cabeca + sum(self._tamanho_da_troca(p, t) for p, t in lote)
+            custo += atualizacao.TENTATIVAS * atualizacao._custo_de(
+                self.servicos, CONFERENCIA, caracteres, RespostaConferencia
+            )
+            quantos += 1
+        return custo, quantos
+
+    def _tamanho_da_troca(self, p: acervo.Peticao, t: acervo.Trecho) -> int:
+        linhas = _troca_do_pedido(1, [(p, t)], t.texto, [p], self.normas, self.servicos.arquivos)
+        return len("\n".join(linhas)) + len(t.texto)
+
+    @staticmethod
+    def _textos(falta: Falta) -> int:
+        """Quantos textos se escrevem. Do ainda não lido, conta que muda e serve a todas as
+        petições (brief 055)."""
+        por_ler = [par for g in falta.grupos for par in g.trechos]
+        triados = [x for x in falta.respondidos if x[2].resposta != "mantem"]
+        da_base = sum(p.origem == acervo.BASE for p, _ in por_ler)
+        unicos = len({_exato(t) for p, t in por_ler if p.origem != acervo.BASE})
+        juntos = _de_uma_vez(triados)
+        sozinhos = sum(
+            p.origem == acervo.BASE
+            or not (x.resposta == "muda" and x.vale_para_todas and _exato(t) in juntos)
+            for p, t, x in triados
+        )
+        return da_base + unicos + len(juntos) + sozinhos
 
     @functools.cached_property
     def _medias(self) -> dict[str, float]:
@@ -1084,54 +1281,37 @@ class Levantamento:
             custos.setdefault(c.tarefa, []).append(c.custo_milionesimos)
         return {tarefa: sum(lista) / len(lista) for tarefa, lista in custos.items()}
 
-    def _provavel(self, falta: Falta, maximo: int) -> int | None:
+    def _provavel(self, pedidos: Mapping[str, int], maximo: int) -> int | None:
         """Brief 055: os pedidos esperados vezes o custo médio de cada tarefa, sem passar do
-        máximo. Do texto ainda não triado, conta que muda e serve a todas as petições."""
-        por_ler = [par for g in falta.grupos for par in g.trechos]
-        triados = [x for x in falta.respondidos if x[2].resposta != "mantem"]
-        da_base = sum(p.origem == acervo.BASE for p, _ in por_ler)
-        da_base += sum(p.origem == acervo.BASE for p, _, _ in triados)
-        unicos = len({_exato(t) for p, t in por_ler if p.origem != acervo.BASE})
-        juntos = _de_uma_vez(triados)
-        sozinhos = sum(
-            p.origem != acervo.BASE
-            and not (x.resposta == "muda" and x.vale_para_todas and _exato(t) in juntos)
-            for p, t, x in triados
-        )
-        de_fora = unicos + len(juntos) + sozinhos
-        pedidos = {
-            TRIAGEM: sum(1 for _ in _lotes(falta.grupos, self.servicos)),
-            atualizacao.TAREFA: da_base + de_fora,
-            base.TAREFA_CONFERENCIA: da_base,
-            CONFIRMACAO: de_fora,
+        máximo. Sem média da tarefa, vale a de uma parecida."""
+        parecidas = {
+            TRIAGEM: (TRIAGEM, CONFERENCIA),
+            CONFERENCIA: (CONFERENCIA, TRIAGEM),
         }
         total = 0.0
         for tarefa, quantos in pedidos.items():
-            media = self._medias.get(tarefa, self._medias.get(atualizacao.TAREFA))
+            tarefas = (*parecidas.get(tarefa, (tarefa,)), atualizacao.TAREFA)
+            media = next((m for x in tarefas if (m := self._medias.get(x)) is not None), None)
             if quantos and media is None:
                 return None
             total += quantos * (media or 0)
         return min(math.ceil(total), maximo)
 
     def _custo_de_reescrever(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> int:
-        """O pior caso: dois pedidos, cada um repetido, e a confirmação, repetida."""
+        """O pior caso: dois pedidos, cada um repetido, e o segundo com o porquê da recusa."""
         normas = self.normas.em_markdown(causa, [p])
         if p.origem == acervo.BASE:
             origem, alvo = _origem(causa, t), _alvo(p, t, self.servicos)
             return self._modelos.custo(origem, [alvo], normas) if alvo is not None else 0
-        cabeca = self._cabeca(causa, t.codigo)
-        caracteres = cabeca + len(p.ficha) + len(p.texto) + len(t.texto)
+        caracteres = self._cabeca(causa, t.codigo) + len(p.ficha) + len(p.texto)
         olhar = atualizacao._custo_de(
             self.servicos,
             atualizacao.TAREFA,
-            caracteres + len("\n".join(normas)),
+            # O trecho e, na segunda vez, a proposta recusada, que pode ser maior que ele.
+            caracteres + 3 * len(t.texto) + len("\n".join(normas)),
             RespostaAtualizacao,
         )
-        conferir = atualizacao._custo_de(
-            self.servicos, CONFIRMACAO, caracteres + len(t.texto), RespostaConfirmacao
-        )
-        pedidos = atualizacao.PEDIDOS_AO_AGENTE * atualizacao.TENTATIVAS
-        return pedidos * olhar + atualizacao.TENTATIVAS * conferir
+        return atualizacao.PEDIDOS_AO_AGENTE * atualizacao.TENTATIVAS * olhar
 
     def _cabeca(self, causa: Causa, codigo: str) -> int:
         """O tamanho do que é igual em todos os pedidos da causa para o elemento."""
@@ -1139,10 +1319,7 @@ class Levantamento:
         if (causa.id, codigo) not in guardados:
             arquivos = self.servicos.arquivos
             guardados[causa.id, codigo] = (
-                max(
-                    len(arquivos.ler_texto(atualizacao.INSTRUCAO)),
-                    len(arquivos.ler_texto(INSTRUCAO_CONFIRMACAO)),
-                )
+                len(arquivos.ler_texto(atualizacao.INSTRUCAO))
                 + len(_cartao(codigo, arquivos))
                 + len("\n".join(_cabeca_do_pedido(causa, codigo, self.servicos)))
             )
@@ -1229,6 +1406,51 @@ class NormasDoPedido:
             if not normas:
                 linhas[-1:] = ["- (nenhuma)", ""]
         return linhas
+
+    def da_correcao(self, causa: Causa) -> list[str]:
+        """Brief 058: as que a correção cita, com o que cada uma diz."""
+        proibidas = normas_proibidas(causa, self._lotes)
+        lidas = [n for x in causa.escritos for n in self._que_podem(x, proibidas)]
+        return list(dict.fromkeys(lidas))
+
+    def da_troca(self, p: acervo.Peticao, novo: str) -> list[str]:
+        """Brief 058: as que a petição já cita e as do texto novo, com o que cada uma diz."""
+        return list(dict.fromkeys([*self._da_peticao(p, ()), *self._do_texto(novo)]))
+
+
+def _ficha(p: acervo.Peticao, arquivos: Arquivos) -> str:
+    if p.origem != acervo.BASE:
+        return p.ficha
+    _, caso = acervo.da_base(p.id)
+    return atualizacao._caso(arquivos, caso).model_dump_json(indent=2)
+
+
+def _cabeca_da_conferencia(causa: Causa, normas: NormasDoPedido) -> list[str]:
+    citadas = [f"- {n}" for n in normas.da_correcao(causa)] or ["- (nenhuma)"]
+    return [*_correcao_em_resumo(causa), "### Normas que a correção cita", "", *citadas, ""]
+
+
+def _troca_do_pedido(
+    n: int,
+    pares: Sequence[Par],
+    novo: str,
+    amostra: Sequence[acervo.Peticao],
+    normas: NormasDoPedido,
+    arquivos: Arquivos,
+) -> list[str]:
+    """Uma troca do pedido de conferência (brief 058). `amostra`: as petições cujas fichas
+    vão, quando o mesmo trecho aparece em várias."""
+    t = pares[0][1]
+    linhas = [f"## Troca {n}", "", f"Elemento: {t.codigo}", "Aparece em:"]
+    linhas += [f"- {contexto}" for contexto in _contextos(pares)]
+    linhas += ["", f"### Texto antigo da troca {n}", "", t.texto, ""]
+    linhas += [f"### Texto novo da troca {n}", "", novo, ""]
+    for k, p in enumerate(amostra, start=1):
+        qual = f" ({k} de {len(amostra)})" if len(amostra) > 1 else ""
+        linhas += [f"### Ficha do caso{qual}", "", _ficha(p, arquivos).strip(), ""]
+        citadas = [f"- {x}" for x in normas.da_troca(p, novo)] or ["- (nenhuma)"]
+        linhas += [f"### Normas que a petição cita{qual}", "", *citadas, ""]
+    return linhas
 
 
 def _cabeca_do_pedido(causa: Causa, codigo: str, servicos: Servicos) -> list[str]:
@@ -1334,6 +1556,10 @@ class DevolverAVez(Exception):
     """O porteiro pediu a vez de volta: o lote fecha, e o que falta volta à fila."""
 
 
+class FaltaAVez(Exception):
+    """O pedido não está no disco, e a vez do modelo ainda não foi pedida (brief 058)."""
+
+
 class LLMLocal:
     """Os pedidos ao modelo do `[modelo_local]`, um texto por pedido, sempre com a vez aberta.
     O nome do pedido sai do conteúdo: depois de uma queda, a resposta que já chegou é lida do
@@ -1343,6 +1569,7 @@ class LLMLocal:
         self.modelo = servicos.modelo_local
         self._servicos = servicos
         self._controle = controle or Controle()
+        self._com_a_vez = False
 
     def pedir[R: BaseModel](
         self,
@@ -1409,6 +1636,8 @@ class LLMLocal:
         """False se o pedido não cabe na janela; as outras faltas param o trabalho."""
         if self._controle.parar():
             raise revisao.Parada("interrompida")
+        if not self._com_a_vez:
+            raise FaltaAVez
         # Pelo menos um pedido por vez concedida, para o trabalho sempre andar.
         if self.modelo.conferidas and self.modelo.deve_devolver():
             raise DevolverAVez
@@ -1433,10 +1662,13 @@ class LLMLocal:
                 with self.modelo.vez() as concedida:
                     if not concedida:
                         raise revisao.Parada("local_ocupada")
+                    self._com_a_vez = True
                     trabalho()
                 return
             except DevolverAVez:
                 de_novo()
+            finally:
+                self._com_a_vez = False
 
 
 def _partes_da_pergunta(
@@ -1453,8 +1685,8 @@ def _partes_da_pergunta(
 def perguntar(
     local: LLMLocal, causa: Causa, t: acervo.Trecho, contextos: Sequence[str], arquivos: Arquivos
 ) -> tuple[Literal["muda", "mantem", "dificil"], str]:
-    """As duas perguntas, em pedidos separados. Quem decide é o programa: só as respostas
-    que combinam valem, porque o modelo tende a dizer que está tudo certo."""
+    """As duas perguntas, em pedidos separados, só para a medição: desde o brief 058, quem lê
+    os trechos é a API."""
     rodada = revisao_fabrica.rodada_do_pedido(causa.rodada)
     assunto = f"acervo_{causa.id}"
     partes = _partes_da_pergunta(causa, t, contextos, LOCAL_TEM, arquivos)
@@ -1500,11 +1732,57 @@ def com_limite(servicos: Servicos) -> Iterator[None]:
         raise revisao.Parada("limite") from None
 
 
-type Decisao = tuple[str, str, str]  # a situação, o texto novo e o porquê
+@dataclass(frozen=True)
+class Escrita:
+    """Brief 058: um texto novo, com os trechos de texto idêntico em que ele entraria."""
+
+    pares: list[Par]
+    novo: str
+    justificativa: str
+    quem: QuemRespondeu
+    passam: list[Par] = field(default_factory=list)  # os que o programa já aceitou
+
+
+PROPOSTA_CONFERIDA = "proposta da API, conferida depois"
+
+
+def _conferida(
+    e: Escrita,
+    resposta: Literal["serve", "nao_serve", "sem_resposta", "barrada"],
+    porque: str,
+    visto: str = "",
+) -> TrocaConferida:
+    _, t = e.pares[0]
+    return TrocaConferida(
+        codigo=t.codigo,
+        variante=t.variante,
+        onde=[f"{p.id}:{x.parte}" for p, x in e.passam or e.pares],
+        texto_antigo=t.texto,
+        texto_novo=e.novo,
+        quem=e.quem,
+        resposta=resposta,
+        porque=porque,
+        visto=visto,
+    )
+
+
+def _chave_da_troca(x: TrocaConferida) -> tuple[str, str, tuple[str, ...]]:
+    return x.texto_antigo, x.texto_novo, tuple(x.onde)
+
+
+def _da_recusa(x: TrocaConferida) -> str:
+    if x.resposta == "sem_resposta":
+        return f"a API não respondeu na conferência da troca: {x.porque}"
+    return f"a API não aceitou a troca: {x.porque}"
+
+
+def _da_proposta(proposta: str, porque: str) -> str:
+    """A parte do pedido que diz por que o texto anterior não serviu."""
+    return f"### Trecho novo recusado\n\n{proposta}\n\n### Por que foi recusado\n\n{porque}"
 
 
 class _Aplicacao:
-    """As camadas 1 e 2, do programa, e a 3, da LLM local. `_PelaApi` troca só quem lê."""
+    """As camadas 1 e 2, do programa, e a 3, das duas IAs. `_PelaApi`: os casos difíceis."""
 
     quem: QuemRespondeu = "local"
 
@@ -1521,12 +1799,11 @@ class _Aplicacao:
         self.local = LLMLocal(servicos, self.controle)
         self.andamento = atualizacao.Andamento()
         self.conferente = Conferente(servicos)
-        self._contextos: dict[str, object] = {}
         self._ditos: set[str] = set()
         self._feitos = self._total = 0
-        self._ler()
+        self._ler_banco()
 
-    def _ler(self) -> None:
+    def _ler_banco(self) -> None:
         self.levantamento = Levantamento(self.servicos)
         self.banco = self.levantamento.banco
         self.historico = self.levantamento.historico
@@ -1541,6 +1818,7 @@ class _Aplicacao:
         motivo: str,
         proposta: str = "",
         quem: QuemRespondeu | None = None,
+        esgotada: bool = False,
     ) -> None:
         linha = Propagacao.model_validate(
             {
@@ -1554,6 +1832,7 @@ class _Aplicacao:
                 "proposta": proposta,
                 "quando": self.servicos.relogio(),
                 "quem": quem or self.quem,
+                "esgotada": esgotada,
             }
         )
         self.arquivos.acrescentar_linha(PROPAGACAO, linha)
@@ -1634,68 +1913,390 @@ class _Aplicacao:
         self._feitos += trechos
         self.controle.progresso(min(self._feitos, self._total), self._total)
 
-    def _perguntar(self, causa: Causa, grupo: Grupo) -> Triagem:
-        """As duas perguntas à LLM local sobre um texto, gravadas como a triagem dele."""
-        t = grupo.trechos[0][1]
-        resposta, porque = perguntar(self.local, causa, t, grupo.contextos, self.arquivos)
-        linha = Triagem(
-            causa=causa.id,
-            grupo=grupo.chave,
-            contextos=grupo.contextos,
-            resposta=resposta,
-            porque=porque,
-            quando=self.servicos.relogio(),
-            vale_para_todas=True,  # o texto novo é confirmado em cada petição que dependa dela
-            quem="local",
-        )
-        self.arquivos.acrescentar_linha(TRIAGENS, linha)
-        return linha
+    def _api(self) -> ApiClaude:
+        api = self.servicos.api_claude
+        if api is None:
+            raise revisao.Parada("sem_api")
+        return api
+
+    @contextlib.contextmanager
+    def _pela_api(self) -> Iterator[None]:
+        """Brief 058: sem crédito ou com a API fora, o trabalho para com o que já tem gravado."""
+        try:
+            yield
+        except ErroApi as erro:
+            self.avisar(f"API: {erro}")
+            raise revisao.Parada("sem_api") from None
+
+    def _atual(self, id_: str, lido: acervo.Trecho) -> Par | None:
+        """O trecho como está agora, ou None se outro trabalho mudou o texto dele."""
+        p = self.banco.peticoes[id_]
+        t = p.trecho(lido.parte)
+        return (p, t) if t is not None and t.texto == lido.texto else None
 
     def com_ia(self, causa: Causa) -> None:
+        """Brief 058: a API lê, a LLM local escreve, o programa e a API conferem."""
         falta = self.levantamento.falta(causa)
         for p, t, pronta in falta.prontos:
             self._levar(causa, p.id, t, pronta)
         self._contar(len(falta.prontos))
-        self._decididos(causa, falta.respondidos)
-        for grupo in falta.grupos:
-            lida = self._perguntar(causa, grupo)
-            self._decididos(causa, [(p, t, lida) for p, t in grupo.trechos])
+        a_escrever: list[list[Par]] = []
+        for lida, pares in self._separar(causa, [*falta.respondidos, *self._ler(causa, falta)]):
+            if lida.resposta == "muda" and not causa.escolhe_norma:
+                a_escrever.append(pares)
+                continue
+            motivo = {
+                "muda": f"{ESCOLHER_NORMA}. O que ela achou: {lida.porque}",
+                "sem_resposta": f"{SEM_RESPOSTA}: {lida.porque}",
+            }.get(lida.resposta, f"só dá para saber lendo a petição inteira: {lida.porque}")
+            for p, t in pares:
+                self._linha(causa, p, t, "duvida", "conteudo", motivo, quem="api")
+            self._contar(len(pares))
+        escritas = self._escrever_pela_local(causa, a_escrever)
+        for e, lida_ in self._conferir_e_trocar(causa, escritas):
+            self._deixar(causa, e.pares, _da_recusa(lida_), e.novo, e.quem)
 
-    def _decididos(
+    def _ler(
+        self, causa: Causa, falta: Falta
+    ) -> list[tuple[acervo.Peticao, acervo.Trecho, Triagem]]:
+        """O que a API ainda não leu, em grupos."""
+        respondidos = []
+        for lote in _lotes(falta.grupos, self.servicos):
+            for grupo, lida in zip(lote, self.triar(causa, lote), strict=True):
+                respondidos += [(p, t, lida) for p, t in grupo.trechos]
+        return respondidos
+
+    def triar(self, causa: Causa, lote: Sequence[Grupo]) -> list[Triagem]:
+        partes = _partes_da_triagem(causa, lote, self.servicos)
+        peca = f"acervo_{causa.id}_tri_{_impressao(partes['conteudo'])}"
+        api = self._api()
+        numeros = list(range(1, len(lote) + 1))
+        with self._pela_api():
+            caminho = api.gravar_pedido(
+                self._rodada(causa), peca, None, TRIAGEM, partes, RespostaTriagem
+            )
+            resposta, porque = _pedir(
+                api,
+                self.arquivos,
+                caminho,
+                RespostaTriagem,
+                lambda r: sorted(i.numero for i in r.triagem) == numeros,
+            )
+        itens = resposta.triagem if resposta is not None else []
+        feitas = []
+        for n, grupo in enumerate(lote, start=1):
+            dele = [i for i in itens if i.numero == n]
+            unico = dele[0] if len(dele) == 1 else None
+            linha = Triagem(
+                causa=causa.id,
+                grupo=grupo.chave,
+                contextos=grupo.contextos,
+                resposta=unico.resposta if unico is not None else "sem_resposta",
+                porque=unico.porque if unico is not None else (porque or SEM_RESPOSTA),
+                quando=self.servicos.relogio(),
+                vale_para_todas=unico is not None and unico.vale_para_todas,
+            )
+            self.arquivos.acrescentar_linha(TRIAGENS, linha)
+            feitas.append(linha)
+        return feitas
+
+    def _separar(
         self, causa: Causa, respondidos: Sequence[tuple[acervo.Peticao, acervo.Trecho, Triagem]]
-    ) -> None:
-        juntos, feitos = _de_uma_vez(respondidos), set()
+    ) -> list[tuple[Triagem, list[Par]]]:
+        """O que fica como está é registrado aqui; o resto, em grupos que têm um texto novo só
+        (brief 055). O trecho que mudou enquanto isso fica para a próxima vez."""
+        juntos, postos = _de_uma_vez(respondidos), set()
+        grupos: list[tuple[Triagem, list[Par]]] = []
         for p, t, lida in respondidos:
+            do_grupo = lida.resposta == "muda" and lida.vale_para_todas and p.origem != acervo.BASE
             chave = _exato(t)
-            if not (lida.resposta == "muda" and lida.vale_para_todas and chave in juntos):
-                self._um(causa, p.id, t, lida)
-            elif p.origem == acervo.BASE:
-                self._um(causa, p.id, t, lida)
-            elif chave not in feitos:
-                feitos.add(chave)
-                self._reescrever_uma_vez(causa, juntos[chave])
-                self._contar(len(juntos[chave]))
+            if do_grupo and chave in juntos:
+                if chave in postos:
+                    continue
+                postos.add(chave)
+                pares = [x for q, s in juntos[chave] if (x := self._atual(q.id, s)) is not None]
+                self._contar(len(juntos[chave]) - len(pares))
+                if pares:
+                    grupos.append((lida, pares))
                 continue
-            else:
+            par = self._atual(p.id, t)
+            if par is not None and lida.resposta != "mantem":
+                grupos.append((lida, [par]))
                 continue
+            if par is not None:
+                self._manter(causa, *par, lida.porque, lida.quem)
             self._contar(1)
+        return grupos
 
-    def _um(self, causa: Causa, id_: str, lido: acervo.Trecho, triagem: Triagem) -> None:
-        p = self.banco.peticoes[id_]
-        t = p.trecho(lido.parte)
-        if t is None or t.texto != lido.texto:  # mudou por outro trecho: a próxima vez olha
+    def _escrever_pela_local(self, causa: Causa, grupos: Sequence[list[Par]]) -> list[Escrita]:
+        """Tudo o que a causa tem para escrever, numa vez só. A resposta que já está no disco
+        não pede a vez; nenhuma petição muda enquanto ela está aberta."""
+        respostas: dict[int, tuple[RespostaReescrita | None, str]] = {}
+
+        def trabalho() -> None:
+            for n, pares in enumerate(grupos):
+                if n not in respostas:
+                    respostas[n] = self._pedir_a_local(causa, pares)
+                    escritos = self._feitos + sum(len(grupos[k]) for k in respostas)
+                    self.controle.progresso(min(escritos, self._total), self._total)
+
+        try:
+            trabalho()
+        except FaltaAVez:
+            faltam = len(grupos) - len(respostas)
+            self.avisar(
+                f"{causa.id}: {faltam} trecho(s) para a LLM local escrever; esperando a vez"
+            )
+            self.local.com_a_vez(
+                trabalho,
+                lambda: self.avisar(
+                    "LLM local: outro projeto pediu a vez; o que falta volta à fila"
+                ),
+            )
+        escritas = []
+        for n, pares in enumerate(grupos):
+            resposta, porque = respostas[n]
+            if resposta is None:
+                self._deixar(causa, pares, porque, "", "local")
+                continue
+            novo = resposta.trecho_novo.strip("\n")
+            if novo == pares[0][1].texto:
+                porque = f"a LLM local não achou o que mudar no trecho: {resposta.justificativa}"
+                self._deixar(causa, pares, porque, "", "local")
+                continue
+            escrita = Escrita(pares, novo, resposta.justificativa, "local")
+            passam, motivo, proposta = self._passam(causa, escrita)
+            if passam:
+                escritas.append(replace(escrita, passam=passam))
+                continue
+            self._gravar_conferencia(causa, [_conferida(escrita, "barrada", motivo)])
+            self._deixar(causa, pares, motivo, proposta, "local")
+        return escritas
+
+    def _pedir_a_local(
+        self, causa: Causa, pares: Sequence[Par]
+    ) -> tuple[RespostaReescrita | None, str]:
+        p, t = pares[0]
+        normas = self.levantamento.normas.em_markdown(causa, [q for q, _ in pares])
+        inteira = elementos.sem_marcadores(p.texto).strip()
+        partes = {
+            "instrucoes": self.arquivos.ler_texto(f"instrucoes/{LOCAL_REESCREVER}.md"),
+            "estrutura": _cartao(t.codigo, self.arquivos),
+            "ficha": _ficha(p, self.arquivos),
+            "conteudo": "\n".join(
+                [
+                    *_correcao_em_resumo(causa),
+                    *normas,
+                    *("## Trecho a reescrever", "", t.texto, ""),
+                    *("## Petição inteira", "", inteira, ""),
+                ]
+            ),
+        }
+        return self.local.pedir(
+            self._rodada(causa),
+            f"acervo_{causa.id}",
+            LOCAL_REESCREVER,
+            partes,
+            RespostaReescrita,
+            lambda r: bool(r.trecho_novo.strip()),
+        )
+
+    def _passam(self, causa: Causa, e: Escrita) -> tuple[list[Par], str, str]:
+        """Os trechos em que o programa aceita o texto novo; se nenhum, o porquê e a proposta
+        que o responsável ainda pode aceitar."""
+        duros = [self._achados(causa, p, t, e.novo, e.quem) for p, t in e.pares]
+        servem = [par for par, dela in zip(e.pares, duros, strict=True) if not dela]
+        if not servem:
+            return [], "; ".join(duros[0]), ""
+        leves = [self._alem(causa, p, t, e.novo, e.quem) for p, t in servem]
+        passam = [par for par, dela in zip(servem, leves, strict=True) if not dela]
+        return passam, "" if passam else "; ".join(leves[0]), e.novo
+
+    # A conferência da API ------------------------------------------------------
+
+    def _conferir_e_trocar(
+        self, causa: Causa, escritas: Sequence[Escrita]
+    ) -> list[tuple[Escrita, TrocaConferida]]:
+        """Só entra na petição o texto que a API aceitou; devolve os que ela não aceitou. O
+        que já foi conferido não é pago de novo."""
+        gravadas = [
+            g
+            for g in self.arquivos.ler_linhas(CONFERENCIAS, ConferenciaDeTrocas)
+            if g.causa == causa.id
+        ]
+        ja = {
+            _chave_da_troca(x): x
+            for g in gravadas
+            for x in g.trocas
+            if x.resposta in ("serve", "nao_serve")
+        }
+        recusadas, pendentes = [], []
+
+        def resolver(e: Escrita, lida: TrocaConferida) -> None:
+            if lida.resposta == "serve":
+                self._aplicar(causa, e)
+            else:
+                recusadas.append((e, lida))
+
+        for e in escritas:
+            decidida = ja.get(_chave_da_troca(_conferida(e, "sem_resposta", "")))
+            if decidida is None:
+                pendentes.append(e)
+            else:
+                resolver(e, decidida)
+        tamanho = self.servicos.config.geral.acervo.trocas_por_conferencia
+        for lote in itertools.batched(pendentes, tamanho):
+            for e, lida in zip(lote, self._conferir(causa, lote, gravadas), strict=True):
+                resolver(e, lida)
+        return recusadas
+
+    def _conferir(
+        self, causa: Causa, lote: Sequence[Escrita], gravadas: Sequence[ConferenciaDeTrocas]
+    ) -> list[TrocaConferida]:
+        """Um pedido, gravado inteiro antes de qualquer troca."""
+        normas = self.levantamento.normas
+        linhas = _cabeca_da_conferencia(causa, normas)
+        quantas = self.servicos.config.geral.acervo.peticoes_por_confirmacao
+        for n, e in enumerate(lote, start=1):
+            amostra = _amostra(e.passam, quantas)
+            linhas += _troca_do_pedido(n, e.passam, e.novo, amostra, normas, self.arquivos)
+        partes = {
+            "instrucoes": self.arquivos.ler_texto(INSTRUCAO_CONFERENCIA),
+            "conteudo": "\n".join(linhas),
+        }
+        peca = f"acervo_{causa.id}_conf_{_impressao(partes['conteudo'])}"
+        # O mesmo grupo que já ficou sem resposta é um pedido novo, com outro nome.
+        chaves = {_chave_da_troca(_conferida(e, "sem_resposta", "")) for e in lote}
+        vez = 1 + sum({_chave_da_troca(x) for x in g.trocas} == chaves for g in gravadas)
+        api, numeros = self._api(), list(range(1, len(lote) + 1))
+        with self._pela_api():
+            caminho = api.gravar_pedido(
+                self._rodada(causa), peca, vez, CONFERENCIA, partes, RespostaConferencia
+            )
+            resposta, porque = _pedir(
+                api,
+                self.arquivos,
+                caminho,
+                RespostaConferencia,
+                lambda r: sorted(i.numero for i in r.trocas_conferidas) == numeros,
+            )
+        itens = resposta.trocas_conferidas if resposta is not None else []
+        feitas = []
+        for n, e in enumerate(lote, start=1):
+            dela = [i for i in itens if i.numero == n]
+            if len(dela) == 1:
+                [i] = dela
+                visto = i.visto_em_outro_trecho.strip()
+                feitas.append(_conferida(e, i.resposta, i.porque, visto))
+            else:
+                feitas.append(_conferida(e, "sem_resposta", porque or SEM_RESPOSTA))
+        self._gravar_conferencia(causa, feitas)
+        return feitas
+
+    def _gravar_conferencia(self, causa: Causa, trocas: list[TrocaConferida]) -> None:
+        linha = ConferenciaDeTrocas(causa=causa.id, trocas=trocas, quando=self.servicos.relogio())
+        self.arquivos.acrescentar_linha(CONFERENCIAS, linha)
+
+    # O que se decidiu ----------------------------------------------------------
+
+    def _uma_para_todas(
+        self,
+        causa: Causa,
+        pares: Sequence[Par],
+        situacao: str,
+        novo: str,
+        motivo: str,
+        quem: QuemRespondeu,
+        esgotada: bool = False,
+    ) -> None:
+        """Brief 055: a decisão sobre o texto idêntico de várias petições, gravada antes da
+        primeira troca: depois de uma queda, e para a petição que entrar no banco mais tarde,
+        nada é pedido de novo."""
+        _, t = pares[0]
+        decidida = ReescritaUnica.model_validate(
+            {
+                "causa": causa.id,
+                "codigo": t.codigo,
+                "variante": t.variante,
+                "contextos": _contextos(pares),
+                "situacao": situacao,
+                "texto_antigo": t.texto,
+                "texto_novo": novo,
+                "motivo": motivo,
+                "quando": self.servicos.relogio(),
+                "quem": quem,
+                "conferida": True,
+                "esgotada": esgotada,
+            }
+        )
+        self.arquivos.acrescentar_linha(REESCRITAS, decidida)
+        for p, t in pares:
+            self._levar(causa, p.id, t, decidida)
+        self._contar(len(pares))
+
+    def _aplicar(self, causa: Causa, e: Escrita) -> None:
+        """A troca que a API aceitou."""
+        if len(e.pares) > 1:
+            self._uma_para_todas(causa, e.pares, "confirmada", e.novo, e.justificativa, e.quem)
             return
-        if triagem.resposta == "mantem":
-            self._manter(causa, p, t, triagem.porque, triagem.quem)
-        elif triagem.resposta == "sem_resposta":
-            self._linha(causa, p, t, "duvida", "conteudo", f"{SEM_RESPOSTA}: {triagem.porque}")
-        elif triagem.resposta == "muda" or self.quem == "api":
-            self._reescrever(causa, p, t)
-        elif triagem.resposta == "dificil":
-            self._linha(causa, p, t, "duvida", "conteudo", triagem.porque)
-        else:  # precisa_da_peticao, das triagens da API anteriores ao brief 057
-            motivo = f"só dá para saber lendo a petição inteira: {triagem.porque}"
-            self._linha(causa, p, t, "duvida", "conteudo", motivo)
+        [(p, t)] = e.pares
+        par = self._atual(p.id, t)
+        if par is not None:
+            # A petição pode ter mudado desde a primeira conferência do programa.
+            achados = self._achados(causa, *par, e.novo, e.quem)
+            if achados:
+                self._linha(causa, *par, "duvida", "conteudo", "; ".join(achados), quem=e.quem)
+            else:
+                self._trocar_pela_ia(causa, *par, e.novo, e.justificativa, e.quem)
+        self._contar(1)
+
+    def _deixar(
+        self,
+        causa: Causa,
+        pares: Sequence[Par],
+        motivo: str,
+        proposta: str,
+        quem: QuemRespondeu,
+        esgotada: bool = False,
+    ) -> None:
+        """O trecho não muda, e o caso é do responsável."""
+        if len(pares) > 1:
+            self._uma_para_todas(causa, pares, "duvida", proposta, motivo, quem, esgotada)
+            return
+        [(p, t)] = pares
+        par = self._atual(p.id, t)
+        if par is not None:
+            self._linha(causa, *par, "duvida", "conteudo", motivo, proposta, quem, esgotada)
+        self._contar(1)
+
+    def _levar(
+        self,
+        causa: Causa,
+        id_: str,
+        lido: acervo.Trecho,
+        decidida: ReescritaUnica,
+    ) -> None:
+        """A decisão do grupo numa das petições, depois da conferência do programa nela."""
+        par = self._atual(id_, lido)
+        if par is None:
+            return
+        p, t = par
+        quem = decidida.quem
+        novo, motivo = decidida.texto_novo, decidida.motivo
+        if decidida.situacao == "mantida":
+            self._linha(causa, p, t, "mantido", "conteudo", motivo, quem=quem)
+            return
+        achados = self._achados(causa, p, t, novo, quem) if novo else []
+        if achados:
+            motivo, novo = "; ".join(achados), ""
+        elif decidida.situacao == "confirmada":
+            alem = self._alem(causa, p, t, novo, quem)
+            if not alem:
+                self._trocar_pela_ia(causa, p, t, novo, motivo, quem)
+                return
+            motivo = "; ".join(alem)
+        esgotada = decidida.esgotada
+        self._linha(causa, p, t, "duvida", "conteudo", motivo, novo, quem, esgotada)
 
     def _manter(
         self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, porque: str, quem: QuemRespondeu
@@ -1735,7 +2336,7 @@ class _Aplicacao:
         motivo: str,
         quem: QuemRespondeu,
     ) -> None:
-        """A troca já confirmada, gravada como versão nova da petição-modelo."""
+        """A troca já conferida, gravada como versão nova da petição-modelo."""
         origem, alvo = _origem(causa, t), _alvo(p, t, self.servicos)
         if alvo is None:
             return
@@ -1749,9 +2350,13 @@ class _Aplicacao:
         for aviso in self.andamento.avisos[ditos:]:
             self.avisar(aviso)
 
-    def _achados(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str) -> list[str]:
-        """O que o programa acha no trecho que a IA escreveu."""
-        achados = self.conferente.achados(causa, p, t, novo)
+    def _achados(
+        self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str, quem: QuemRespondeu
+    ) -> list[str]:
+        """O que o programa acha no trecho que a IA escreveu. O da API para uma petição-modelo
+        segue só as regras dos modelos, que aceitam campo novo entre colchetes."""
+        do_modelo = p.origem == acervo.BASE and quem == "api"
+        achados = [] if do_modelo else self.conferente.achados(causa, p, t, novo)
         classificada = causa.classificada
         if (
             classificada is not None
@@ -1759,7 +2364,7 @@ class _Aplicacao:
             and _violado(causa, acervo.Trecho(t.parte, t.codigo, t.variante, novo))
         ):
             achados.append(f"o trecho continua contra a regra: {classificada.texto}")
-        if p.origem == acervo.BASE and novo.strip() and self.quem == "local":
+        if p.origem == acervo.BASE and novo.strip():
             alvo = _alvo(p, t, self.servicos)
             if alvo is not None:
                 origem = _origem(causa, t)
@@ -1768,148 +2373,12 @@ class _Aplicacao:
         return achados
 
     def _alem(
-        self,
-        causa: Causa,
-        p: acervo.Peticao,
-        t: acervo.Trecho,
-        novo: str,
-        quem: QuemRespondeu | None = None,
+        self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str, quem: QuemRespondeu
     ) -> list[str]:
         """O que só se exige da LLM local; a proposta ainda pode ser aceita pelo responsável."""
-        if (quem or self.quem) == "api":
+        if quem == "api":
             return []
         return self.conferente.alem_do_pedido(causa, p, t.texto, novo)
-
-    def _reescrever_uma_vez(self, causa: Causa, pares: Sequence[Par]) -> None:
-        """Brief 055: a reescrita e a confirmação do texto idêntico em várias petições, uma
-        vez só. A decisão é gravada antes da primeira troca: depois de uma queda, e para a
-        petição que entrar no banco mais tarde, nada é pedido de novo."""
-        _, t = pares[0]
-        situacao, novo, motivo = self._decidir(causa, pares)
-        decidida = ReescritaUnica.model_validate(
-            {
-                "causa": causa.id,
-                "codigo": t.codigo,
-                "variante": t.variante,
-                "contextos": _contextos(pares),
-                "situacao": situacao,
-                "texto_antigo": t.texto,
-                "texto_novo": novo,
-                "motivo": motivo,
-                "quando": self.servicos.relogio(),
-                "quem": self.quem,
-            }
-        )
-        self.arquivos.acrescentar_linha(REESCRITAS, decidida)
-        for p, t in pares:
-            self._levar(causa, p.id, t, decidida)
-
-    def _decidir(self, causa: Causa, pares: Sequence[Par]) -> Decisao:
-        """A reescrita e a confirmação pela LLM local, para um trecho ou para o texto igual
-        de várias petições. Não grava nada além dos pedidos."""
-        arquivos, rodada = self.arquivos, self._rodada(causa)
-        assunto = f"acervo_{causa.id}"
-        p, t = pares[0]
-        cabeca = _correcao_em_resumo(causa)
-        normas = self.levantamento.normas.em_markdown(causa, [q for q, _ in pares])
-        inteira = elementos.sem_marcadores(p.texto).strip()
-        partes = {
-            "instrucoes": arquivos.ler_texto(f"instrucoes/{LOCAL_REESCREVER}.md"),
-            "estrutura": _cartao(t.codigo, arquivos),
-            "ficha": self._ficha(p),
-            "conteudo": "\n".join(
-                [
-                    *cabeca,
-                    *normas,
-                    *("## Trecho a reescrever", "", t.texto, ""),
-                    *("## Petição inteira", "", inteira, ""),
-                ]
-            ),
-        }
-        resposta, porque = self.local.pedir(
-            rodada,
-            assunto,
-            LOCAL_REESCREVER,
-            partes,
-            RespostaReescrita,
-            lambda r: bool(r.trecho_novo.strip()),
-        )
-        if resposta is None:
-            return "duvida", "", porque
-        novo = resposta.trecho_novo.strip("\n")
-        if novo == t.texto:
-            return "duvida", "", "a LLM local disse que o trecho muda, mas não mudou nada nele"
-        duros = [self._achados(causa, *par, novo) for par in pares]
-        servem = [par for par, dela in zip(pares, duros, strict=True) if not dela]
-        if not servem:
-            return "duvida", "", "; ".join(duros[0])
-        leves = [self._alem(causa, *par, novo) for par in servem]
-        passaram = [par for par, dela in zip(servem, leves, strict=True) if not dela]
-        if not passaram:
-            return "duvida", novo, "; ".join(leves[0])
-        # O texto que muda conforme o caso é confirmado em todas as petições dele.
-        quantas = self.servicos.config.geral.acervo.peticoes_por_confirmacao
-        amostra = _amostra(passaram, len(passaram) if causa.depende_do_caso else quantas)
-        for dela in amostra:
-            inteira = elementos.sem_marcadores(self._com_o_novo(dela, passaram, novo)).strip()
-            partes = {
-                "instrucoes": arquivos.ler_texto(f"instrucoes/{LOCAL_CONFIRMAR}.md"),
-                "conteudo": "\n".join(
-                    [
-                        *cabeca,
-                        *("## Trecho antigo", "", t.texto, ""),
-                        *("## Trecho novo", "", novo, ""),
-                        *("## Petição inteira, com o trecho novo", "", inteira, ""),
-                    ]
-                ),
-            }
-            lida, porque = self.local.pedir(
-                rodada, assunto, LOCAL_CONFIRMAR, partes, RespostaConfirmacaoLocal
-            )
-            if lida is None or lida.confirmacao == "nao_serve":
-                motivo = lida.porque if lida is not None else porque
-                return "duvida", novo, f"a LLM local não confirmou a troca: {motivo}"
-        return "confirmada", novo, resposta.justificativa
-
-    def _ficha(self, p: acervo.Peticao) -> str:
-        if p.origem != acervo.BASE:
-            return p.ficha
-        _, caso = acervo.da_base(p.id)
-        return atualizacao._caso(self.arquivos, caso).model_dump_json(indent=2)
-
-    def _com_o_novo(self, p: acervo.Peticao, pares: Iterable[Par], novo: str) -> str:
-        """A petição com o texto novo em todos os trechos dela que estão no grupo. De trás
-        para a frente: trocar um trecho não muda as linhas dos que vêm antes."""
-        dela = [t for q, t in pares if q.id == p.id]
-        if p.origem == acervo.BASE:
-            alvo = _alvo(p, dela[0], self.servicos)
-            assert alvo is not None  # conferido em `_achados`
-            origem = atualizacao.Origem("", "", "", dela[0].codigo, "", None, None)
-            return atualizacao.trocar_no_modelo(origem, alvo, novo, self.servicos).nova
-        for t in sorted(dela, key=lambda t: t.parte, reverse=True):
-            p = replace(p, texto=self.banco.previa(p, t, novo))
-        return p.texto
-
-    def _levar(self, causa: Causa, id_: str, lido: acervo.Trecho, decidida: ReescritaUnica) -> None:
-        """A decisão do grupo numa das petições, depois da conferência do programa nela."""
-        p = self.banco.peticoes[id_]
-        t = p.trecho(lido.parte)
-        if t is None or t.texto != lido.texto:  # mudou por outro trecho: a próxima vez olha
-            return
-        quem = decidida.quem
-        novo, motivo = decidida.texto_novo, decidida.motivo
-        if decidida.situacao == "mantida":
-            self._linha(causa, p, t, "mantido", "conteudo", motivo, quem=quem)
-            return
-        achados = self._achados(causa, p, t, novo) if novo else []
-        if achados:
-            self._linha(causa, p, t, "duvida", "conteudo", "; ".join(achados), quem=quem)
-        elif decidida.situacao == "duvida":
-            self._linha(causa, p, t, "duvida", "conteudo", motivo, novo, quem)
-        elif alem := self._alem(causa, p, t, novo, quem):
-            self._linha(causa, p, t, "duvida", "conteudo", "; ".join(alem), novo, quem)
-        else:
-            self._trocar_pela_ia(causa, p, t, novo, motivo, quem)
 
     def _trocar_pela_ia(
         self,
@@ -1918,21 +2387,13 @@ class _Aplicacao:
         t: acervo.Trecho,
         novo: str,
         motivo: str,
-        quem: QuemRespondeu | None = None,
+        quem: QuemRespondeu,
     ) -> None:
         if p.origem == acervo.BASE:
-            self._trocar_no_modelo(causa, p, t, novo, motivo, quem or self.quem)
+            self._trocar_no_modelo(causa, p, t, novo, motivo, quem)
             return
         self.trocar(causa, p, t, novo, "conteudo", 1, motivo)
         self._fechar(causa, p, t)
-
-    def _reescrever(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> None:
-        """Um trecho só, também o da petição-modelo."""
-        situacao, novo, motivo = self._decidir(causa, [(p, t)])
-        if situacao == "confirmada":
-            self._trocar_pela_ia(causa, p, t, novo, motivo)
-        else:
-            self._linha(causa, p, t, "duvida", "conteudo", motivo, novo)
 
     # --- tudo -----------------------------------------------------------------
 
@@ -1944,36 +2405,20 @@ class _Aplicacao:
                 self.avisar(f"{causa.id}: {quantas} petição(ões) mudada(s) sem IA")
         if so_de_graca:
             return
-        self._ler()  # o que as trocas de graça gravaram
-        self._levar_pela_local(lista)
+        self._ler_banco()  # o que as trocas de graça gravaram
+        self._levar_pela_ia(lista)
 
-    def _levar_pela_local(self, lista: Sequence[Causa]) -> None:
-        """Brief 057, seção 3: tudo o que falta, com uma vez por lote. A parada diz quantos
-        trechos faltam; aplicar de novo continua dali."""
-
-        def faltam() -> list[Falta]:
-            return [f for c in lista if (f := self.levantamento.falta(c)).trechos]
-
-        def trabalho() -> None:
+    def _levar_pela_ia(self, lista: Sequence[Causa]) -> None:
+        """A camada 3 de cada causa, na ordem. A parada diz quantos trechos faltam; aplicar de
+        novo continua dali."""
+        self._feitos = 0
+        self._total = sum(self.levantamento.falta(c).trechos for c in lista)
+        if not self._total:
+            return
+        self._contar(0)
+        try:
             for causa in lista:
                 self.com_ia(causa)
-
-        def reler() -> None:
-            self.avisar("LLM local: outro projeto pediu a vez; o que falta volta à fila")
-            self._ler()
-            self._feitos = max(0, self._total - sum(f.trechos for f in faltam()))
-
-        pendentes = faltam()
-        if not pendentes:
-            return
-        self._feitos, self._total = 0, sum(f.trechos for f in pendentes)
-        self._contar(0)
-        if not any(f.pede for f in pendentes):
-            trabalho()
-            return
-        self.avisar(f"LLM local: {self._total} trecho(s) para ler; esperando a vez do modelo")
-        try:
-            self.local.com_a_vez(trabalho, reler)
         except revisao.Parada as parada:
             if self.local.modelo.recusa:
                 self.avisar(f"LLM local: {self.local.modelo.recusa}")
@@ -1982,207 +2427,124 @@ class _Aplicacao:
 
 
 class _PelaApi(_Aplicacao):
-    """Brief 057, seção 4: os casos difíceis que o responsável mandou para a API, com os
-    pedidos dos briefs 054 a 056."""
+    """Brief 057, seção 4: os casos difíceis que o responsável mandou para a API. Brief 058:
+    ela confere o que já tinha escrito, escreve o que faltar e confere de novo."""
 
     quem: QuemRespondeu = "api"
-
-    def _api(self) -> ApiClaude:
-        api = self.servicos.api_claude
-        if api is None:
-            raise revisao.ErroRevisao(SEM_CHAVE)
-        return api
 
     def levar(self, falta: Falta) -> None:
         causa = falta.causa
         for p, t, pronta in falta.prontos:
             self._levar(causa, p.id, t, pronta)
-        respondidos = list(falta.respondidos)
-        for lote in _lotes(falta.grupos, self.servicos):
-            for grupo, lida in zip(lote, self.triar(causa, lote), strict=True):
-                respondidos += [(p, t, lida) for p, t in grupo.trechos]
         self._contar(len(falta.prontos))
-        self._decididos(causa, respondidos)
+        a_escrever = self._conferir_propostas(causa, falta)
+        lidos = [*falta.respondidos, *self._ler(causa, falta)]
+        for _, pares in self._separar(causa, lidos):
+            p, t = pares[0]
+            antes = self.historico.linha(causa, (p.id, t.parte))
+            recusada = antes is not None and antes.camada == "conteudo" and antes.proposta
+            motivo = _da_proposta(antes.proposta, antes.motivo) if antes and recusada else ""
+            a_escrever.append((pares, motivo))
+        tamanho = self.servicos.config.geral.acervo.trocas_por_conferencia
+        for lote in itertools.batched(a_escrever, tamanho):
+            escritas = [e for pares, motivo in lote if (e := self._escrever(causa, pares, motivo))]
+            for e, lida in self._conferir_e_trocar(causa, escritas):
+                resolvida = lida.resposta == "nao_serve"
+                self._deixar(causa, e.pares, _da_recusa(lida), e.novo, "api", resolvida)
 
-    def triar(self, causa: Causa, lote: Sequence[Grupo]) -> list[Triagem]:
-        partes = _partes_da_triagem(causa, lote, self.servicos)
-        peca = f"acervo_{causa.id}_tri_{_impressao(partes['conteudo'])}"
+    def _conferir_propostas(self, causa: Causa, falta: Falta) -> list[tuple[list[Par], str]]:
+        """Brief 058, seção 5: a conferência do que a API já tinha escrito. Devolve o que não
+        serviu, para escrever de novo, com o porquê."""
+        triagens = _triagens(self.arquivos)
+        grupos: dict[tuple[object, ...], tuple[str, list[Par]]] = {}
+        for p, t, proposta in falta.propostas:
+            lida = triagens.get((causa.id, _chave(t), p.contexto))
+            juntos = lida is not None and lida.resposta == "muda" and lida.vale_para_todas
+            chave: tuple[object, ...] = (p.id, t.parte)
+            if juntos and p.origem != acervo.BASE:
+                chave = (_exato(t), proposta)
+            grupos.setdefault(chave, (proposta, []))[1].append((p, t))
+        de_novo, escritas = [], []
+        for proposta, pares in grupos.values():
+            e = Escrita(pares, proposta.strip("\n"), PROPOSTA_CONFERIDA, "api")
+            passam, motivo, _ = self._passam(causa, e)
+            if passam:
+                escritas.append(replace(e, passam=passam))
+            else:
+                de_novo.append((pares, _da_proposta(proposta, motivo)))
+        for e, lida_ in self._conferir_e_trocar(causa, escritas):
+            if lida_.resposta == "nao_serve":
+                de_novo.append((e.pares, _da_proposta(e.novo, lida_.porque)))
+            else:
+                self._deixar(causa, e.pares, _da_recusa(lida_), e.novo, "api")
+        return de_novo
+
+    def _escrever(self, causa: Causa, pares: list[Par], recusa: str) -> Escrita | None:
+        """Até dois pedidos: o segundo leva o que o programa achou no primeiro. None se não há
+        texto novo a conferir."""
         api = self._api()
-        caminho = api.gravar_pedido(
-            self._rodada(causa), peca, None, TRIAGEM, partes, RespostaTriagem
-        )
-        numeros = list(range(1, len(lote) + 1))
-        resposta, porque = _pedir(
-            api,
-            self.arquivos,
-            caminho,
-            RespostaTriagem,
-            lambda r: sorted(i.numero for i in r.triagem) == numeros,
-        )
-        itens = resposta.triagem if resposta is not None else []
-        feitas = []
-        for n, grupo in enumerate(lote, start=1):
-            dele = [i for i in itens if i.numero == n]
-            unico = dele[0] if len(dele) == 1 else None
-            linha = Triagem(
-                causa=causa.id,
-                grupo=grupo.chave,
-                contextos=grupo.contextos,
-                resposta=unico.resposta if unico is not None else "sem_resposta",
-                porque=unico.porque if unico is not None else (porque or SEM_RESPOSTA),
-                quando=self.servicos.relogio(),
-                vale_para_todas=unico is not None and unico.vale_para_todas,
-            )
-            self.arquivos.acrescentar_linha(TRIAGENS, linha)
-            feitas.append(linha)
-        return feitas
-
-    def _decidir(self, causa: Causa, pares: Sequence[Par]) -> Decisao:
-        """Brief 055: um pedido de reescrita e um de confirmação para o grupo inteiro."""
-        api, arquivos, rodada = self._api(), self.arquivos, self._rodada(causa)
-        p, t = pares[0]
-        cabeca = _cabeca_do_pedido(causa, t.codigo, self.servicos)
-
-        def pedido(instrucao: str, ficha: str, corpo: Sequence[str]) -> tuple[str, dict[str, str]]:
-            partes = {
-                "instrucoes": arquivos.ler_texto(instrucao),
-                "estrutura": _cartao(t.codigo, arquivos),
-                "ficha": ficha,
-                "conteudo": "\n".join([*cabeca, *corpo, ""]),
-            }
-            # Com outras petições no grupo, o pedido é outro, e o nome também.
-            impressao = _impressao(partes["ficha"] + partes["conteudo"])
-            return f"acervo_{causa.id}_grupo_{impressao}", partes
-
-        aparece = [f"- {contexto}" for contexto in _contextos(pares)]
-        normas = self.levantamento.normas.em_markdown(causa, [q for q, _ in pares])
-        inteira = elementos.sem_marcadores(p.texto).strip()
-        peca, partes = pedido(
-            atualizacao.INSTRUCAO,
-            p.ficha,
-            [
-                *normas,
-                *("## Trecho atual", "", t.texto, ""),
-                *("## Petições em que este mesmo trecho aparece", "", *aparece, ""),
-                *("## Petição inteira (uma delas)", "", inteira),
-            ],
-        )
-        caminho = api.gravar_pedido(
-            rodada, peca, 1, atualizacao.TAREFA, partes, RespostaAtualizacao
-        )
-        resposta, porque = atualizacao._pedir(api, arquivos, caminho)
-        if resposta is None:
-            return "duvida", "", porque
-        novo = resposta.trecho_novo.strip("\n")
-        if resposta.decisao == "mantem" or novo == t.texto:
-            return "mantida", "", resposta.justificativa
-        achados = [self._achados(causa, *par, novo) for par in pares]
-        passaram = [par for par, dela in zip(pares, achados, strict=True) if not dela]
-        if not passaram:
-            return "duvida", "", "; ".join(achados[0])
-        fichas, corpo = [], ["## Trecho antigo", "", t.texto, "", "## Trecho novo", "", novo, ""]
-        amostra = _amostra(passaram, self.servicos.config.geral.acervo.peticoes_por_confirmacao)
-        for n, dela in enumerate(amostra, start=1):
-            titulo = f"Petição inteira {n} de {len(amostra)}"
-            fichas += [f"### {titulo}", "", dela.ficha, ""]
-            inteira = elementos.sem_marcadores(self._com_o_novo(dela, passaram, novo)).strip()
-            corpo += [f"## {titulo}", "", inteira, ""]
-        peca, partes = pedido(INSTRUCAO_CONFIRMACAO, "\n".join(fichas), corpo)
-        caminho = api.gravar_pedido(rodada, peca, 1, CONFIRMACAO, partes, RespostaConfirmacao)
-        lida, porque = _pedir(api, arquivos, caminho, RespostaConfirmacao, lambda r: True)
-        if lida is None or lida.confirmacao == "nao_serve":
-            return "duvida", novo, f"não confirmada: {lida.porque if lida is not None else porque}"
-        return "confirmada", novo, resposta.justificativa
-
-    def _um_modelo(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> None:
-        """Petição-modelo: a reescrita e a conferência completa do brief 036."""
-        alvo = _alvo(p, t, self.servicos)
-        if alvo is None:
-            return
-        ditos = len(self.andamento.avisos)
-        feita, motivo = atualizacao._um_trecho(
-            _origem(causa, t),
-            alvo,
-            self.servicos,
-            self._contextos,
-            self.andamento,
-            self.levantamento.normas.em_markdown(causa, [p]),
-            lambda novo: self.conferente.proibidas(causa, novo),
-        )
-        if feita is None:
-            self._linha(causa, p, t, "duvida", "conteudo", motivo)
-            return
-        self.banco.reler_da_base(p.id)
-        self._no_modelo(causa, p, t, feita)
-        for aviso in self.andamento.avisos[ditos:]:
-            self.avisar(aviso)
-
-    def _reescrever(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> None:
-        """Lotes e rodadas aprovadas: a reescrita com a petição inteira e a confirmação."""
-        if p.origem == acervo.BASE:
-            self._um_modelo(causa, p, t)
-            return
-        api, arquivos = self._api(), self.arquivos
-        peca = f"acervo_{p.id}_{causa.id}_p{t.parte}_{_impressao(t.texto, 8)}"
-        cabeca = _cabeca_do_pedido(causa, t.codigo, self.servicos)
-
-        def conteudo(
-            titulo: str, trecho: Sequence[str], peticao: str, normas: Sequence[str] = ()
-        ) -> str:
-            corpo = [f"## {titulo}", "", *trecho, "", "## Petição inteira", ""]
-            inteira = elementos.sem_marcadores(peticao).strip()
-            return "\n".join([*cabeca, *normas, *corpo, inteira, ""])
-
-        partes = {
-            "instrucoes": arquivos.ler_texto(atualizacao.INSTRUCAO),
-            "estrutura": _cartao(t.codigo, arquivos),
-            "ficha": p.ficha,
-            "conteudo": conteudo(
-                "Trecho atual",
-                [t.texto],
-                p.texto,
-                self.levantamento.normas.em_markdown(causa, [p]),
-            ),
-        }
-        rodada = self._rodada(causa)
+        partes = self._partes_de_escrever(causa, pares)
+        motivos = [recusa] if recusa else []
         for vez in range(1, atualizacao.PEDIDOS_AO_AGENTE + 1):
-            caminho = api.gravar_pedido(
-                rodada, peca, vez, atualizacao.TAREFA, partes, RespostaAtualizacao
-            )
-            resposta, porque = atualizacao._pedir(api, arquivos, caminho)
+            if motivos:
+                partes["motivo"] = "\n\n".join(motivos)
+            # O nome sai do pedido inteiro: a resposta a outro pedido nunca é usada neste.
+            peca = f"acervo_{causa.id}_esc_{_impressao('\n'.join(partes.values()))}"
+            with self._pela_api():
+                caminho = api.gravar_pedido(
+                    self._rodada(causa), peca, vez, atualizacao.TAREFA, partes, RespostaAtualizacao
+                )
+                resposta, porque = atualizacao._pedir(api, self.arquivos, caminho)
             if resposta is None:
-                self._linha(causa, p, t, "duvida", "conteudo", porque)
-                return
+                self._deixar(causa, pares, porque, "", "api", True)
+                return None
             novo = resposta.trecho_novo.strip("\n")
-            if resposta.decisao == "mantem" or novo == t.texto:
-                self._linha(causa, p, t, "mantido", "conteudo", resposta.justificativa)
-                return
-            achados = self._achados(causa, p, t, novo)
-            if not achados:
-                break
-            partes["motivo"] = "O programa achou no trecho novo:\n" + "\n".join(
-                f"- {a}" for a in achados
-            )
-        else:
-            self._linha(causa, p, t, "duvida", "conteudo", "; ".join(achados))
+            if resposta.decisao == "mantem" or novo == pares[0][1].texto:
+                self._fica(causa, pares, resposta.justificativa)
+                return None
+            escrita = Escrita(pares, novo, resposta.justificativa, "api")
+            passam, motivo, _ = self._passam(causa, escrita)
+            if passam:
+                return replace(escrita, passam=passam)
+            motivos = [*([recusa] if recusa else []), f"O programa achou no trecho novo:\n{motivo}"]
+        self._deixar(causa, pares, motivo, "", "api", True)
+        return None
+
+    def _fica(self, causa: Causa, pares: Sequence[Par], porque: str) -> None:
+        """A API leu a petição inteira e não mudou o trecho."""
+        if len(pares) > 1:
+            self._uma_para_todas(causa, pares, "mantida", "", porque, "api")
             return
-        partes = {
-            "instrucoes": arquivos.ler_texto(INSTRUCAO_CONFIRMACAO),
-            "estrutura": partes["estrutura"],
+        par = self._atual(pares[0][0].id, pares[0][1])
+        if par is not None:
+            self._manter(causa, *par, porque, "api")
+        self._contar(1)
+
+    def _partes_de_escrever(self, causa: Causa, pares: Sequence[Par]) -> dict[str, str]:
+        p, t = pares[0]
+        normas = self.levantamento.normas.em_markdown(causa, [q for q, _ in pares])
+        if p.origem == acervo.BASE:
+            alvo = _alvo(p, t, self.servicos)
+            assert alvo is not None  # o trecho é o atual: `_separar` e `_conferir_propostas`
+            return atualizacao.partes_do_pedido(_origem(causa, t), alvo, self.servicos, normas)
+        aparece: list[str] = []
+        if len(pares) > 1:
+            contextos = [f"- {contexto}" for contexto in _contextos(pares)]
+            aparece = ["## Petições em que este mesmo trecho aparece", "", *contextos, ""]
+        qual = " (uma delas)" if aparece else ""
+        corpo = [
+            *_cabeca_do_pedido(causa, t.codigo, self.servicos),
+            *normas,
+            *("## Trecho atual", "", t.texto, ""),
+            *aparece,
+            *(f"## Petição inteira{qual}", "", elementos.sem_marcadores(p.texto).strip(), ""),
+        ]
+        return {
+            "instrucoes": self.arquivos.ler_texto(atualizacao.INSTRUCAO),
+            "estrutura": _cartao(t.codigo, self.arquivos),
             "ficha": p.ficha,
-            "conteudo": conteudo(
-                "Trecho antigo",
-                [t.texto, "", "## Trecho novo", "", novo],
-                self.banco.previa(p, t, novo),
-            ),
+            "conteudo": "\n".join(corpo),
         }
-        caminho = api.gravar_pedido(rodada, peca, vez, CONFIRMACAO, partes, RespostaConfirmacao)
-        lida, porque = _pedir(api, arquivos, caminho, RespostaConfirmacao, lambda r: True)
-        if lida is None or lida.confirmacao == "nao_serve":
-            motivo = f"não confirmada: {lida.porque if lida is not None else porque}"
-            self._linha(causa, p, t, "duvida", "conteudo", motivo, novo)
-            return
-        self._trocar_pela_ia(causa, p, t, novo, resposta.justificativa)
 
 
 def propagar(
@@ -2191,8 +2553,8 @@ def propagar(
     so_de_graca: bool = False,
     controle: Controle | None = None,
 ) -> atualizacao.Andamento:
-    """Leva ao banco inteiro o que falta de cada causa, sem a API. `so_de_graca`: só as
-    camadas 1 e 2, sem a LLM local (o botão "Levar ao banco o que já foi decidido")."""
+    """Leva ao banco inteiro o que falta de cada causa. `so_de_graca`: só as camadas 1 e 2,
+    sem nenhuma IA (o botão "Levar ao banco o que já foi decidido")."""
     acertar_normas(servicos, avisar)  # brief 056: antes de conferir qualquer troca
     aplicacao = _Aplicacao(servicos, avisar, controle)
     banco = aplicacao.banco
@@ -2519,18 +2881,23 @@ class Duvida:
 
 
 def _vai_a_api(causa: Causa | None, x: Propagacao) -> bool:
-    """A regra de forma não tem correção para a API ler; e o trecho que ela já leu e não
-    resolveu teria a mesma resposta."""
-    ja_leu = x.camada == "conteudo" and x.quem == "api"
-    return causa is not None and causa.regra is None and not ja_leu
+    """A regra de forma não tem correção para a API ler; e o trecho que ela já escreveu,
+    conferiu e não resolveu teria a mesma resposta (brief 058)."""
+    return causa is not None and causa.regra is None and not x.esgotada
 
 
 def duvidas(servicos: Servicos) -> list[Duvida]:
     """Os que esperam o responsável. São opcionais: não contam em "a revisar"."""
     historico = Historico(servicos.arquivos)
+    gravadas = set(historico.linhas)
+    banco = acervo.Acervo(servicos)
+    banco._ler_base()
+    historico.situar(banco.peticoes.values())
     por_id = {i: c for c in causas(servicos) for i in c.ids}
     grupos: dict[str, list[Propagacao]] = {}
-    for x in historico.linhas.values():
+    for onde, x in historico.linhas.items():
+        if onde not in gravadas and x.causa not in por_id:
+            continue  # brief 058: barrada antes, de uma correção que não existe mais
         if x.situacao == "duvida" and not historico.resolvida(x):
             chave = _impressao(f"{x.causa}|{_igualar(x.texto)}|{x.proposta}|{x.camada}")
             grupos.setdefault(chave, []).append(x)
@@ -2621,6 +2988,7 @@ class Enviados:
     mudados: int
     mantidos: int
     dificeis: int  # trechos que continuam casos difíceis
+    vistos: list[str] = field(default_factory=list)  # brief 058: problemas em outros trechos
 
 
 def _escolhidos(
@@ -2635,7 +3003,7 @@ def _escolhidos(
         raise revisao.ErroRevisao(JA_RESOLVIDO)
     if any(not d.vai_a_api for d in casos):
         raise revisao.ErroRevisao(
-            "um dos casos não pode ir para a API: ela já o leu, ou é uma regra de forma"
+            "um dos casos não pode ir para a API: ela já tentou, ou é uma regra de forma"
         )
     por_id = {i: c for c in causas(servicos) for i in c.ids}
     onde: dict[str, list[Onde]] = {}
@@ -2666,6 +3034,18 @@ def estimar_envio(ids: Sequence[str], servicos: Servicos) -> Envio:
     )
 
 
+def custo_dos_casos(servicos: Servicos) -> Envio | None:
+    """Brief 058, seção 2: o que custa resolver todos os casos difíceis que podem ir para a
+    API; None se não há nenhum. Não pede nada."""
+    ids = [d.id for d in duvidas(servicos) if d.vai_a_api]
+    if not ids:
+        return None
+    try:
+        return estimar_envio(ids, servicos)
+    except revisao.ErroRevisao:  # todos os trechos mudaram depois, por outra correção
+        return None
+
+
 def mandar(
     ids: Sequence[str],
     servicos: Servicos,
@@ -2677,6 +3057,7 @@ def mandar(
     Parado no meio, o que faltou continua na lista; mandado de novo, não é cobrado de novo."""
     if servicos.api_claude is None:
         raise revisao.ErroRevisao(SEM_CHAVE)
+    comeco = servicos.relogio()
     aplicacao = _PelaApi(servicos, avisar, controle)
     _, faltas = _escolhidos(ids, servicos, aplicacao.levantamento)
     onde = [
@@ -2686,13 +3067,19 @@ def mandar(
             *(par for g in f.grupos for par in g.trechos),
             *((p, t) for p, t, _ in f.respondidos),
             *((p, t) for p, t, _ in f.prontos),
+            *((p, t) for p, t, _ in f.propostas),
         ]
     ]
     aplicacao._total = len(onde)
     aplicacao._contar(0)
-    with com_limite(servicos):
-        for falta in faltas:
-            aplicacao.levar(falta)
+    try:
+        with com_limite(servicos):
+            for falta in faltas:
+                aplicacao.levar(falta)
+    except revisao.Parada as parada:
+        if parada.situacao != "sem_api":
+            raise
+        raise revisao.ErroRevisao(SEM_API) from None
     linhas = [aplicacao.historico.linha(causa, (p.id, parte)) for causa, p, parte in onde]
     dificeis = sum(x is not None and x.situacao == "duvida" for x in linhas)
     mudados = sum(
@@ -2700,43 +3087,125 @@ def mandar(
         and atual != p.trecho(parte)
         for _, p, parte in onde
     )
-    return Enviados(mudados, len(onde) - mudados - dificeis, dificeis)
+    vistos = vistos_desde(comeco, servicos.arquivos)
+    return Enviados(mudados, len(onde) - mudados - dificeis, dificeis, vistos)
 
 
 # ---------------------------------------------------------------------------
-# A medição da LLM local contra a API (brief 057, seção 6)
+# A LLM local medida enquanto trabalha (brief 058, seção 4)
 # ---------------------------------------------------------------------------
 
 
-def ultima_comparacao(servicos: Servicos) -> ComparacaoLocal | None:
-    """A mais nova, do modelo em uso, que mediu alguma coisa."""
-    arquivos = servicos.arquivos
-    lidas = [
-        arquivos.ler_json(caminho, ComparacaoLocal)
-        for caminho in arquivos.listar(MEDICOES, "*_triagem_local_*.json")
-    ]
-    em_uso = [
-        c for c in lidas if c.modelo == servicos.modelo_local.etiqueta and c.serve is not None
-    ]
-    return max(em_uso, key=lambda c: c.quando, default=None)
+@dataclass(frozen=True)
+class DaLocal:
+    """O que a LLM local escreveu por uma correção, e o que se aproveitou."""
+
+    causa: str
+    nome: str
+    aceitos: int
+    recusados: int  # pela API
+    barrados: int  # pelo programa, antes de a API ver
+    sem_resposta: int
+    onde: frozenset[str]  # petição:parte dos recusados
+
+    @property
+    def escritos(self) -> int:
+        return self.aceitos + self.recusados + self.barrados + self.sem_resposta
 
 
-def aviso_da_medicao(servicos: Servicos) -> str:
-    """Vazio se a LLM local passou na última medição, ou se ainda não foi medida."""
-    medida = ultima_comparacao(servicos)
-    if medida is None or medida.serve or medida.acerto is None:
+def _conferidas_desde(
+    quando: datetime.datetime, arquivos: Arquivos
+) -> dict[tuple[str, tuple[str, str, tuple[str, ...]]], TrocaConferida]:
+    """(causa, troca) → a última resposta: a troca repetida depois de uma queda conta uma vez."""
+    return {
+        (g.causa, _chave_da_troca(x)): x
+        for g in arquivos.ler_linhas(CONFERENCIAS, ConferenciaDeTrocas)
+        if g.quando >= quando
+        for x in g.trocas
+    }
+
+
+def da_local_desde(quando: datetime.datetime, servicos: Servicos) -> list[DaLocal]:
+    por_causa: dict[str, list[TrocaConferida]] = {}
+    for (causa, _), x in _conferidas_desde(quando, servicos.arquivos).items():
+        if x.quem == "local":
+            por_causa.setdefault(causa, []).append(x)
+    if not por_causa:
+        return []
+    nomes = {i: c.nome for c in causas(servicos) for i in c.ids}
+    feitas = []
+    for causa, trocas in sorted(por_causa.items()):
+        conta = Counter(x.resposta for x in trocas)
+        recusadas = {o for x in trocas if x.resposta == "nao_serve" for o in x.onde}
+        feitas.append(
+            DaLocal(
+                causa,
+                nomes.get(causa, causa),
+                conta["serve"],
+                conta["nao_serve"],
+                conta["barrada"],
+                conta["sem_resposta"],
+                frozenset(recusadas),
+            )
+        )
+    return feitas
+
+
+def frase_da_local(lista: Sequence[DaLocal]) -> str:
+    """Vazia se ela não escreveu nada."""
+    escritos = sum(x.escritos for x in lista)
+    if not escritos:
         return ""
-    return (
-        "A LLM local ainda não serve para achar os trechos: na última medição, ela mudou ou "
-        f"separou {medida.acerto:.0%} dos trechos que a API mudou, e o mínimo é "
-        f"{medida.minimo:.0%}. Trecho com o mesmo erro pode ficar como está."
+    aceitos, recusados = sum(x.aceitos for x in lista), sum(x.recusados for x in lista)
+    frase = (
+        f"A LLM local escreveu {escritos} trecho{'s' if escritos > 1 else ''}. "
+        f"A API aceitou {aceitos} e recusou {recusados}."
     )
+    if barrados := sum(x.barrados for x in lista):
+        frase += f" O programa barrou {barrados} antes da API."
+    if sem := sum(x.sem_resposta for x in lista):
+        frase += f" {sem} ficaram sem resposta da API."
+    return frase
+
+
+def avisos_da_local(lista: Sequence[DaLocal], servicos: Servicos) -> list[tuple[str, str]]:
+    """(causa, frase) das correções em que a API recusou demais."""
+    acervo_ = servicos.config.geral.acervo
+    return [
+        (
+            x.causa,
+            f"A LLM local não está servindo para este tipo de correção ({x.nome}): a API "
+            f"recusou {x.recusados} dos {x.escritos} trechos que ela escreveu.",
+        )
+        for x in lista
+        if x.escritos >= acervo_.escritos_para_avisar
+        and x.recusados / x.escritos > acervo_.fracao_maxima_recusada
+    ]
+
+
+def casos_recusados(x: DaLocal, servicos: Servicos) -> list[str]:
+    """Os casos difíceis que ainda podem ir para a API, dos que ela recusou à LLM local."""
+    return [
+        d.id
+        for d in duvidas(servicos)
+        if d.causa == x.causa and d.vai_a_api and any(f"{p}:{n}" in x.onde for p, n in d.onde)
+    ]
+
+
+def vistos_desde(quando: datetime.datetime, arquivos: Arquivos) -> list[str]:
+    """Brief 058, seção 3: os problemas antigos que a API viu fora dos trechos trocados."""
+    vistos = []
+    for (_, _), x in _conferidas_desde(quando, arquivos).items():
+        if x.visto:
+            peticoes = dict.fromkeys(o.rsplit(":", 1)[0] for o in x.onde)
+            vistos.append(f"{', '.join(peticoes)}: {x.visto}")
+    return list(dict.fromkeys(vistos))
 
 
 def previsao(alcances: Iterable[Alcance], servicos: Servicos) -> int:
-    """O máximo que um envio à API pode gastar com o banco: nunca passa do limite."""
+    """O máximo que se pode gastar com o banco de uma vez: nunca passa do limite."""
     limite = servicos.config.geral.acervo.limite_por_aplicacao_centavos
-    total = sum(a.custo_triagem + a.custo_reescrita for a in alcances)
+    total = sum(a.custo for a in alcances)
     return min(total, limite * revisao.MILIONESIMOS_POR_CENTAVO)
 
 

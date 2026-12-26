@@ -9,11 +9,11 @@
 - Versão correta do responsável: entra literalmente, numa versão nova; o que o
   programa achar vira aviso, e não impede a troca.
 - Atualização: quais trechos olhar, no banco inteiro, e quem os lê são de `propagacao.py`
-  (briefs 054 e 057). A troca que a LLM local fez numa petição-modelo passa pelas regras do
-  programa (`trocar_no_modelo`) antes de valer. No caso difícil que o responsável manda para
-  a API, o agente (tarefa `atualizar_trecho`) decide manter ou atualizar, e a troca passa
-  também pela conferência completa (`base_conferencia`). Cada trecho olhado vira uma linha
-  de `saida/correcoes/atualizacoes.jsonl`; o que a API não resolveu continua caso difícil.
+  (briefs 054 e 058). A troca que uma IA escreveu para uma petição-modelo passa pelas regras
+  do programa (`trocar_no_modelo`) e pela conferência das trocas (`conferir_trocas`) antes de
+  valer. Cada trecho olhado vira uma linha de `saida/correcoes/atualizacoes.jsonl`; o que não
+  foi aceito é caso difícil.
+- Subtítulo (brief 058): `repor_subtitulo` devolve o que a versão correta perdeu.
 - Interrupção (brief 043): o `.json` é gravado por último e vale como a marca de que a
   versão existe. Sem ele, os arquivos `.md` já gravados são aceitos se forem iguais; se
   não, a versão nova usa o número seguinte. Com ele, `completar` grava o exemplo, os
@@ -81,11 +81,18 @@ VERSAO_CORRETA = "versão correta do responsável"
 # Brief 054: as trocas da propagação que não passam pela IA. A decisão do trecho antigo
 # passa para o novo, como na fórmula do endereçamento.
 SEM_IA = frozenset(
-    {"enderecamento", "texto_igual", "troca_de_forma", "resposta", "desfazer", "refazer"}
+    {
+        "enderecamento",
+        "texto_igual",
+        "troca_de_forma",
+        "resposta",
+        "desfazer",
+        "refazer",
+        "subtitulo",  # brief 058
+    }
 )
 TENTATIVAS = 2  # t1 e, fora do formato, o t2 igual (ARQUITETURA 5.12.8), em toda tarefa
 PEDIDOS_AO_AGENTE = 2  # brief 036, seção 3: o segundo leva o motivo da recusa do programa
-ENVIOS_POR_TRECHO = PEDIDOS_AO_AGENTE * TENTATIVAS + TENTATIVAS  # e a conferência
 
 
 # ---------------------------------------------------------------------------
@@ -493,6 +500,57 @@ def trocar_sem_ia(
     return feita
 
 
+def _subtitulo(texto: str) -> str:
+    """A linha "### …" com que o trecho começa, ou vazio."""
+    primeira = next((li.strip() for li in texto.split("\n") if li.strip()), "")
+    return primeira if primeira.startswith("### ") else ""
+
+
+def _que_perdeu(arquivos: Arquivos, rodada: str, caso: str, trecho: str) -> OrigemVersao | None:
+    """A versão correta de onde o trecho atual veio, pela cadeia das trocas."""
+    for o in reversed(origens_da_peticao(arquivos, rodada, caso)):
+        if o.trecho_novo == trecho:
+            if o.origem == "versao_correta":
+                return o
+            trecho = o.trecho_antigo
+    return None
+
+
+def subtitulo_a_repor(arquivos: Arquivos, rodada: str, caso: str, trecho: str, texto: str) -> str:
+    """Brief 058, seção 6: o subtítulo que o texto antigo tinha e a versão correta perdeu;
+    vazio se não falta. `texto`: o do trecho atual."""
+    origem = _que_perdeu(arquivos, rodada, caso, trecho)
+    antigo = _subtitulo(origem.texto_antigo) if origem is not None else ""
+    ja = any(li.strip().startswith("###") for li in texto.split("\n"))
+    return "" if ja else antigo
+
+
+def repor_subtitulo(rodada: str, caso: str, trecho: str, servicos: Servicos) -> OrigemVersao:
+    """Uma versão nova da mesma correção, com o subtítulo; sem IA e sem propagar."""
+    arquivos = servicos.arquivos
+    _, lista = blocos_atuais(arquivos, rodada, caso, elementos.Banco(arquivos))
+    bloco = next((b for b in lista if b.trecho == trecho), None)
+    falta = subtitulo_a_repor(arquivos, rodada, caso, trecho, bloco.texto) if bloco else ""
+    origem = _que_perdeu(arquivos, rodada, caso, trecho)
+    if bloco is None or origem is None or not falta:
+        raise revisao_trechos.ErroRevisao("o subtítulo deste trecho já foi reposto; abra de novo")
+    texto = f"{falta}\n\n{bloco.texto.strip(chr(10))}"
+    justificativa = "o subtítulo que a versão correta tinha perdido, a pedido do responsável"
+    return trocar_sem_ia(
+        rodada, caso, trecho, texto, servicos, "subtitulo", origem.causa, justificativa
+    )
+
+
+def subtitulos_repostos(arquivos: Arquivos) -> dict[str, str]:
+    """O id da versão correta → o texto dela com o subtítulo reposto."""
+    por_id = {o.trecho_novo: o for o in todas_as_origens(arquivos) if o.origem == "versao_correta"}
+    return {
+        o.causa: f"{_subtitulo(o.texto_novo)}\n\n{por_id[o.causa].texto_novo}"
+        for o in todas_as_origens(arquivos)
+        if o.origem == "subtitulo" and o.causa in por_id
+    }
+
+
 def _quem_escreveu(banco: elementos.Banco, trecho: str | None) -> OrigemExemplo:
     """O texto que volta continua sendo de quem o escreveu; o da troca, do responsável."""
     exemplo = banco.exemplo(trecho) if trecho is not None else None
@@ -791,6 +849,23 @@ def _conteudo(
     return "\n".join(linhas)
 
 
+def partes_do_pedido(
+    origem: Origem, alvo: Alvo, servicos: Servicos, normas: Sequence[str]
+) -> dict[str, str]:
+    """O pedido de reescrita de um trecho da petição-modelo. `normas` (brief 056): a seção
+    com as que o trecho novo pode citar."""
+    arquivos = servicos.arquivos
+    rodada, ficha = alvo.rodada, alvo.ficha
+    versao, lista = blocos_atuais(arquivos, rodada, ficha.id, elementos.Banco(arquivos))
+    da_peticao = revisao_trechos.variantes_da_peticao(lista)
+    return {
+        "instrucoes": arquivos.ler_texto(INSTRUCAO),
+        "estrutura": _estrutura(origem, ficha, servicos, da_peticao),
+        "ficha": _caso(arquivos, ficha.id).model_dump_json(indent=2),
+        "conteudo": _conteudo(origem, alvo, versao.marcada, servicos, normas),
+    }
+
+
 def _cabeca(origem: Origem, arquivos: Arquivos) -> list[str]:
     """A correção e a versão correta: a parte do pedido igual para todos os trechos."""
     linhas = [
@@ -857,20 +932,16 @@ class Estimador:
         self.servicos = servicos
         self._instrucao = len(servicos.arquivos.ler_texto(INSTRUCAO))
         self._estruturas: dict[tuple[str, str, str], int] = {}
-        # petição → (caracteres da petição e da ficha, custo de uma conferência dela)
-        self._peticoes: dict[tuple[str, str], tuple[int, int]] = {}
+        self._peticoes: dict[tuple[str, str], int] = {}
 
-    def _da_peticao(self, alvo: Alvo) -> tuple[int, int]:
+    def _da_peticao(self, alvo: Alvo) -> int:
+        """Os caracteres da petição e da ficha."""
         chave = (alvo.rodada, alvo.ficha.id)
         if chave not in self._peticoes:
             arquivos = self.servicos.arquivos
             marcada = versao_atual(arquivos, *chave).marcada
             caso = _caso(arquivos, alvo.ficha.id)
-            caracteres = len(marcada) + len(caso.model_dump_json(indent=2))
-            conferir = base.custo_de_conferir(
-                caso, para_conferir(marcada, alvo.ficha), self.servicos
-            )
-            self._peticoes[chave] = (caracteres, conferir)
+            self._peticoes[chave] = len(marcada) + len(caso.model_dump_json(indent=2))
         return self._peticoes[chave]
 
     def _estrutura(self, origem: Origem, alvo: Alvo) -> int:
@@ -891,16 +962,15 @@ class Estimador:
         cabeca += len("\n".join(normas))
         total = 0
         for alvo in alvos:
-            peticao, conferir = self._da_peticao(alvo)
             caracteres = (
                 self._instrucao
                 + cabeca
                 + self._estrutura(origem, alvo)
-                + peticao
-                + len(alvo.bloco.texto)
+                + self._da_peticao(alvo)
+                + 3 * len(alvo.bloco.texto)  # com o texto recusado, no segundo pedido
             )
             olhar = _custo_de(self.servicos, TAREFA, caracteres, RespostaAtualizacao)
-            total += PEDIDOS_AO_AGENTE * TENTATIVAS * olhar + TENTATIVAS * conferir
+            total += PEDIDOS_AO_AGENTE * TENTATIVAS * olhar
         return total
 
 
@@ -1071,83 +1141,3 @@ def gravar_no_modelo(
     return registrar_olhado(
         origem.id, alvo, "atualizado", justificativa, "", numero, servicos, andamento
     )
-
-
-def _um_trecho(
-    origem: Origem,
-    alvo: Alvo,
-    servicos: Servicos,
-    contextos: dict[str, object],
-    andamento: Andamento,
-    normas: Sequence[str] = (),
-    achar: Callable[[str], list[str]] = lambda texto: [],
-) -> tuple[AtualizacaoTrecho | None, str]:
-    """O caso que o responsável mandou para a API (brief 057): a linha gravada, ou None e o
-    motivo da falha; aí nada muda, e o caso continua entre os difíceis. `normas` (brief 056):
-    a seção do pedido com as normas que o trecho novo pode citar. `achar`: o que mais o
-    programa exige do trecho novo."""
-    arquivos = servicos.arquivos
-    api = servicos.api_claude
-    if api is None:
-        raise revisao_trechos.ErroRevisao(
-            "há trechos para o agente olhar e falta a chave da API (variável ANTHROPIC_API_KEY)"
-        )
-    banco = elementos.Banco(arquivos)
-    rodada, ficha = alvo.rodada, alvo.ficha
-
-    versao, lista = blocos_atuais(arquivos, rodada, ficha.id, banco)
-    caso = _caso(arquivos, ficha.id)
-    # Brief 041: o trecho entra no nome dos pedidos; se o responsável o trocar antes da
-    # retomada, a resposta dada sobre o texto antigo não é usada no novo.
-    peca = f"{rodada}_{ficha.id}_{origem.id}_p{alvo.bloco.parte}_{alvo.bloco.trecho}"
-    partes = {
-        "instrucoes": arquivos.ler_texto(INSTRUCAO),
-        "estrutura": _estrutura(
-            origem, ficha, servicos, revisao_trechos.variantes_da_peticao(lista)
-        ),
-        "ficha": caso.model_dump_json(indent=2),
-        "conteudo": _conteudo(origem, alvo, versao.marcada, servicos, normas),
-    }
-    motivo = ""
-    for pedido_n in range(1, PEDIDOS_AO_AGENTE + 1):
-        if motivo:
-            partes["motivo"] = motivo
-        caminho = api.gravar_pedido(rodada, peca, pedido_n, TAREFA, partes, RespostaAtualizacao)
-        resposta, porque = _pedir(api, arquivos, caminho)
-        if resposta is None:
-            return None, porque
-        if resposta.decisao == "mantem":
-            dita = resposta.justificativa
-            return registrar_olhado(
-                origem.id, alvo, "mantido", dita, "", None, servicos, andamento
-            ), ""
-        trocada = trocar_no_modelo(origem, alvo, resposta.trecho_novo, servicos)
-        novas = [*trocada.achados, *achar(resposta.trecho_novo)]
-        if not novas:
-            break
-        motivo = "O programa achou no trecho novo:\n" + "\n".join(f"- {n}" for n in novas)
-        if pedido_n == PEDIDOS_AO_AGENTE:
-            return None, motivo
-    else:  # pragma: no cover - o laço sempre sai por return ou break
-        raise AssertionError("inalcançável")
-    ctx = contextos.get(rodada)
-    if ctx is None:
-        ctx = base.contexto(rodada, servicos)
-        contextos[rodada] = ctx
-    assert trocada.programa is not None  # sem achados, a estrutura é a mesma
-    try:
-        conferida = base.conferir_peticao(
-            ctx,  # type: ignore[arg-type]
-            caso,
-            peca,
-            pedido_n,
-            para_conferir(trocada.nova, ficha),
-            trocada.programa,
-            revisao_trechos.variantes_da_peticao(lista),
-        )
-    except base.Parada as parada:
-        raise revisao_trechos.Parada(parada.situacao) from None
-    if not conferida.aprovada:
-        return None, conferida.motivo.strip()
-    feita = gravar_no_modelo(origem, alvo, trocada, resposta.justificativa, servicos, andamento)
-    return feita, ""

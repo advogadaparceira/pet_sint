@@ -6,6 +6,7 @@ Um advogado revisor corrigiu um trecho de uma petição. Um trecho de outra peti
 - Mantenha as linhas de título (as que começam com #), os campos entre colchetes, os nomes, as datas, os valores e os fatos do trecho.
 - A versão correta, se houver, é exemplo: adapte-a a este caso; não traga fatos da outra petição.
 - É proibido inventar norma. Só cite lei, artigo, súmula, tema ou julgado que esteja na correção ou na lista recebida, escrito como está ali. Se nenhuma norma da lista serve, não cite nenhuma.
+- Escolher uma lei não é sua tarefa. Se a correção só se cumpre escolhendo uma norma que ela não diz qual é, devolva o trecho igual, sem mudar nada.
 
 Responda no formato pedido: justificativa (uma frase, o que mudou e por quê) e trecho_novo (o trecho inteiro, já reescrito).
 

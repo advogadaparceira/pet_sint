@@ -32,7 +32,6 @@ from fabrica.comum.formatos import Conferencia, ExemploElemento, RespostasCartao
 from fabrica.conferencia import regras
 from fabrica.interface import servidor
 from testes import test_atualizacao
-from testes.apoio_local import NAO_COMBINA
 from testes.test_base import Ambiente, texto
 from testes.test_integracao import (
     EMB,
@@ -383,8 +382,8 @@ def test_motivo_vira_correcao_e_atualiza_as_peticoes_modelo(amb: Ambiente) -> No
     exposicao = next(t for t in trechos(pagina, "e01", alvo) if t["codigo"] == "K27")
     decidir(amb, alvo, exposicao["trecho"], "reprovo", MOTIVO)
     amb.api.classificacoes.append(texto(_classificacao(texto="Diga quando o aviso voltou.")))
-    # A LLM local lê; o responsável manda para a API o que ela não decidiu (brief 057).
-    amb.local.sempre = NAO_COMBINA
+    # A leitura não bastou; o responsável manda o caso para a API (briefs 057 e 058).
+    amb.api.sempre = "precisa_da_peticao"
     enviados = len(amb.api.enviados)
     status, estimativa = pagina.post("/api/estimar", {"rodada": "e01"})
     assert status == 200 and (estimativa["decisoes"], estimativa["classificacoes"]) == (1, 1)

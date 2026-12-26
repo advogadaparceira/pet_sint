@@ -101,6 +101,11 @@ modelo = "opus"   # brief 054, seção 4: igual a atualizar_trecho
 esforco = "medium"   # brief 054, seção 4
 teto_saida_tokens = 8000   # brief 054, seção 4
 
+[tarefas.conferir_trocas]
+modelo = "opus"   # brief 058, seção 3: igual a confirmar_troca
+esforco = "medium"   # brief 058, seção 3
+teto_saida_tokens = 8000   # brief 058, seção 3
+
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
 esperas_novas_tentativas_segundos = [30, 120, 480]   # §7.1: 30 s, 2 min, 8 min
@@ -217,6 +222,9 @@ peticoes_por_confirmacao = 3             # brief 055, seção 2: petições inte
 fracao_maxima_removida = 0.30            # brief 057, seção 2: mais que isto de palavras a menos é caso difícil
 fracao_minima_de_acerto = 0.90           # brief 057, seção 6: abaixo disto, a LLM local ainda não serve
 teto_saida_local_tokens = 4096           # brief 057: a saída de cada pedido à LLM local na propagação
+trocas_por_conferencia = 10              # brief 058, seção 3: trocas por pedido de conferência
+fracao_maxima_recusada = 0.20            # brief 058, seção 4: acima disto, a LLM local não serve para a correção
+escritos_para_avisar = 10                # brief 058, seção 4: com menos trechos escritos, não há aviso
 
 [base]                                   # brief 043, A23: números que estavam no código
 versoes = 2                              # brief 032, decisão 3: refeita uma vez

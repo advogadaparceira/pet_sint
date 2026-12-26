@@ -165,7 +165,7 @@ class Cancelada(Exception):
 
 class Parada(Exception):
     """A classificação pausou (API), o gasto cortou ou a LLM local não está livre (brief
-    057): o comando para, retomável. `faltam`: os trechos que a LLM local ainda não leu."""
+    057): o comando para, retomável. `faltam`: os trechos que ainda não foram tratados."""
 
     def __init__(self, situacao: str, faltam: int = 0) -> None:
         super().__init__(situacao)
@@ -174,8 +174,9 @@ class Parada(Exception):
 
     @property
     def frase(self) -> str:
-        """Brief 057, seção 3: o que a página diz; vazia nas paradas que não são da local."""
-        inicio = FRASES_DA_LOCAL.get(self.situacao, "")
+        """Brief 057, seção 3: o que a página diz nas paradas que o botão Continuar resolve;
+        vazia nas outras."""
+        inicio = FRASES_DE_CONTINUAR.get(self.situacao, "")
         if not inicio:
             return ""
         faltam = "Falta 1 trecho. " if self.faltam == 1 else f"Faltam {self.faltam} trechos. "
@@ -183,7 +184,9 @@ class Parada(Exception):
         return f"{inicio} {faltam if self.faltam else ''}Clique em Continuar{depois}."
 
 
-FRASES_DA_LOCAL = {
+FRASES_DE_CONTINUAR = {
+    "sem_api": "A API não respondeu; pode ser falta de crédito ou da chave. O que não depende "
+    "dela já foi feito, e o que ela já fez está guardado.",  # brief 058
     "local_ocupada": "A LLM local está ocupada com outro projeto.",
     "local_falhou": "A LLM local não respondeu.",
     "interrompida": "O trabalho parou antes do fim.",
@@ -1396,6 +1399,10 @@ class ResultadoRevisao:
     no_banco: list[NoBanco] = field(default_factory=list)  # brief 054
     fora: list[str] = field(default_factory=list)  # brief 054: petições fora do alcance
     normas: list[str] = field(default_factory=list)  # brief 056: as que entraram e saíram
+    # Brief 058: o que a LLM local escreveu, com o que a API aceitou; e os problemas antigos
+    # que a API viu fora dos trechos trocados.
+    da_local: list[propagacao.DaLocal] = field(default_factory=list)
+    vistos: list[str] = field(default_factory=list)
     custo_milionesimos: int = 0  # brief 036: o gasto desta aplicação
     arquivo: Path | None = None
 
@@ -1413,6 +1420,7 @@ class ResultadoRevisao:
                 self.exemplos_retirados,
                 self.no_banco,
                 self.normas,
+                self.vistos,
             )
         )
 
@@ -1934,10 +1942,8 @@ class Estimativa:
     alcances: tuple[propagacao.Alcance, ...] = ()  # brief 054
     interrompida: bool = False  # brief 054: a aplicação anterior parou antes do fim
     fora: tuple[str, ...] = ()  # brief 054: o que do banco ficou de fora, com o motivo
-    # Brief 057: as regras que a LLM local leu no lugar da API, para o senhor conferir, e o
-    # aviso da última medição dela.
+    # Brief 057: as regras que a LLM local leu no lugar da API, para o senhor conferir.
     lidas_pela_local: tuple[str, ...] = ()
-    aviso_da_local: str = ""
 
     @property
     def dolares(self) -> float:
@@ -2144,9 +2150,6 @@ def estimar_lista(
         interrompida=interrompida,
         fora=(*do_banco.avisos, *(f"{id_}: {motivo}" for id_, motivo in do_banco.fora)),
         lidas_pela_local=tuple(da_local),
-        aviso_da_local=(
-            propagacao.aviso_da_medicao(servicos) if any(x.trechos for x in alcances) else ""
-        ),
     )
 
 
@@ -2173,7 +2176,9 @@ def _aplicacao_aberta(rodada: str, arquivos: Arquivos) -> AplicacaoRevisao | Non
     return da_rodada[-1] if da_rodada and da_rodada[-1].situacao == "iniciada" else None
 
 
-def _marcas(rodada: str, situacao: str, servicos: Servicos) -> AplicacaoRevisao:
+def _marcas(
+    rodada: str, situacao: str, servicos: Servicos, estimativa: Estimativa | None = None
+) -> AplicacaoRevisao:
     arquivos = servicos.arquivos
     return AplicacaoRevisao.model_validate(
         {
@@ -2184,7 +2189,22 @@ def _marcas(rodada: str, situacao: str, servicos: Servicos) -> AplicacaoRevisao:
             "atualizacoes": len(arquivos.ler_linhas(atualizacao.ATUALIZACOES, AtualizacaoTrecho)),
             "gasto_milionesimos": servicos.gasto.total_gasto(),
             "quando": servicos.relogio(),
+            "confirmado_milionesimos": (
+                estimativa.custo_milionesimos if estimativa is not None else None
+            ),
         }
+    )
+
+
+def cabe_continuar(rodada: str, estimativa: Estimativa, servicos: Servicos) -> bool:
+    """Brief 058: o que falta, com o já gasto, não passa do que o responsável confirmou."""
+    inicio = _aplicacao_aberta(rodada, servicos.arquivos)
+    if inicio is None:
+        return False
+    gasto = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
+    confirmado = inicio.confirmado_milionesimos or 0
+    return not estimativa.custo_milionesimos or (
+        gasto + estimativa.custo_milionesimos <= confirmado
     )
 
 
@@ -2198,8 +2218,8 @@ def aplicar(
     """Aplica as decisões novas dos formulários da rodada (briefs 035 e 036).
 
     Antes de gastar, `confirmar` recebe a estimativa; sem confirmação, nada é aplicado
-    (`Cancelada`). Depois das decisões, o programa e a LLM local atualizam as petições
-    parecidas; nenhum trecho delas vai para a API (brief 057).
+    (`Cancelada`). Depois das decisões, as petições parecidas: a API lê os trechos, a LLM
+    local escreve e a API confere (brief 058).
     """
     _rodada(rodada)
     arquivos = servicos.arquivos
@@ -2219,7 +2239,7 @@ def aplicar(
     inicio = _aplicacao_aberta(rodada, arquivos)
     com_marca = inicio is not None or bool(novas) or estimativa.retomar
     if inicio is None:
-        inicio = _marcas(rodada, "iniciada", servicos)
+        inicio = _marcas(rodada, "iniciada", servicos, estimativa)
         if com_marca:
             arquivos.acrescentar_linha(APLICACOES, inicio)
     avisos = [*acertos, *novidades.avisos]
@@ -2411,6 +2431,8 @@ def _resultado_desde(inicio: AplicacaoRevisao, servicos: Servicos) -> ResultadoR
     r.atualizacoes = linhas[inicio.atualizacoes :]
     r.no_banco = no_banco_desde(inicio.quando, arquivos)
     r.normas = propagacao.normas_desde(inicio.quando, arquivos)
+    r.da_local = propagacao.da_local_desde(inicio.quando, servicos)
+    r.vistos = propagacao.vistos_desde(inicio.quando, arquivos)
     r.custo_milionesimos = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
     return r
 
@@ -2543,7 +2565,7 @@ def _secoes_036(r: ResultadoRevisao, da_fabrica: bool) -> list[str]:
     nomes = {
         "texto_igual": "texto igual, sem IA",
         "troca_de_forma": "troca de forma, sem IA",
-        "conteudo": "conteúdo, pela LLM local ou pela API",
+        "conteudo": "conteúdo, conferido pela API",
         "mantido": "mantidas",
         "duvida": "casos difíceis",
     }
@@ -2553,6 +2575,12 @@ def _secoes_036(r: ResultadoRevisao, da_fabrica: bool) -> list[str]:
             contas = "; ".join(f"{nomes.get(k, k)}: {n}" for k, n in sorted(x.contas.items()))
             linhas.append(f"- {x.causa} — {contas}")
         linhas += [f"- fora do alcance — {motivo}" for motivo in r.fora]
+    if frase := propagacao.frase_da_local(r.da_local):  # brief 058
+        linhas += ["", "## O que a LLM local escreveu", "", f"- {frase}"]
+    if r.vistos:
+        linhas += ["", "## Vistos em outros trechos", ""]
+        linhas += ["Problemas que já estavam na petição, fora do trecho trocado. Nada mudou."]
+        linhas += ["", *(f"- {x}" for x in r.vistos)]
     linhas += [
         "",
         "## Custo desta aplicação",

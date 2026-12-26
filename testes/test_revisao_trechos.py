@@ -23,7 +23,6 @@ from fabrica.comum.formatos import (
     PeticaoRefeita,
     ResultadoProgramaBase,
 )
-from testes.apoio_local import NAO_COMBINA
 from testes.test_api_claude import erro_rede
 from testes.test_base import (
     CLASSIFICACAO_PADRAO,
@@ -43,6 +42,7 @@ from testes.test_base import (
     sem_marcas,
     texto,
     triagem,
+    trocas_conferidas,
 )
 from testes.test_elementos import _catalogo, _evento, _exemplo, _mapa
 
@@ -437,8 +437,8 @@ def test_reconferencia_marca_a_refazer_e_retira_exemplos(amb: Ambiente) -> None:
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     enviados = len(amb.api.enviados)
     assert _aplicar(amb) == 0
-    # Só a classificação: quem olha o trecho violado de B03 é a LLM local (mantém).
-    assert len(amb.api.enviados) == enviados + 1
+    # A classificação e a leitura do trecho violado de B03, que a API mantém (brief 058).
+    assert len(amb.api.enviados) == enviados + 2
     lista = amb.arquivos.ler_linhas(revisao_trechos.LISTA_A_REFAZER, PeticaoARefazer)
     assert [(p.rodada, p.caso, p.correcoes) for p in lista] == [
         (RODADA, "B01", ["K0001"]),
@@ -770,7 +770,8 @@ def test_resultado_da_retomada_traz_o_que_ja_foi_aplicado(amb: Ambiente) -> None
     gasto = amb.servicos.gasto.total_gasto() - sum(
         c.custo_milionesimos
         for c in amb.servicos.registro.chamadas()
-        if c.tarefa in ("base_redacao", "base_conferencia")
+        # A leitura das correções é o passo antes da confirmação (brief 054).
+        if c.tarefa in ("base_redacao", "base_conferencia", "classificar_correcao")
     )
     assert f"- US$ {gasto / revisao_trechos.MILIONESIMOS_POR_DOLAR:.2f}" in resultado
 
@@ -999,24 +1000,23 @@ def test_envios_ficam_ate_o_numero_estimado(amb: Ambiente, alcance: str) -> None
     ruim = texto({"decisao": "atualiza", "trecho_novo": "CPF 123.456.789-09", "justificativa": "x"})
     boa = texto({"decisao": "atualiza", "trecho_novo": "10, 20 e 30.", "justificativa": "x"})
     amb.api.atualizacoes += [malformada(), ruim, malformada(), boa] * 30
-    amb.api.conferencias += [malformada(), _conferencia_com({})] * 30
+    amb.api.trocas += [malformada(), trocas_conferidas("nao_serve")] * 30
     amb.api.triagens += [malformada(), triagem()] * 5
-    amb.local.sempre = NAO_COMBINA
+    amb.local.reescritas = ["11, 21 e 31."]
     enviados = len(amb.api.enviados)
     assert revisao_trechos.estimar(RODADA, amb.servicos).chamadas == 2
     revisao_trechos.classificar_rodada(RODADA, amb.servicos)  # brief 054
     assert len(amb.api.enviados) == enviados + 2
     estimativa = revisao_trechos.estimar(RODADA, amb.servicos)
-    assert (estimativa.chamadas, estimativa.custo_milionesimos) == (0, 0)  # brief 057
+    # Brief 058: ler e conferir, com um reenvio cada, sem passar do que foi mostrado.
+    antes = amb.servicos.gasto.total_gasto()
     revisao_trechos.aplicar(RODADA, amb.servicos)
-    assert len(amb.api.enviados) == enviados + 2
-    # A API só entra pelo clique nos casos difíceis, e o gasto não passa do máximo mostrado.
+    # O programa barra o texto da LLM local, que tira quase tudo: não há o que conferir.
+    assert len(amb.api.enviados) == enviados + 2 + 2 <= enviados + 2 + estimativa.chamadas
+    assert 0 < amb.servicos.gasto.total_gasto() - antes <= estimativa.custo_milionesimos
+    # Escrever pela API só com o clique, e o gasto também não passa do máximo mostrado.
+    antes = amb.servicos.gasto.total_gasto()
     ids = [d.id for d in propagacao.duvidas(amb.servicos)]
     maximo = propagacao.estimar_envio(ids, amb.servicos).maximo
     propagacao.mandar(ids, amb.servicos)
-    gasto = sum(
-        c.custo_milionesimos
-        for c in amb.servicos.registro.chamadas()
-        if c.tarefa in ("triar_trechos", "atualizar_trecho", "confirmar_troca")
-    )
-    assert 0 < gasto <= maximo
+    assert 0 < amb.servicos.gasto.total_gasto() - antes <= maximo

@@ -300,13 +300,13 @@ def malformada() -> Resposta:
     return lambda argumentos: mensagem("isto não é JSON")
 
 
-def triagem(*respostas: str) -> Resposta:
-    """Brief 054: uma resposta por trecho enviado, na ordem; sem mais nenhuma, `muda`."""
+def triagem(*respostas: str, sempre: str = "muda") -> Resposta:
+    """Brief 054: uma resposta por trecho enviado, na ordem; sem mais nenhuma, `sempre`."""
 
     def responder(argumentos: dict[str, Any]) -> anthropic.types.Message:
         [enviado] = [t for t in textos_do_envio(argumentos) if "\n## Trechos\n" in t]
         quantos = len(re.findall(r"^### Trecho \d+$", enviado, re.MULTILINE))
-        lista = [*respostas, *["muda"] * quantos][:quantos]
+        lista = [*respostas, *[sempre] * quantos][:quantos]
         itens = [
             {"numero": n, "resposta": r, "porque": "por causa da correção"}
             for n, r in enumerate(lista, start=1)
@@ -314,6 +314,32 @@ def triagem(*respostas: str) -> Resposta:
         return texto({"triagem": itens})(argumentos)
 
     return responder
+
+
+def trocas_conferidas(*respostas: str, visto: str = "") -> Resposta:
+    """Brief 058: uma resposta por troca enviada, na ordem; sem mais nenhuma, `serve`."""
+
+    def responder(argumentos: dict[str, Any]) -> anthropic.types.Message:
+        quantas = len(trocas_do_pedido(argumentos))
+        lista = [*respostas, *["serve"] * quantas][:quantas]
+        itens = [
+            {
+                "numero": n,
+                "porque": "O rito desta petição é outro.",
+                "resposta": r,
+                "visto_em_outro_trecho": visto,
+            }
+            for n, r in enumerate(lista, start=1)
+        ]
+        return texto({"trocas_conferidas": itens})(argumentos)
+
+    return responder
+
+
+def trocas_do_pedido(argumentos: dict[str, Any]) -> list[str]:
+    """O que o pedido de conferência leva de cada troca (brief 058)."""
+    [enviado] = [t for t in textos_do_envio(argumentos) if "\n## Troca 1\n" in t]
+    return re.split(r"^## Troca \d+$", enviado, flags=re.MULTILINE)[1:]
 
 
 class ApiDeTeste(ComFluxo):
@@ -328,7 +354,8 @@ class ApiDeTeste(ComFluxo):
         self.variantes: list[Resposta] = []  # brief 038: classificação de variante
         self.propostas: list[Resposta] = []  # brief 038: proposta de variantes
         self.triagens: list[Resposta] = []  # brief 054
-        self.confirmacoes: list[Resposta] = []  # brief 054
+        self.sempre = "mantem"  # brief 058: o que ela lê, sem triagem na fila
+        self.trocas: list[Resposta] = []  # brief 058: a conferência em grupo
         self.enviados: list[dict[str, Any]] = []
         self.messages = self
 
@@ -344,9 +371,9 @@ class ApiDeTeste(ComFluxo):
         elif "sugestoes_de_elemento" in propriedades:
             fila, padrao = self.sugestoes, sugestao_padrao()
         elif "triagem" in propriedades:
-            fila, padrao = self.triagens, triagem()
-        elif "confirmacao" in propriedades:
-            fila, padrao = self.confirmacoes, texto({"confirmacao": "serve", "porque": "serve"})
+            fila, padrao = self.triagens, triagem(sempre=self.sempre)
+        elif "trocas_conferidas" in propriedades:
+            fila, padrao = self.trocas, trocas_conferidas()
         elif "variantes" in propriedades:
             fila, padrao = self.propostas, proposta_de_variantes_padrao()
         elif "variante" in propriedades:
@@ -380,6 +407,7 @@ class Ambiente:
             apoio_config.trocar_numero(self.raiz / "config", chave, valor)
         self.api = ApiDeTeste()
         self.local, self.porteiro = LocalDeTeste(), Porteiro()  # brief 057
+        self.local.api = self.api
         relogio = Relogio()
         arquivos = Arquivos(self.raiz, relogio=relogio)
         lida = config.carregar(arquivos)

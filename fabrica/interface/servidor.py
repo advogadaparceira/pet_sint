@@ -404,6 +404,11 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "erro": t.erro,
                 "atualizado": revisao_trechos.ATUALIZADO in t.titulo,
                 "troca": troca,
+                "subtitulo_a_repor": (  # brief 058
+                    atualizacao.subtitulo_a_repor(arquivos, rodada, caso, t.trecho, t.texto)
+                    if ficha is not None and not revisao_fabrica.da_fabrica(rodada)
+                    else ""
+                ),
                 "a_revisar": {"origem": p.origem, "motivo": p.motivo} if p else None,
                 "pendente": situacao.pendente,
                 "rotulo": situacao.rotulo,
@@ -720,7 +725,6 @@ def _guardar_estimativa(
             estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100
         ),
         "lidas_pela_local": list(e.lidas_pela_local),  # brief 057
-        "aviso_da_local": e.aviso_da_local,
     }
 
 
@@ -731,7 +735,11 @@ def _do_alcance(a: propagacao.Alcance) -> dict[str, Any]:
         "iguais": a.iguais,
         "formas": a.formas,
         "ler": a.ler,
-        "trechos": a.trechos,  # brief 057: os que a LLM local lê, sem custo
+        "trechos": a.trechos,  # brief 057: os que têm esses textos
+        # Brief 058: os pedidos à API, e se a escrita espera o clique do responsável.
+        "leituras": a.leituras,
+        "conferencias": a.conferencias,
+        "escolhe_norma": a.escolhe_norma,
         "reescrever": a.reescrever,
         "prontas": a.prontas,  # brief 055
         "desfeitas": a.desfeitas,
@@ -758,7 +766,32 @@ def _post_estimar_levar(estado: _Estado, _: dict[str, Any]) -> dict[str, Any]:
     return _guardar_estimativa(estado, LEVAR, e, _assinatura_de_levar(estado))
 
 
-def _resumo(r: revisao_trechos.ResultadoRevisao, dificeis: int) -> dict[str, Any]:
+def _da_local(lista: list[propagacao.DaLocal], servicos: Servicos) -> dict[str, Any]:
+    """Brief 058, seção 4: quanto do que ela escreveu a API aceitou."""
+    por_causa = {x.causa: x for x in lista}
+    return {
+        "frase": propagacao.frase_da_local(lista),
+        "avisos": [
+            {"frase": frase, "casos": propagacao.casos_recusados(por_causa[causa], servicos)}
+            for causa, frase in propagacao.avisos_da_local(lista, servicos)
+        ],
+    }
+
+
+def _do_envio(envio: propagacao.Envio | None, servicos: Servicos) -> dict[str, Any]:
+    """Quantos casos e o custo de mandá-los para a API."""
+    provavel = envio.provavel if envio is not None else 0
+    limite = servicos.config.geral.acervo.limite_por_aplicacao_centavos
+    return {
+        "casos": envio.casos if envio is not None else 0,
+        "trechos": envio.trechos if envio is not None else 0,
+        "provavel_dolares": propagacao.em_dolares(provavel) if provavel is not None else None,
+        "maximo_dolares": propagacao.em_dolares(envio.maximo if envio is not None else 0),
+        "limite_dolares": limite / 100,
+    }
+
+
+def _resumo(r: revisao_trechos.ResultadoRevisao, servicos: Servicos) -> dict[str, Any]:
     feitas = r.atualizacoes
     return {
         "aprovados": len(r.aprovados),
@@ -773,7 +806,10 @@ def _resumo(r: revisao_trechos.ResultadoRevisao, dificeis: int) -> dict[str, Any
         "olhados": len(feitas),
         "atualizados": sum(a.situacao == "atualizado" for a in feitas),
         "mantidos": sum(a.situacao == "mantido" for a in feitas),
-        "dificeis": dificeis,  # brief 057
+        "dificeis": len(propagacao.duvidas(servicos)),  # brief 057
+        "custo_dos_casos": _do_envio(propagacao.custo_dos_casos(servicos), servicos),  # brief 058
+        "da_local": _da_local(r.da_local, servicos),
+        "vistos": list(r.vistos),
         "a_refazer": len(r.a_refazer),
         "dolares": round(r.custo_milionesimos / revisao_trechos.MILIONESIMOS_POR_DOLAR, 2),
         "arquivo": str(r.arquivo) if r.arquivo else None,
@@ -829,6 +865,8 @@ def _em_segundo_plano(
         except revisao_trechos.Parada as parada:
             erro = _da_parada(estado, parada)
             continuar = rodada if parada.frase else ""
+        except revisao_trechos.ErroRevisao as falha:  # a frase é para o responsável
+            erro = str(falha)
         except Exception as falha:  # a página mostra a falha em vez de travar
             erro = f"{type(falha).__name__}: {falha}"
         with estado.trava:
@@ -883,14 +921,15 @@ def _aplicar(estado: _Estado, rodada: str) -> dict[str, Any]:
     def aplicar(anotar: Callable[[str], None]) -> dict[str, Any]:
         servicos = estado.servicos
         feito = modulo(rodada, servicos, avisar=anotar, controle=estado.controle)
-        return _resumo(feito, len(propagacao.duvidas(servicos)))
+        return _resumo(feito, servicos)
 
     return _em_segundo_plano(estado, aplicar, rodada)
 
 
 def _post_continuar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
-    """Brief 057, seção 3: o resto da aplicação que parou. Só o que não custa nada e não
-    traz decisão nova; senão, o caminho é "Aplicar revisão", que mostra tudo antes."""
+    """Brief 057, seção 3: o resto da aplicação que parou, sem decisão nova. Brief 058: e só
+    se couber no custo que o responsável já confirmou; senão, o caminho é "Aplicar revisão",
+    que mostra tudo antes."""
     rodada = _validar_rodada(_texto(corpo, "rodada"))
     try:
         e, _ = _das_novidades(estado, rodada)
@@ -898,8 +937,13 @@ def _post_continuar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         raise ErroPedido(str(erro)) from None
     if not e.interrompida:
         raise ErroPedido("não há trabalho parado nesta rodada")
-    if e.decisoes or e.classificacoes or e.custo_milionesimos:
+    if e.decisoes or e.classificacoes:
         raise ErroPedido("há decisão nova: clique em Aplicar revisão, que continua o trabalho")
+    if not revisao_trechos.cabe_continuar(rodada, e, estado.servicos):
+        raise ErroPedido(
+            "o que falta passa do custo confirmado: clique em Aplicar revisão, que mostra o "
+            "custo e continua o trabalho"
+        )
     return _aplicar(estado, rodada)
 
 
@@ -1031,15 +1075,26 @@ def _post_estimar_casos(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any
     codigo = secrets.token_hex(8)
     with estado.trava:
         estado.estimada = _Estimada(codigo, CASOS, repr(ids))
-    provavel = envio.provavel
-    return {
-        "codigo": codigo,
-        "casos": envio.casos,
-        "trechos": envio.trechos,
-        "provavel_dolares": propagacao.em_dolares(provavel) if provavel is not None else None,
-        "maximo_dolares": propagacao.em_dolares(envio.maximo),
-        "limite_dolares": (estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100),
-    }
+    return {"codigo": codigo, **_do_envio(envio, estado.servicos)}
+
+
+def _api_custo_dos_casos(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    """Brief 058, seção 2: o número e o custo de resolver todos os casos difíceis."""
+    return _do_envio(propagacao.custo_dos_casos(estado.servicos), estado.servicos)
+
+
+def _post_subtitulo(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Brief 058, seção 6: "Repor o subtítulo". Sem IA; não classifica e não propaga."""
+    rodada, caso = _validar_rodada_de_modelos(_texto(corpo, "rodada")), _texto(corpo, "id")
+    if (rodada, caso) not in {
+        (r, ficha.id) for r, ficha in atualizacao.peticoes(estado.servicos.arquivos)
+    }:
+        raise ErroPedido("esta petição não está na rodada")
+    try:
+        feita = atualizacao.repor_subtitulo(rodada, caso, _texto(corpo, "trecho"), estado.servicos)
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    return {"trecho": feita.trecho_novo}
 
 
 def _post_mandar_casos(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
@@ -1057,6 +1112,7 @@ def _post_mandar_casos(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]
             "mudados": feito.mudados,
             "mantidos": feito.mantidos,
             "dificeis": feito.dificeis,
+            "vistos": feito.vistos,  # brief 058
         }
 
     return _em_segundo_plano(estado, mandar)
@@ -1093,6 +1149,7 @@ ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {
     "/api/propagacao": _api_propagacao,  # brief 054
     "/api/propagacao/troca": _api_troca,  # brief 054
     "/api/duvidas": _api_duvidas,  # brief 054
+    "/api/casos/custo": _api_custo_dos_casos,  # brief 058
 }
 ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/decisao": _post_decisao,
@@ -1112,6 +1169,7 @@ ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/parar": _post_parar,  # brief 057
     "/api/casos/estimar": _post_estimar_casos,  # brief 057
     "/api/casos/mandar": _post_mandar_casos,  # brief 057
+    "/api/subtitulo": _post_subtitulo,  # brief 058
 }
 
 

@@ -23,7 +23,15 @@ from fabrica.conferencia import citacoes
 from testes import test_revisao_fabrica as da_fabrica
 from testes.apoio_acervo import NORMAS, Lotes, classificada, com_lotes, situacoes, texto_atual
 from testes.test_atualizacao import _aplicar, _aplicar_e_mandar, _decidir
-from testes.test_base import PETICAO_OK, RODADA, Ambiente, resposta_redacao, texto, triagem
+from testes.test_base import (
+    PETICAO_OK,
+    RODADA,
+    Ambiente,
+    resposta_redacao,
+    texto,
+    triagem,
+    trocas_conferidas,
+)
 from testes.test_integracao import MAN
 from testes.test_interface import Pagina, _decisao, rodar_js
 from testes.test_revisao import base_da_rodada
@@ -191,7 +199,7 @@ def test_resposta_a_duvida_com_norma_e_com_dado(amb: Ambiente, lotes: Lotes) -> 
     _reprovar(amb, "Diga quem pediu.")
     nova = texto({"decisao": "atualiza", "trecho_novo": "Ninguém pediu.", "justificativa": "x"})
     amb.api.atualizacoes.append(nova)
-    amb.api.confirmacoes.append(texto({"confirmacao": "nao_serve", "porque": "Falta quem."}))
+    amb.api.trocas.append(trocas_conferidas("nao_serve"))
     assert _aplicar_e_mandar(amb) == 0
     [duvida] = propagacao.duvidas(amb.servicos)
     escrito = f"{DE_FORA} O CPF é 123.456.789-09."
@@ -378,7 +386,7 @@ def test_aprovar_trecho_da_ia_nao_acrescenta_norma(amb: Ambiente, lotes: Lotes) 
     dela = "Ninguém pediu, conforme o art. 41 do CPP."  # está na lista dos lotes
     nova = texto({"decisao": "atualiza", "trecho_novo": dela, "justificativa": "x"})
     amb.api.atualizacoes.append(nova)
-    amb.api.confirmacoes.append(texto({"confirmacao": "nao_serve", "porque": "Não sei."}))
+    amb.api.trocas.append(trocas_conferidas("nao_serve"))
     assert _aplicar_e_mandar(amb) == 0
     [duvida] = propagacao.duvidas(amb.servicos)
     propagacao.responder(duvida.id, "proposta", "", amb.servicos)

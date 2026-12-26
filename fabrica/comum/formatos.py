@@ -201,6 +201,7 @@ Tarefa = Literal[
     "propor_variantes",  # brief 038
     "triar_trechos",  # brief 054
     "confirmar_troca",  # brief 054
+    "conferir_trocas",  # brief 058
     # Brief 057: as da LLM local, na propagação das correções.
     "local_tem_o_problema",
     "local_ja_atende",
@@ -1795,6 +1796,7 @@ class OrigemVersao(Modelo):
         "resposta",
         "desfazer",
         "refazer",
+        "subtitulo",  # brief 058: o subtítulo que a versão correta tinha perdido
     ]
     # Id da correção (K0001) ou do exemplo da versão correta que provocou a troca; na
     # troca do endereçamento, o do exemplo com a fórmula.
@@ -1843,6 +1845,8 @@ class AplicacaoRevisao(Modelo):
     atualizacoes: int
     gasto_milionesimos: int
     quando: datetime.datetime
+    # Brief 058: o custo máximo que o responsável confirmou; "Continuar" não passa dele.
+    confirmado_milionesimos: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1920,7 +1924,10 @@ class Propagacao(Modelo):
     texto: str  # o do trecho, como estava
     proposta: str  # o texto novo recusado, ou vazio
     quando: datetime.datetime
-    quem: QuemRespondeu = "api"  # brief 057: quem leu o trecho, na camada do conteúdo
+    # Brief 057: quem leu o trecho, na camada do conteúdo; brief 058: quem escreveu a proposta.
+    quem: QuemRespondeu = "api"
+    # Brief 058: a API já escreveu e não resolveu; pedir de novo daria no mesmo.
+    esgotada: bool = False
 
 
 class Triagem(Modelo):
@@ -1953,6 +1960,32 @@ class ReescritaUnica(Modelo):
     motivo: str  # a justificativa da IA ou o porquê da dúvida
     quando: datetime.datetime
     quem: QuemRespondeu = "api"  # brief 057
+    conferida: bool = False  # brief 058: passou pela conferência da API
+    esgotada: bool = False  # brief 058: a API escreveu e não resolveu; não se manda de novo
+
+
+class TrocaConferida(Modelo):
+    """Uma troca escrita por uma IA e o que se decidiu dela (brief 058)."""
+
+    codigo: str
+    variante: str | None
+    onde: list[str]  # petição:parte
+    texto_antigo: str
+    texto_novo: str
+    quem: QuemRespondeu  # quem escreveu o texto novo
+    # "barrada": o programa a recusou, e a API não a viu.
+    resposta: Literal["serve", "nao_serve", "sem_resposta", "barrada"]
+    porque: str
+    visto: str  # problema antigo em outro trecho da petição, ou vazio
+
+
+class ConferenciaDeTrocas(Modelo):
+    """Uma linha de `saida/acervo/conferencias.jsonl` (brief 058): um pedido de conferência
+    inteiro, gravado antes da primeira troca."""
+
+    causa: str
+    trocas: list[TrocaConferida]
+    quando: datetime.datetime
 
 
 class ItemTriagem(Modelo):
@@ -1977,6 +2010,19 @@ class RespostaConfirmacao(Modelo):
 
     confirmacao: Literal["serve", "nao_serve"]
     porque: str
+
+
+class ItemTrocaConferida(Modelo):
+    numero: int
+    porque: str
+    resposta: Literal["serve", "nao_serve"]
+    visto_em_outro_trecho: str
+
+
+class RespostaConferencia(Modelo):
+    """A resposta da tarefa `conferir_trocas` (brief 058): um item por troca enviada."""
+
+    trocas_conferidas: list[ItemTrocaConferida]
 
 
 # Brief 057: as respostas da LLM local. O `porque` vem antes da resposta.
@@ -2231,6 +2277,7 @@ MODELOS_RESPOSTA: dict[str, type[Modelo]] = {
     "RespostaPropostaVariantes": RespostaPropostaVariantes,  # brief 038
     "RespostaTriagem": RespostaTriagem,  # brief 054
     "RespostaConfirmacao": RespostaConfirmacao,  # brief 054
+    "RespostaConferencia": RespostaConferencia,  # brief 058
     "RespostaTemOProblema": RespostaTemOProblema,  # brief 057
     "RespostaJaAtende": RespostaJaAtende,  # brief 057
     "RespostaReescrita": RespostaReescrita,  # brief 057
@@ -2315,6 +2362,7 @@ class ConfigTarefas(Modelo):
     propor_variantes: ConfigTarefa  # brief 038
     triar_trechos: ConfigTarefa  # brief 054
     confirmar_troca: ConfigTarefa  # brief 054
+    conferir_trocas: ConfigTarefa  # brief 058
 
 
 class ConfigApi(Modelo):
@@ -2456,6 +2504,10 @@ class ConfigAcervo(Modelo):
     fracao_maxima_removida: Annotated[float, Field(gt=0, le=1)]
     fracao_minima_de_acerto: Annotated[float, Field(gt=0, le=1)]
     teto_saida_local_tokens: Annotated[int, Field(ge=1)]
+    # Brief 058: a conferência da API sobre o que a LLM local escreveu.
+    trocas_por_conferencia: Annotated[int, Field(ge=1)]
+    fracao_maxima_recusada: Annotated[float, Field(gt=0, le=1)]
+    escritos_para_avisar: Annotated[int, Field(ge=1)]
 
 
 class ConfigElementos(Modelo):

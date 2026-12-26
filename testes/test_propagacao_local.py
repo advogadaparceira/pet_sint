@@ -1,10 +1,12 @@
-"""Teste de aceite do brief 057: a propagação pela LLM local e os casos difíceis.
+"""Teste de aceite do brief 057: a LLM local, a vez dela e os casos difíceis. Desde o brief 058
+quem lê os trechos é a API; a LLM local só escreve.
 
 API, Ollama e porteiro de mentira, pasta temporária: nenhum modelo é chamado.
 """
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import sys
@@ -29,7 +31,7 @@ from testes.apoio_acervo import Lotes, classificada, com_lotes, impressoes, situ
 from testes.apoio_local import MANTEM, MUDA, NAO_COMBINA, tarefas
 from testes.test_api_claude import REQUISICAO
 from testes.test_atualizacao import Interrompido, _enviados
-from testes.test_base import RODADA, Ambiente, recusa, triagem
+from testes.test_base import RODADA, Ambiente, recusa, texto, triagem, trocas_conferidas
 from testes.test_interface import C11_B01, Pagina, _decisao, rodar_js
 from testes.test_propagacao import (
     CERTO,
@@ -39,7 +41,6 @@ from testes.test_propagacao import (
     _atualiza,
     _classificar,
     _com_config,
-    _confirma,
     _reprovar,
 )
 
@@ -93,51 +94,23 @@ def _casos(amb: Ambiente) -> list[propagacao.Duvida]:
 # 1 ------------------------------------------------------------------------
 
 
-def test_88_trechos_e_nenhum_vai_para_a_api(amb: Ambiente, lotes: Lotes) -> None:
+def test_88_trechos_a_api_le_e_a_local_so_escreve(amb: Ambiente, lotes: Lotes) -> None:
     _pronta(amb, lotes, *(f"{PARECIDO} Caso {n}." for n in range(1, 89)))
-    amb.local.decisoes = [MUDA, NAO_COMBINA]
+    amb.api.triagens = [triagem("muda", "precisa_da_peticao", sempre="mantem")]
     amb.local.reescritas = [f"{NOVO} Caso 1."]
     enviados = len(amb.api.enviados)
     _aplicar(amb)
-    assert len(amb.api.enviados) == enviados + 1  # só a leitura da correção
-    assert "padrao_proibido" in json.dumps(amb.api.enviados[-1]["output_config"])
-    assert len(amb.local.pedidos("local_tem_o_problema")) == 88
-    assert len(amb.local.pedidos("local_ja_atende")) == 88
-    assert len(amb.local.pedidos("local_reescrever")) == 1
+    # A correção, os 88 trechos de 20 em 20 e a conferência da única troca.
+    assert len(amb.api.enviados) == enviados + 1 + 5 + 1
+    assert tarefas(amb.local.enviados) == ["local_reescrever"]
     assert len(amb.porteiro.pedidos) == 1  # uma vez só, por lote
     assert NOVO in texto_atual(amb, ID) and [d.onde for d in _casos(amb)] == [[("L01_02", 1)]]
     # Aplicar de novo não pede nada, a ninguém.
-    antes = len(amb.local.enviados)
     _aplicar(amb)
-    assert (len(amb.local.enviados), len(amb.api.enviados)) == (antes, enviados + 1)
+    assert (len(amb.local.enviados), len(amb.api.enviados)) == (1, enviados + 7)
 
 
 # 2 e 3 ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("respostas", "situacao"),
-    [
-        (MUDA, "mudou"),
-        (MANTEM, "mantida"),
-        (NAO_COMBINA, "duvida"),
-        (("nao_tem", "nao_atende"), "duvida"),
-        (("preciso_ver_mais", "atende"), "duvida"),
-        (("tem", "preciso_ver_mais"), "duvida"),
-    ],
-)
-def test_as_combinacoes_das_duas_perguntas(
-    amb: Ambiente, lotes: Lotes, respostas: tuple[str, str], situacao: str
-) -> None:
-    _pronta(amb, lotes, PARECIDO)
-    amb.local.decisoes = [respostas]
-    amb.local.reescritas = [NOVO]
-    _aplicar(amb)
-    assert situacoes(amb, "K0001")[ID] == [(situacao, "conteudo")]
-    assert (NOVO if situacao == "mudou" else PARECIDO) in texto_atual(amb, ID)
-    casos = _casos(amb)
-    assert len(casos) == (situacao == "duvida")
-    assert all(c.motivo and "\n" not in c.motivo and c.vai_a_api for c in casos)
 
 
 CURTO = "[NOME DO IMPETRANTE] soube em [DATA]."
@@ -146,10 +119,8 @@ CURTO = "[NOME DO IMPETRANTE] soube em [DATA]."
 @pytest.mark.parametrize(
     ("caso", "diz", "proposta"),
     [
-        ("tem_fora_do_formato", propagacao.FORA_DO_FORMATO, ""),
-        ("atende_fora_do_formato", propagacao.FORA_DO_FORMATO, ""),
         ("reescrita_fora_do_formato", propagacao.FORA_DO_FORMATO, ""),
-        ("confirmacao_fora_do_formato", propagacao.FORA_DO_FORMATO, NOVO),
+        ("conferencia_fora_do_formato", "a API não respondeu na conferência da troca", NOVO),
         ("dado_que_parece_real", "", ""),
         ("norma_de_fora", "12.345/2099", None),
         ("remove_mais_de_30", "54%", CURTO),
@@ -172,25 +143,24 @@ def test_cada_condicao_leva_a_caso_dificil_sem_mudar(
     }
     local.sempre_muda(novos.get(caso, NOVO))
     if caso.endswith("fora_do_formato"):
-        tarefa = {
-            "tem": "local_tem_o_problema",
-            "atende": "local_ja_atende",
-            "reescrita": "local_reescrever",
-            "confirmacao": "local_confirmar",
-        }[caso.split("_")[0]]
-        local.cruas[tarefa] = ["não é JSON"] * 2  # um novo pedido, e só
+        local.cruas["local_reescrever"] = ["não é JSON"] * 2  # um novo pedido, e só
+    if caso == "conferencia_fora_do_formato":
+        del local.cruas["local_reescrever"]
+        amb.api.trocas = [texto({"trocas_conferidas": []})] * 2
     if caso == "nao_confirma":
-        local.confirmacoes = ["nao_serve"]
-    enviados = len(amb.api.enviados)
+        amb.api.trocas = [trocas_conferidas("nao_serve")]
     _aplicar(amb)
-    assert len(amb.api.enviados) == enviados + 1
+    # O que o programa barra não chega à conferência da API; nada é escrito por ela.
+    quantas = {"nao_confirma": 1, "conferencia_fora_do_formato": 2}.get(caso, 0)
+    assert len(_enviados(amb, "trocas_conferidas")) == quantas
+    assert _enviados(amb, "trecho_novo") == []
     assert lido.strip() in texto_atual(amb, ID) and _versoes(amb) == []
     [dificil] = _casos(amb)
     assert diz in dificil.motivo and dificil.motivo
     if proposta is not None:
         assert dificil.proposta == proposta
-    if caso.endswith("fora_do_formato"):
-        assert local.cruas[tarefa] == [] and len(local.pedidos(tarefa)) == 2
+    if caso == "reescrita_fora_do_formato":
+        assert len(local.pedidos("local_reescrever")) == 2
 
 
 def test_uma_resposta_fora_do_formato_e_pedida_de_novo_e_vale(amb: Ambiente, lotes: Lotes) -> None:
@@ -209,7 +179,7 @@ def test_na_peticao_modelo_o_caso_dificil_nao_conta_em_a_revisar(
     _reprovar(amb, MOTIVO)
     pagina = Pagina(amb)
     antes = pagina.get(f"/api/peticoes?rodada={RODADA}")["peticoes"][1]["a_revisar"]
-    amb.local.sempre = NAO_COMBINA
+    amb.api.sempre = "precisa_da_peticao"
     _aplicar(amb)
     assert [d.onde[0][0] for d in _casos(amb)] == ["b01_B03"]
     depois = pagina.get(f"/api/peticoes?rodada={RODADA}")["peticoes"][1]["a_revisar"]
@@ -274,20 +244,22 @@ def test_sem_a_vez_nada_e_enviado_e_continuar_termina(amb: Ambiente, pagina: Pag
     )
     assert parado["continuar"] == RODADA and amb.local.enviados == []
     lidas = len(amb.api.enviados)
-    assert _enviados(amb, "triagem") == _enviados(amb, "trecho_novo") == []
+    assert len(_enviados(amb, "triagem")) == 1 and _enviados(amb, "trocas_conferidas") == []
     # A página reaberta sabe que há trabalho parado.
     assert pagina.get(f"/api/peticoes?rodada={RODADA}")["interrompida"] is True
     assert pagina.post("/api/continuar", {"rodada": RODADA})[0] == 200
     feito = pagina.esperar()
     assert feito["erro"] is None and feito["trechos"] == "3 de 3 trechos"
     assert all(CHEIO in texto_atual(amb, f"L01_0{n}") for n in (1, 2, 3))
-    assert len(amb.api.enviados) == lidas
+    # Brief 058: a leitura não é paga de novo; falta só um pedido, o da conferência.
+    assert len(amb.api.enviados) == lidas + 1
     assert pagina.get(f"/api/peticoes?rodada={RODADA}")["interrompida"] is False
     assert pagina.post("/api/continuar", {"rodada": RODADA})[0] == 400  # não há mais nada
 
 
 def test_continuar_nao_aplica_decisao_nova(amb: Ambiente, pagina: Pagina) -> None:
     amb.porteiro.respostas = ["vez_nao_veio"]
+    amb.local.sempre_muda(CHEIO)
     pagina.aplicar()
     pagina.esperar()
     c12 = C11_B01.replace("C11", "C12").replace("_4", "_5")
@@ -313,7 +285,7 @@ def _so_uma_vez(amb: Ambiente) -> None:
 
 def test_vez_pedida_de_volta_no_meio(amb: Ambiente, lotes: Lotes) -> None:
     _tres(amb, lotes)
-    amb.porteiro.devolver_apos = [3, 1]
+    amb.porteiro.devolver_apos = [1, 1]
     _aplicar(amb)
     assert len(amb.porteiro.pedidos) == 3 and amb.porteiro.devolvidas == 3
     assert not amb.porteiro.aberta
@@ -322,16 +294,18 @@ def test_vez_pedida_de_volta_no_meio(amb: Ambiente, lotes: Lotes) -> None:
 
 def test_vez_devolvida_e_nao_dada_de_novo(amb: Ambiente, lotes: Lotes) -> None:
     _tres(amb, lotes)
-    amb.porteiro.devolver_apos = [6]
+    amb.porteiro.devolver_apos = [1]
     amb.porteiro.respostas = ["concedida", "vez_nao_veio"]
     with pytest.raises(revisao_trechos.Parada) as parada:
         _aplicar(amb)
-    assert parada.value.situacao == "local_ocupada" and 0 < parada.value.faltam < 3
+    assert (
+        parada.value.situacao == "local_ocupada" and parada.value.faltam == 3
+    )  # nenhum mudou ainda
     _aplicar(amb)
     _so_uma_vez(amb)
 
 
-@pytest.mark.parametrize("pedido", range(1, 13))
+@pytest.mark.parametrize("pedido", range(1, 4))
 def test_queda_em_cada_pedido(amb: Ambiente, lotes: Lotes, pedido: int) -> None:
     _tres(amb, lotes)
     feitos = {"n": 0}
@@ -352,12 +326,12 @@ def test_queda_em_cada_pedido(amb: Ambiente, lotes: Lotes, pedido: int) -> None:
 def test_fechar_a_pagina_para_sem_perder(amb: Ambiente, pagina: Pagina) -> None:
     amb.local.sempre_muda(CHEIO)
     amb.local.ao_pedir = lambda tarefa: (
-        pagina.http.estado.parar.set() if len(amb.local.enviados) == 4 else None
+        pagina.http.estado.parar.set() if len(amb.local.enviados) == 1 else None
     )
     pagina.aplicar()
     parado = pagina.esperar()
     assert parado["erro"].startswith("O trabalho parou antes do fim.")
-    assert parado["continuar"] == RODADA and len(amb.local.enviados) == 5
+    assert parado["continuar"] == RODADA and len(amb.local.enviados) == 2
     assert pagina.post("/api/parar", {})[0] == 200
     pagina.post("/api/continuar", {"rodada": RODADA})
     assert pagina.esperar()["erro"] is None
@@ -369,7 +343,7 @@ def test_fechar_a_pagina_para_sem_perder(amb: Ambiente, pagina: Pagina) -> None:
 
 @pytest.fixture
 def dificeis(amb: Ambiente, pagina: Pagina) -> Pagina:
-    amb.local.sempre = NAO_COMBINA
+    amb.api.sempre = "precisa_da_peticao"
     pagina.aplicar()
     assert pagina.esperar()["erro"] is None
     return pagina
@@ -398,8 +372,8 @@ def test_mandar_para_a_api_so_os_escolhidos_e_depois_de_confirmar(
         assert dificeis.post("/api/casos/mandar", corpo)[0] == 400
     assert len(amb.api.enviados) == enviados
     _, custo = dificeis.post("/api/casos/estimar", {"ids": ids})
-    amb.api.triagens = [triagem("muda", "mantem")]
-    amb.api.atualizacoes = [_atualiza()]
+    fica = {"decisao": "mantem", "trecho_novo": "", "justificativa": "Já atende."}
+    amb.api.atualizacoes = [_atualiza(), texto(fica)]
     corpo = {"ids": ids, "codigo": custo["codigo"]}
     assert dificeis.post("/api/casos/mandar", corpo)[0] == 200
     feito = dificeis.esperar()
@@ -415,9 +389,8 @@ def test_mandar_para_a_api_so_os_escolhidos_e_depois_de_confirmar(
 def test_o_caso_que_a_api_nao_resolveu_continua_e_nao_volta_a_ela(
     amb: Ambiente, dificeis: Pagina
 ) -> None:
-    amb.api.triagens = [triagem("muda")]
     amb.api.atualizacoes = [_atualiza()]
-    amb.api.confirmacoes = [_confirma("nao_serve")]
+    amb.api.trocas = [trocas_conferidas("nao_serve")]
     id_ = _lista(dificeis)["L01_01"]
     feito = propagacao.mandar([id_], amb.servicos)
     assert (feito.mudados, feito.mantidos, feito.dificeis) == (0, 0, 1)
@@ -432,7 +405,6 @@ def test_mandar_respeita_o_limite(amb: Ambiente, dificeis: Pagina) -> None:
     baixo = geral.acervo.model_copy(update={"limite_por_aplicacao_centavos": 1})
     servicos = _com_config(amb, geral.model_copy(update={"acervo": baixo}))
     ids = list(_lista(dificeis).values())
-    amb.api.triagens = [triagem()]
     amb.api.atualizacoes = [_atualiza()] * 3
     with pytest.raises(revisao_trechos.Parada) as parada:
         propagacao.mandar(ids, servicos)
@@ -480,8 +452,15 @@ def test_sem_a_api_a_llm_local_le_a_correcao_e_a_pagina_avisa(
     [lida] = amb.arquivos.ler_linhas(propagacao.REPROVACOES, Reprovacao)
     assert lida.quem == "local"
     assert pagina.aplicar()[0] == 200
-    assert pagina.esperar()["erro"] is None
-    assert CHEIO in texto_atual(amb, ID)
+    parado = pagina.esperar()
+    if falta == "chave":  # brief 058: a LLM local não assume a leitura dos trechos
+        assert (
+            parado["erro"].startswith("A API não respondeu")
+            and amb.local.pedidos("local_reescrever") == []
+        )
+        assert parado["continuar"] == RODADA and CHEIO not in texto_atual(amb, ID)
+    else:
+        assert parado["erro"] is None and CHEIO in texto_atual(amb, ID)
     aplicar = pagina.get("/").split("async function aoAplicar(", 1)[1].split("\n}", 1)[0]
     assert (
         "Regra lida pela LLM local. Confira o texto dela antes de confirmar." in aplicar
@@ -563,7 +542,13 @@ def test_campo_cresce_null_some_e_o_quadro_diz_quem_faz(pagina: Pagina) -> None:
         ["const EFEITO = ", "const EFEITO_DA_FABRICA = ", "function efeito("],
         'efeito("motivo", "versão", {})',
     )
-    for quem in ("API lê a correção", "programa troca", "LLM local", "Casos difíceis"):
+    for quem in (
+        "API lê a correção",
+        "programa troca",
+        "LLM local",
+        "API confere",
+        "Casos difíceis",
+    ):
         assert quem in efeito
 
 
@@ -598,10 +583,8 @@ def test_decisao_da_api_ja_gravada_vale(amb: Ambiente, lotes: Lotes, resposta: s
         propagacao.TRIAGENS, Triagem.model_validate_json(json.dumps(antiga))
     )
     amb.local.reescritas = [NOVO]
-    enviados = len(amb.api.enviados)
     _aplicar(amb)
-    assert len(amb.api.enviados) == enviados
-    assert amb.local.pedidos("local_tem_o_problema") == []
+    assert _enviados(amb, "triagem") == []
     esperado = {"muda": "mudou", "mantem": "mantida", "precisa_da_peticao": "duvida"}
     assert situacoes(amb, "K0001")[ID] == [(esperado[resposta], "conteudo")]
 
@@ -616,22 +599,12 @@ def _decididas_pela_api(amb: Ambiente, lotes: Lotes, *respostas: str) -> None:
         lotes.por(f"L01_{n:02d}", ("C11", f"{PARECIDO} Caso {n}."))
     _classificar(amb, termos_de_busca=["a inscrição"])
     _reprovar(amb, MOTIVO)
+    amb.api.triagens = [triagem(*respostas)]
+    amb.local.reescritas = [CHEIO]
     amb.porteiro.respostas = ["vez_nao_veio"]
-    with pytest.raises(revisao_trechos.Parada):
+    with contextlib.suppress(revisao_trechos.Parada):  # nenhuma petição muda
         _aplicar(amb)
-    for n, resposta in enumerate(respostas, start=1):
-        p = acervo.ler(amb.servicos).peticoes[f"L01_{n:02d}"]
-        linha = Triagem.model_validate(
-            {
-                "causa": "K0001",
-                "grupo": propagacao._chave(p.trechos[0]),
-                "contextos": [p.contexto],
-                "resposta": resposta,
-                "porque": "a API leu",
-                "quando": amb.servicos.relogio(),
-            }
-        )
-        amb.arquivos.acrescentar_linha(propagacao.TRIAGENS, linha)
+    amb.porteiro.respostas = []
 
 
 def _peticoes(amb: Ambiente, lotes: Lotes) -> dict[str, str]:
@@ -660,29 +633,47 @@ def test_a_comparacao_nao_muda_peticao_nem_chama_a_api(amb: Ambiente, lotes: Lot
     assert "As duas concordaram em 3." in relatorio
     assert "deixou passar 1 deles" in relatorio and f"{PARECIDO} Caso 2." in relatorio
     assert "mandou 1 para os casos difíceis" in relatorio and "ainda não serve" in relatorio
-    # A página avisa ao aplicar.
-    pagina = Pagina(amb)
-    aviso = pagina.estimar()["aviso_da_local"]
-    pagina.fechar()
-    assert "ainda não serve" in aviso and "50%" in aviso and "90%" in aviso
+    assert "50%" in relatorio and "90%" in relatorio
 
 
-def test_a_comparacao_que_passa_nao_deixa_aviso(amb: Ambiente, lotes: Lotes) -> None:
+def test_a_comparacao_que_passa(amb: Ambiente, lotes: Lotes) -> None:
     _decididas_pela_api(amb, lotes, "muda", "muda")
     amb.local.decisoes = [MUDA, NAO_COMBINA]  # separar também conta
     assert comparar.rodar("K0001", amb.servicos, lambda linha: None) == 0
-    assert propagacao.aviso_da_medicao(amb.servicos) == ""
-    medida = propagacao.ultima_comparacao(amb.servicos)
-    assert medida is not None and medida.serve
+    [caminho] = amb.arquivos.listar(propagacao.MEDICOES, "*_triagem_local_K0001.json")
+    assert amb.arquivos.ler_json(caminho, ComparacaoLocal).serve
 
 
-def test_sem_decisao_da_api_a_comparacao_diz_e_termina(amb: Ambiente, dificeis: Pagina) -> None:
+@pytest.mark.parametrize(
+    ("respostas", "conclui"),
+    [
+        (MUDA, "muda"),
+        (MANTEM, "mantem"),
+        (NAO_COMBINA, "dificil"),
+        (("nao_tem", "nao_atende"), "dificil"),
+        (("preciso_ver_mais", "atende"), "dificil"),
+        (("tem", "preciso_ver_mais"), "dificil"),
+    ],
+)
+def test_as_combinacoes_das_duas_perguntas(
+    amb: Ambiente, lotes: Lotes, respostas: tuple[str, str], conclui: str
+) -> None:
+    _decididas_pela_api(amb, lotes, "muda")
+    amb.local.decisoes = [respostas]
+    comparada = comparar.comparar("K0001", amb.servicos)
+    assert comparada is not None
+    [item] = comparada.itens
+    assert item.local == conclui and item.porque
+
+
+def test_sem_decisao_da_api_a_comparacao_diz_e_termina(amb: Ambiente, lotes: Lotes) -> None:
     dito: list[str] = []
     assert comparar.rodar(None, amb.servicos, dito.append) == 0
     assert dito == [comparar.NENHUMA]
-    # O que só chegou à API depois de a LLM local separar não mede nada.
-    amb.api.triagens = [triagem("mantem")]
-    propagacao.mandar([_lista(dificeis)["L01_01"]], amb.servicos)
+    # O que a LLM local já tinha separado antes da API, no brief 057, não mede nada.
+    _decididas_pela_api(amb, lotes, "mantem")
+    [lida] = amb.arquivos.ler_linhas(propagacao.TRIAGENS, Triagem)
+    amb.arquivos.acrescentar_linha(propagacao.TRIAGENS, lida.model_copy(update={"quem": "local"}))
     antes = len(amb.local.enviados)
     assert comparar.rodar(None, amb.servicos, dito.append) == 0
     assert dito[1:] == [comparar.SEM_DECISOES] and len(amb.local.enviados) == antes

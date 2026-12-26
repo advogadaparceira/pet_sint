@@ -168,7 +168,7 @@ const estado = {
   abertos: {}, rascunhos: {}, mensagens: {},
   sujos: {}, salvosEm: {}, confirmando: {},
   lidos: {}, nomes: {},  // brief 041: o que o servidor tinha em cada trecho quando a página o leu
-  ensaiosAntigos: 0, banco: null, duvidas: [], trocas: {}, listas: {}, respostas: {},  // brief 054
+  ensaiosAntigos: 0, banco: null, duvidas: [], custoDosCasos: null, trocas: {}, listas: {}, respostas: {},  // brief 054
   interrompida: false, trabalhando: false, semSubtitulo: {}, casos: {},  // brief 057
   sugestoes: [], pendentesSug: 0, observacoes: {},
   propostas: [], pendentesVar: 0, cobertura: [], trocandoVariante: {}, pedindoTipos: {}, tipos: {}, filtroVariante: "",  // brief 038  // brief 037  // alterações não salvas e o horário do último salvamento
@@ -178,8 +178,8 @@ const EFEITO = {
   dois: "• Esta petição recebe a versão correta, como o senhor escreveu, e ela vira exemplo.\n• O motivo vira regra fixa.",
   motivo: "• O motivo vira regra fixa.",
   versao: "• Esta petição recebe a versão correta, como o senhor escreveu, e ela vira exemplo.",
-  // Brief 057: quem faz o quê nas petições parecidas.
-  parecidas: "• A API lê a correção, uma vez só: custa centavos.\n• O programa troca o texto igual e a forma nas petições parecidas, sem custo.\n• A LLM local, neste computador, acha e reescreve os outros trechos com o mesmo erro, sem custo.\n• Os casos difíceis não mudam: ficam na aba “Casos difíceis”. O senhor resolve ou, se quiser, manda para a API, com o custo mostrado antes.",
+  // Brief 058: quem faz o quê nas petições parecidas.
+  parecidas: "• A API lê a correção, uma vez só: custa centavos.\n• O programa troca o texto igual e a forma nas petições parecidas, sem custo.\n• A API acha os outros trechos com o mesmo erro. O custo aparece antes de o senhor confirmar.\n• A LLM local, neste computador, escreve o texto novo, sem custo, e a API confere cada um antes de ele entrar.\n• Se a correção obriga a escolher uma lei, nada é escrito sem o seu clique.\n• Os casos difíceis não mudam: ficam na aba “Casos difíceis”. O senhor resolve ou manda para a API, com o custo mostrado antes.",
   nada: "Nada ainda: preencha o motivo, a versão correta ou os dois.",
 };
 // Brief 046: o texto da petição da fábrica não muda; a correção vale para as seguintes.
@@ -318,6 +318,7 @@ async function carregarDuvidas() {
   estado.duvidas = (await pegar("/api/duvidas")).duvidas;
   for (const id of Object.keys(estado.casos)) if (!estado.duvidas.some((d) => d.id === id)) delete estado.casos[id];
   estado.trocas = {};
+  estado.custoDosCasos = null;  // brief 058
   estado.banco = estado.filtro === "banco" ? await pegar("/api/propagacao") : null;
 }
 
@@ -477,6 +478,13 @@ function pedirDesfazer(t, rodada, id) {
 
 // --- desenho --------------------------------------------------------------------------
 
+// Brief 058: sem IA, sem classificar e sem mexer nas outras petições.
+async function reporSubtitulo(t, rodada, id) {
+  try { await enviar("/api/subtitulo", { rodada, id, trecho: t.trecho }); }
+  catch (falha) { avisarFalha("Não deu para repor o subtítulo", falha); return; }
+  await recarregar();
+}
+
 function cartao(t, rodada, id, compacto) {
   const k = chave(rodada, id, t.trecho);
   // Brief 041: o bloco com erro de preenchimento, e o texto não salvo, ficam à vista.
@@ -560,6 +568,8 @@ function cartao(t, rodada, id, compacto) {
     naoAplicada ? el("div", { class: "pequeno" }, "Texto atual da petição. Muda quando você clicar em Aplicar revisão") : null,
     t.atualizado && t.troca ? null : el("p", { class: "texto" + (naoAplicada ? " atual" : "") }, t.texto),
     t.troca && t.troca.origem === "versao_correta" && t.troca.avisos.length ? el("div", { class: "alerta" }, "Versão correta aplicada como o senhor escreveu. Avisos do programa:\n" + t.troca.avisos.map((a) => "• " + a).join("\n")) : null,
+    t.subtitulo_a_repor ? el("div", { class: "alerta" }, "O texto antigo tinha o subtítulo “" + t.subtitulo_a_repor.replace(/^#+\s*/, "") + "”, e a correção entrou sem ele. ",
+      el("button", { type: "button", class: "ligacao", onclick: () => reporSubtitulo(t, rodada, id) }, "Repor o subtítulo")) : null,
     t.a_revisar ? el("div", { class: "alerta" }, "O agente não conseguiu atualizar este trecho (" + t.a_revisar.origem + "); fica para o senhor revisar:\n" + t.a_revisar.motivo) : null,
     t.erro ? el("div", { class: "alerta" }, "Erro de preenchimento no formulário (" + t.erro + "). O texto escrito está abaixo; escolha Aprovar ou Reprovar.") : null,
     t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, t.fabrica ? "Aprovado: conta para a resposta desta petição." : "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
@@ -670,7 +680,7 @@ function desenharCabecalho() {
   // Brief 046: nas petições da fábrica a aprovação conta para a resposta, e não vira modelo.
   const daFabrica = /^[er]/.test(estado.rodada || "");
   document.getElementById("resumo").textContent = daFabrica ? aprov + " aprovados e " + reprov + " reprovados contam para as respostas · o texto destas petições não muda"
-    : aprov + " trechos viram modelo · " + reprov + " reprovados viram correção · as petições parecidas mudam sem custo de API";
+    : aprov + " trechos viram modelo · " + reprov + " reprovados viram correção · o custo das petições parecidas aparece antes de confirmar";
   document.getElementById("continuar").hidden = !estado.interrompida || estado.trabalhando;  // brief 057
 }
 
@@ -750,7 +760,7 @@ function desenharCorrecoes() {
   const caixa = document.getElementById("correcoes");
   const filhos = [el("div", { class: "titulo-caixa" }, "Correções já criadas")];
   if (!estado.correcoes.length) {
-    filhos.push(el("div", { class: "pequeno", style: "font-size: 13px; line-height: 1.45" }, "Nenhuma ainda. O motivo do erro vira regra fixa; a versão correta vira exemplo. Nos dois casos, o programa e a LLM local levam a correção às petições parecidas, sem custo de API."));
+    filhos.push(el("div", { class: "pequeno", style: "font-size: 13px; line-height: 1.45" }, "Nenhuma ainda. O motivo do erro vira regra fixa; a versão correta vira exemplo. Nos dois casos, a correção vai às petições parecidas: a API acha e confere, a LLM local escreve."));
   } else {
     filhos.push(...estado.correcoes.map((c) => el("div", { class: "item" }, el("strong", null, c.id), " · " + c.tipo + ", alcance " + c.alcance + " (" + c.caso + ", " + c.codigo + ")", el("br"), c.texto)));
   }
@@ -922,7 +932,7 @@ async function abrirFiltro(v) {
 
 const GRUPOS_DO_BANCO = [
   ["texto_igual", "Mudaram, texto igual"], ["troca_de_forma", "Mudaram, troca de forma"],
-  ["conteudo", "Mudaram, com a LLM local ou a API"], ["resposta", "Mudaram, pela sua resposta"],
+  ["conteudo", "Mudaram, com o texto conferido pela API"], ["resposta", "Mudaram, pela sua resposta"],
   ["mantida", "Mantidas"], ["duvida", "Casos difíceis"], ["desfeita", "Desfeitas pelo senhor"],
 ];
 const grupoDoItem = (i) => (i.situacao === "mudou" ? i.camada : i.situacao);
@@ -1002,6 +1012,10 @@ function avisarFalha(titulo, falha) {
 
 function desenharDuvidas() {
   document.getElementById("sub-peticao").textContent = "Trechos que não mudaram por falta de certeza. Resolver é opcional: enquanto isso, a petição fica como está.";
+  if (estado.custoDosCasos === null && estado.duvidas.length) {
+    estado.custoDosCasos = "Calculando o custo de mandar todos…";
+    carregarCusto().catch(() => { estado.custoDosCasos = ""; });
+  }
   document.getElementById("trechos").replaceChildren(...(estado.duvidas.length ? [barraDosCasos(), ...estado.duvidas.map(cartaoDaDuvida)] : [el("div", { class: "vazio" }, "Nenhum caso difícil.")]));
 }
 
@@ -1012,10 +1026,31 @@ function barraDosCasos() {
   const n = casosEscolhidos().length;
   const todos = podem.length > 0 && n === podem.length;
   return el("section", { class: "cartao" },
-    el("div", null, "Resolva cada caso abaixo ou selecione os que quer mandar para a API. Nada é enviado sem o custo na tela e a sua confirmação."),
+    el("div", null, "Resolva cada caso abaixo ou selecione os que quer mandar para a API. Nada é enviado sem o custo na tela e a sua confirmação. O que a API já tinha escrito é conferido primeiro; ela só escreve de novo se não servir."),
+    el("div", { class: "pequeno", id: "custo-dos-casos" }, estado.custoDosCasos),
     el("div", { class: "topo" },
       el("label", { class: "caso" }, el("input", { type: "checkbox", checked: todos, disabled: !podem.length, onchange: (ev) => { for (const d of podem) { if (ev.target.checked) estado.casos[d.id] = true; else delete estado.casos[d.id]; } desenhar(); } }), "Selecionar todos (" + podem.length + ")"),
       el("button", { type: "button", class: "bt a", disabled: !n, onclick: aoMandar }, "Mandar para a API" + (n ? " (" + n + ")" : ""))));
+}
+// Brief 058: o número e o custo de resolver todos, lidos quando a aba abre.
+function fraseDoCusto(c) {
+  if (!c.casos) return "";
+  const provavel = c.provavel_dolares === null ? "" : "custo provável US$ " + c.provavel_dolares.toFixed(2) + ", ";
+  return provavel + "no máximo US$ " + c.maximo_dolares.toFixed(2);
+}
+function custoDosCasos(c) { return c.casos ? ". Mandar " + (c.casos === 1 ? "o caso" : "os " + c.casos) + " para a API: " + fraseDoCusto(c) : ""; }
+async function carregarCusto() {
+  const c = await pegar("/api/casos/custo");
+  estado.custoDosCasos = c.casos ? "Mandar todos os " + c.casos + " que podem ir: " + fraseDoCusto(c) + "." : "";
+  const onde = document.getElementById("custo-dos-casos");
+  if (onde) onde.textContent = estado.custoDosCasos;
+}
+// Os que a API recusou à LLM local: a janela mostra o custo antes de mandar.
+async function mandarRecusados(casos) {
+  fecharJanela();
+  estado.casos = Object.fromEntries(casos.map((id) => [id, true]));
+  await abrirFiltro("duvidas");
+  await aoMandar();
 }
 async function aoMandar() {
   const ids = casosEscolhidos();
@@ -1084,7 +1119,9 @@ function alcanceDaRevisao(e) {
     ...e.alcance.map((a) => el("div", { class: "item" }, el("strong", null, a.nome),
       el("div", null, "Texto igual: " + pet(a.iguais) + ", de graça. Troca de forma: " + pet(a.formas) + ", de graça."
         ),
-      a.trechos ? el("div", null, "A LLM local vai ler " + a.trechos + (a.trechos === 1 ? " trecho" : " trechos") + ", sem custo, e pode mudar até " + a.reescrever + ". O que ela não souber resolver vai para a aba “Casos difíceis”.") : null,
+      a.leituras ? el("div", null, "A API vai ler " + a.ler + (a.ler === 1 ? " texto" : " textos") + ", em " + a.leituras + (a.leituras === 1 ? " pedido." : " pedidos.")) : null,
+      a.reescrever && a.escolhe_norma ? el("div", null, "Esta correção obriga a escolher uma norma. Os trechos com o problema vão para a aba “Casos difíceis”, e a API só escreve depois do seu clique.") : null,
+      a.reescrever && !a.escolhe_norma ? el("div", null, "A LLM local escreve os que têm o problema, até " + a.reescrever + ", sem custo. A API confere em até " + a.conferencias + (a.conferencias === 1 ? " pedido." : " pedidos.")) : null,
       a.prontas ? el("div", null, "Texto que a IA já reescreveu antes: " + pet(a.prontas) + ", de graça.") : null,
       a.desfeitas ? el("div", null, "Desfeitas pelo senhor, que continuam como estão: " + a.desfeitas + ".") : null,
       a.descarte ? el("div", null, "A troca automática foi descartada: " + a.descarte) : null)),
@@ -1171,21 +1208,22 @@ async function aoAplicar() {
   if (!e.decisoes && !e.retomar) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
   // Brief 043: a aplicação parou antes do fim e não há decisão nova: só falta retomar.
   const retomar = !e.decisoes && e.interrompida;
-  const daLocal = e.alcance.reduce((s, a) => s + a.trechos, 0);  // brief 057
+  const soma = (campo) => e.alcance.reduce((s, a) => s + a[campo], 0);  // brief 058
+  const daLocal = e.alcance.some((a) => a.reescrever && !a.escolhe_norma);
   janela(el("h2", null, (retomar ? "Retomar" : "Aplicar") + " a revisão da rodada " + estado.rodada + "?"),
     retomar ? el("div", null, "A última aplicação parou antes do fim. O que já foi feito não é pedido de novo.") : null,
     el("ul", null,
       el("li", null, e.decisoes + " decisão(ões) nova(s)"),
       el("li", null, e.versoes + " versão(ões) correta(s) a aplicar"),
-      el("li", null, daLocal + " trecho(s) para a LLM local ler no banco inteiro, sem custo"),
-      el("li", null, "Nenhum trecho das outras petições vai para a API"),
-      e.dolares ? el("li", null, "Custo máximo: US$ " + e.dolares.toFixed(2) + ", da leitura das correções") : el("li", null, "Custo: nenhum")),
+      el("li", null, soma("ler") + " texto(s) das outras petições para a API ler"),
+      e.dolares && e.provavel_dolares !== null ? el("li", null, "Custo provável: US$ " + e.provavel_dolares.toFixed(2)) : null,
+      e.dolares ? el("li", null, "Custo máximo: US$ " + e.dolares.toFixed(2) + ", da leitura e da conferência") : el("li", null, "Custo: nenhum")),
+    e.provavel_cabe ? null : el("div", { class: "destaque" }, "O trabalho pode não caber no limite de US$ " + e.limite_por_aplicacao.toFixed(2) + " por aplicação. Se parar no limite, aplique de novo: nada é pedido duas vezes."),
     e.lidas_pela_local.length ? el("div", { class: "destaque" }, "Regra lida pela LLM local. Confira o texto dela antes de confirmar.\n" + e.lidas_pela_local.map((r) => "• " + r).join("\n")) : null,
-    e.aviso_da_local ? el("div", { class: "destaque" }, e.aviso_da_local) : null,
     ...alcanceDaRevisao(e),
     e.aviso ? el("div", { class: "destaque" }, "Atenção: a estimativa passa de US$ " + e.limite_dolares.toFixed(2) + ".") : null,
     avisos,
-    daLocal ? el("div", { class: "pequeno" }, "A LLM local lê um trecho por vez e pode demorar. Se outro projeto pedir a vez dela, ou se o senhor fechar a página, o trabalho para sem perder nada e segue depois, no botão Continuar.") : null,
+    daLocal ? el("div", { class: "pequeno" }, "A LLM local escreve um trecho por vez e pode demorar. Se outro projeto pedir a vez dela, ou se o senhor fechar a página, o trabalho para sem perder nada e segue depois, no botão Continuar.") : null,
     el("div", { class: "acoes" },
       el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
       el("button", { type: "button", class: "principal", onclick: () => confirmar(e.codigo) }, retomar ? "Retomar" : "Confirmar e aplicar")));
@@ -1198,7 +1236,7 @@ async function confirmar(codigo) {
   acompanhar();
 }
 
-// Brief 057, seção 3: o resto do trabalho que parou, sem custo e sem decisão nova.
+// Briefs 057 e 058: o resto do trabalho que parou, sem decisão nova e dentro do custo já confirmado.
 async function aoContinuar(rodada) {
   try { await enviar("/api/continuar", { rodada: rodada || estado.rodada }); }
   catch (falha) { avisarFalha("Não dá para continuar", falha); return; }
@@ -1230,10 +1268,16 @@ async function acompanhar() {
       r.desfeitos ? el("li", null, r.desfeitos + " decisão(ões) desfeita(s)") : null,
       el("li", null, r.correcoes + " correção(ões) criada(s); " + r.versoes + " versão(ões) correta(s) aplicada(s)"),
       el("li", null, "Trechos das petições-modelo: atualizados: " + r.atualizados + "; mantidos: " + r.mantidos),
-      el("li", null, "Casos difíceis à sua espera: " + r.dificeis),
+      el("li", null, "Casos difíceis à sua espera: " + r.dificeis + custoDosCasos(r.custo_dos_casos)),
       el("li", null, "Petições dos lotes, das rodadas e modelos mudadas no banco inteiro: " + r.banco),
       el("li", null, "Petições a refazer inteiras: " + r.a_refazer),
       el("li", null, "Custo: US$ " + r.dolares.toFixed(2))) : null,
+    daRevisao && r.da_local.frase ? el("div", null, r.da_local.frase) : null,
+    ...(daRevisao ? r.da_local.avisos : []).map((x) => el("div", { class: "destaque" }, x.frase + " ",
+      x.casos.length ? el("button", { type: "button", onclick: () => mandarRecusados(x.casos) }, "Mandar os recusados para a API") : null)),
+    r && r.vistos && r.vistos.length ? el("div", { class: "item" }, el("strong", null, "Vistos em outros trechos"),
+      el("div", { class: "pequeno" }, "Problemas que já estavam na petição, fora do trecho trocado. Nada mudou neles."),
+      el("div", { class: "linhas" }, r.vistos.map((x) => "• " + x).join("\n"))) : null,
     daRevisao && r.avisos.length ? el("div", { class: "alerta" }, r.avisos.map((a) => "• " + a).join("\n")) : null,
     r && r.arquivo ? el("div", { class: "pequeno" }, "Resultado completo em " + r.arquivo) : null,
     r && r.atualizados ? el("div", null, "Os trechos mudados aparecem no filtro “Atualizados pelo agente”, com o antes e o depois, para o senhor conferir.") : null,

@@ -19,7 +19,6 @@ from fabrica import atualizacao, base, elementos, propagacao, revisao_trechos
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import AtualizacaoTrecho, EventoExemplo, ExemploElemento, Pedido
 from testes.apoio_api import textos_do_envio
-from testes.apoio_local import NAO_COMBINA
 from testes.test_api_claude import erro_rede
 from testes.test_base import (
     ATUALIZACAO_PADRAO,
@@ -29,9 +28,9 @@ from testes.test_base import (
     RODADA,
     Ambiente,
     _parte,
-    conferencia,
     resposta_redacao,
     texto,
+    trocas_conferidas,
 )
 from testes.test_elementos import _com_base, _evento
 
@@ -82,8 +81,8 @@ def _aplicar(amb: Ambiente) -> int:
 
 
 def _aplicar_e_mandar(amb: Ambiente) -> int:
-    """Brief 057: a LLM local não decide nada, e o responsável manda tudo para a API."""
-    amb.local.sempre = NAO_COMBINA
+    """Brief 058: a leitura não basta em nenhum trecho, e o responsável manda para a API."""
+    amb.api.sempre = "precisa_da_peticao"
     if codigo := _aplicar(amb):
         return codigo
     casos = [d.id for d in propagacao.duvidas(amb.servicos) if d.vai_a_api]
@@ -207,8 +206,8 @@ def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
         amb.numeros,
     )
     assert escolhidos["C11"][0].id == C11_B01_R2
-    # O agente confere a versão em B03 pela LLM local (a falsa mantém).
-    [pedido] = _pedidos(amb, "local_tem_o_problema")
+    # Quem lê o trecho da B03 é a API (a falsa mantém).
+    [pedido] = _pedidos(amb, "triar_trechos")
     conteudo = _parte(pedido, "conteudo") or ""
     assert VERSAO in conteudo and "descobriu em [DATA DA CONSULTA]" in conteudo
     [linha] = _log(amb)
@@ -314,7 +313,7 @@ def test_mantem_nao_muda_nada(amb: Ambiente) -> None:
 def test_atualizacao_reprovada_na_conferencia_e_desfeita(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     amb.api.atualizacoes.append(_atualiza())
-    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "fatos sem a data"}))
+    amb.api.trocas.append(trocas_conferidas("nao_serve"))
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar_e_mandar(amb) == 0
     assert not _versoes(amb).exists()
@@ -322,7 +321,7 @@ def test_atualizacao_reprovada_na_conferencia_e_desfeita(amb: Ambiente) -> None:
     assert _log(amb) == []  # brief 057: é caso difícil, e não volta a "a revisar"
     [caso] = propagacao.duvidas(amb.servicos)
     assert caso.onde == [("b01_B03", 4)] and not caso.vai_a_api
-    assert "coerencia: fatos sem a data" in caso.motivo
+    assert "O rito desta petição é outro." in caso.motivo
 
 
 def test_divergencia_do_programa_pede_de_novo(amb: Ambiente) -> None:
@@ -463,7 +462,7 @@ def _cair(argumentos: dict[str, Any]) -> Any:
 def test_retomada_olha_a_versao_nova_do_responsavel(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     amb.api.atualizacoes.append(_atualiza())
-    amb.api.conferencias += [_cair] * 4
+    amb.api.trocas += [_cair] * 4
     _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
     with pytest.raises(revisao_trechos.Parada):  # na conferência, depois da resposta
         _aplicar_e_mandar(amb)
@@ -478,7 +477,7 @@ def test_retomada_olha_a_versao_nova_do_responsavel(amb: Ambiente) -> None:
 def test_retomada_sem_mudanca_nao_pede_de_novo(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     amb.api.atualizacoes.append(_atualiza())
-    amb.api.conferencias += [_cair] * 4
+    amb.api.trocas += [_cair] * 4
     _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
     with pytest.raises(revisao_trechos.Parada):
         _aplicar_e_mandar(amb)
@@ -672,7 +671,7 @@ def test_caso_dificil_na_peticao_modelo_nao_desfaz_a_aprovacao(amb: Ambiente) ->
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B03", {4: ("aprovo", "Conferi a data.", "")})
     assert _aplicar(amb) == 0
-    amb.local.sempre = NAO_COMBINA
+    amb.api.sempre = "precisa_da_peticao"
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar(amb) == 0
     lidas, erros = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
@@ -689,7 +688,7 @@ def test_reprovacao_do_responsavel_continua_quando_o_agente_falha(amb: Ambiente)
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B03", {4: ("reprovo", "Falta a data.", "")})
     assert _aplicar(amb) == 0
-    amb.local.sempre = NAO_COMBINA
+    amb.api.sempre = "precisa_da_peticao"
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar(amb) == 0
     lidas, _ = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
