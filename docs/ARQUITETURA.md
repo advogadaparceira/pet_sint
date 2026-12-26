@@ -174,7 +174,7 @@ pet_sint/
 │   ├── base_conferencia.md
 │   ├── classificar_correcao.md    (brief 035)
 │   ├── atualizar_trecho.md        (brief 036)
-│   ├── triar_trechos.md           (brief 054)
+│   ├── triar_trechos.md           (briefs 054 e 055)
 │   ├── confirmar_troca.md         (brief 054)
 │   ├── sugerir_elemento.md        (brief 037)
 │   ├── classificar_variante.md    (brief 038)
@@ -366,7 +366,7 @@ __pycache__/
 - modelo local, com a etiqueta completa e o digest (a impressão digital que fixa a versão exata do modelo), e seus parâmetros, inclusive a espera na fila do `porteiro` (`porteiro_espera_maxima_minutos`, 15). O caminho e os tempos limite do `porteiro` estão no arquivo copiado dele, e não aqui (brief 045). O tamanho de contexto (`num_ctx`, quantos tokens o modelo lê de uma vez) fica escrito de forma explícita, como o plano manda ("grande o bastante para a peça inteira mais a ficha"). O valor é 32.768 tokens, medido com o `gemma4:26b-mlx` (briefs 039 e 042); era 16.384 com o modelo anterior. Sem ele, o Ollama usa um valor padrão pequeno e corta o texto sem avisar. Ficam aqui também o divisor de caracteres por token do modelo local (2,7, medido) e a fração da janela a partir da qual a leitura não é dada como inteira (0,95), as duas do brief 042;
 - divisor de caracteres por token da API (1,8; brief 043), separado do divisor do modelo local: serve para o tamanho do trecho da tabela de normas e para o custo previsto. É o menor valor medido nos pedidos já gravados, somando o esquema da resposta (1,96), menos 5%, cortado na primeira casa; era 2,0 no brief 042, que não contava o esquema;
 - a página de revisão e a base (seções `[revisao]`, `[base]`, `[banco]` e `[variantes]`, brief 043): portas tentadas, limite do aviso da estimativa e trechos aprovados que vão no pedido; versões por caso e o sorteio do relatório; exemplos oferecidos por código e erros que tiram um exemplo do banco; quantos trechos e quantas variantes na proposta;
-- o banco inteiro (seção `[acervo]`, brief 054): a pasta dos lotes, o limite de gasto por aplicação (US$ 10,00) e os trechos por pedido de triagem (20);
+- o banco inteiro (seção `[acervo]`, brief 054): a pasta dos lotes, o limite de gasto por aplicação (US$ 10,00) os trechos por pedido de triagem (20) e as petições por confirmação de um grupo (3, brief 055);
 - o catálogo de elementos e o mapa em uso (seção `[elementos]`, brief 043), que têm de ser da mesma versão;
 - seis chaves que o código não lê, cada uma com um comentário que diz isso: ficam porque documentam escolhas declaradas;
 - janela de horário da conferência local, que o responsável define (de 24 horas ou menos; o plano sugere a noite);
@@ -474,7 +474,7 @@ O programa de regras compara essa extração com a ficha, pelas regras do Anexo 
 - **`instrucoes/base_redacao.md`** e **`instrucoes/base_conferencia.md`** — escrever e conferir a petição-modelo;
 - **`instrucoes/classificar_correcao.md`** — transformar o motivo de uma reprovação em regra do programa, orientação ao redator ou pergunta ao conferente;
 - **`instrucoes/atualizar_trecho.md`** — manter ou atualizar um trecho parecido de outra petição;
-- **`instrucoes/triar_trechos.md`** — dizer, de até 20 trechos numerados, quais a correção muda;
+- **`instrucoes/triar_trechos.md`** — dizer, de até 20 trechos numerados, quais a correção muda e se o texto corrigido serve a todas as petições que o têm;
 - **`instrucoes/confirmar_troca.md`** — dizer se o trecho novo serve à petição inteira;
 - **`instrucoes/sugerir_elemento.md`** — sugerir o elemento de um trecho que não tem;
 - **`instrucoes/classificar_variante.md`** e **`instrucoes/propor_variantes.md`** — dizer a variante de um trecho já escrito e propor as variantes de um elemento.
@@ -592,7 +592,8 @@ Reprovacao            uma linha por trecho reprovado e classificado, também sem
 VersaoAcervo          petição, número, causa, camada, ação (trocar | desfazer | refazer), parte, texto antigo e
                       novo, SHA-256 do original; gravada por último
 Propagacao            trecho que a correção não mudou: mantido, dúvida ou respondida, com o motivo e a proposta
-Triagem               as respostas da triagem por texto: muda | mantem | precisa_da_peticao
+Triagem               as respostas da triagem por texto: muda | mantem | precisa_da_peticao, e vale_para_todas
+ReescritaUnica        o texto idêntico em várias petições, decidido uma vez: confirmada | mantida | dúvida (brief 055)
 RegraDeForma          id, nome, lacunas, palavras seguintes e o texto que entra
 ```
 
@@ -1128,12 +1129,12 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 2. **Versões.** O original dos lotes e das rodadas nunca muda. Cada troca grava `saida/acervo/versoes/<id>_r<n>.md` e, por último, o `.json` com a origem e o SHA-256 do original. `acervo.versao_atual(id)` devolve o texto em uso. Original que mudou depois da primeira versão sai do alcance e aparece no resultado. Nas petições-modelo, valem as versões de 7.8.
 3. **Causas.** A regra de forma de `dados/acervo/`, a correção (`K0001`…) e a versão correta sem motivo. A correção e a versão correta da mesma reprovação são uma causa só. A cada aplicação, todas as causas são comparadas com todas as petições: a petição que entrou depois também recebe.
 4. **Camadas 1 e 2, sem IA.** Texto igual, no mesmo elemento e variante, recebe a versão correta, se ela não depende do caso. Troca de forma: cada `de` tem de existir no trecho reprovado e em nenhum aprovado, e as trocas têm de reproduzir a versão correta; senão, são descartadas, e a correção segue para a camada 3. Trecho aprovado pelo responsável só muda pela regra de forma, e continua aprovado.
-5. **Camada 3, com a IA.** Candidatos pelos termos de busca, ou todos os do elemento (`busca_completa`); textos iguais vão uma vez. Triagem em grupos de 20, só com o tipo, a área e o rito; resposta com defeito tem um reenvio, e o trecho sem resposta vira dúvida. Depois, um pedido `atualizar_trecho` por trecho, com a petição inteira. Nas petições-modelo, a confirmação é a conferência completa de 7.8; nos lotes e nas rodadas, é `confirmar_troca`, e `nao_serve` não troca nada.
+5. **Camada 3, com a IA.** Candidatos pelos termos de busca, ou todos os do elemento (`busca_completa`); textos iguais vão uma vez. Triagem em grupos de 20, só com o tipo, a área e o rito; resposta com defeito tem um reenvio, e o trecho sem resposta vira dúvida. Depois, a reescrita. O texto idêntico, caractere por caractere, em duas ou mais petições dos lotes ou das rodadas, com `muda` e `vale_para_todas`, tem **um** pedido `atualizar_trecho` e **um** `confirmar_troca`, este com até três petições inteiras, de tipos diferentes quando houver (brief 055). O programa confere o texto novo em cada petição: a que reprova vai às dúvidas, e as outras mudam. Sem confirmação, o grupo vira uma dúvida só. A decisão é gravada em `reescritas.jsonl` antes da primeira troca; a petição que entrar depois com o mesmo texto recebe o novo sem pedido, seja qual for o tipo dela. Nos outros casos, um pedido `atualizar_trecho` por trecho, com a petição inteira. Nas petições-modelo, sempre uma a uma, a confirmação é a conferência completa de 7.8; nos lotes e nas rodadas, é `confirmar_troca`, e `nao_serve` não troca nada.
 6. **Conferência do programa, nas três camadas:** marcas e títulos iguais; norma nova só da tabela da fábrica ou de `normas_conferidas.csv` com link oficial; nenhum dado que pareça real; colchetes do padrão, da própria petição ou da versão correta. O que reprova fica como está e vai para as dúvidas.
-7. **Na página.** "Aplicar revisão" primeiro classifica o que é novo (`/api/classificar`; custa alguns centavos, não é cobrado de novo se o responsável cancelar) e depois mostra o alcance de cada correção. "Levar ao banco o que já foi decidido" (`/api/levar`) faz só as camadas 1 e 2 do que já existe, sem custo. O filtro "Banco inteiro" mostra o resultado por correção, com o antes e o depois, "Desfazer em todas", "Desfazer nesta" e "Aplicar de novo". O filtro "Dúvidas" faz uma pergunta por texto igual, e a resposta vale para o grupo; são opcionais. Nada dos lotes conta em "a revisar".
+7. **Na página.** "Aplicar revisão" primeiro classifica o que é novo (`/api/classificar`; custa alguns centavos, não é cobrado de novo se o responsável cancelar) e depois mostra o alcance de cada correção. Junto do custo máximo vem o **provável** (brief 055): os pedidos esperados vezes o custo médio real de cada tarefa em `saida/registro/`, ou o de `atualizar_trecho`, se a tarefa nunca rodou. Não aparece se nem ela rodou, nunca passa do máximo e, antes da triagem, conta que todo texto muda e serve a todas as petições que o têm. "Levar ao banco o que já foi decidido" (`/api/levar`) faz só as camadas 1 e 2 do que já existe, sem custo. O filtro "Banco inteiro" mostra o resultado por correção, com o antes e o depois, "Desfazer em todas", "Desfazer nesta" e "Aplicar de novo". O filtro "Dúvidas" faz uma pergunta por texto igual, e a resposta vale para o grupo; são opcionais. Nada dos lotes conta em "a revisar".
 8. **Desfazer** grava uma versão nova com o texto anterior. Se outra correção mexeu depois no mesmo trecho, ele fica como está e aparece na lista. O que foi desfeito só volta por "Aplicar de novo".
 9. **Ensaios antigos.** O ensaio feito com arquivos congelados diferentes dos atuais sai do seletor da página, que diz quantos são. `revisar --rodada eNN` ainda o abre.
-10. **Registro:** `saida/acervo/reprovacoes.jsonl`, `triagens.jsonl` e `propagacao.jsonl`, só acrescentados. Os pedidos levam a peça `acervo_<causa>_…`.
+10. **Registro:** `saida/acervo/reprovacoes.jsonl`, `triagens.jsonl`, `reescritas.jsonl` e `propagacao.jsonl`, só acrescentados. Os pedidos levam a peça `acervo_<causa>_…`.
 
 ---
 
