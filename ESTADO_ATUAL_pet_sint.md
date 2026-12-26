@@ -26,7 +26,7 @@ A fábrica (`python -m fabrica`) gera petições fictícias do direito brasileir
 | Uso do modelo local pela fila do porteiro | `fabrica/comum/modelo_local.py`, `fabrica/comum/porteiro_cliente.py` (cópia da versão 0.4.0) | Construído no brief 045; ainda sem prova com o modelo de verdade | — |
 | Entrega | `scripts/entregar.sh <NNN>` e `scripts/entregar.sh --documentos` | Em uso | Dois commits por brief, código e documentos (brief 030) |
 | Ambiente do Python | `uv.lock`, `.python-version`; `uv sync` recria o `.venv` | Em uso | Python 3.12.14 (2026-11-28) |
-| Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028) |
+| Dados aprovados | `dados/` | Aprovados; textos de lei conferidos | 56 dispositivos na tabela de normas (2026-11-28, brief 028). Em 2026-12-25 (brief 049, versão 2), o art. 18 do CDC passou a "com as indicações", com o link da Câmara, no lugar da decisão de 28/11/2026, que copiava o erro do Planalto |
 | Instruções aos modelos | `instrucoes/` | Sem a frase que provocava a recusa do Opus (brief 030) | 14 arquivos (2026-12-09, brief 038) |
 | Roteiro do ensaio | `docs/roteiros/roteiro_ensaio_2026-11-21.md` | Pronto | — |
 

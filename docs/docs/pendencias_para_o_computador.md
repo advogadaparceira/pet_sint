@@ -69,6 +69,10 @@ uv run python -m fabrica base --trocar-enderecamento
 
 Rodado de novo, responde que não há nada a trocar.
 
+### Trazer a tabela de normas corrigida (brief 049, versão 2)
+
+A tabela está congelada. A correção do art. 18 do CDC só é trazida para `~/github/pet_sint` com o ensaio `e02` encerrado e antes do próximo ensaio. O responsável disse em 25/12/2026 que o `e02` está encerrado: falta só trazer.
+
 ### Conferência das normas no texto oficial (brief 047)
 
 Só para o responsável. Não gasta API nem usa o modelo local; só abre páginas oficiais, uma a cada 3 segundos.
