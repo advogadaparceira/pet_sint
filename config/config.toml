@@ -213,6 +213,7 @@ aprovados_no_pedido = 5                  # brief 035, seção 4: trechos aprovad
 pasta_dos_lotes = "~/github/pet_sint_lotes"    # só leitura; se não existir, a página avisa
 limite_por_aplicacao_centavos = 1000     # brief 054, seção 4: US$ 10,00 por "Aplicar revisão"
 trechos_por_triagem = 20                 # brief 054, seção 3: trechos por pedido de triagem
+peticoes_por_confirmacao = 3             # brief 055, seção 2: petições inteiras na confirmação do grupo
 
 [base]                                   # brief 043, A23: números que estavam no código
 versoes = 2                              # brief 032, decisão 3: refeita uma vez

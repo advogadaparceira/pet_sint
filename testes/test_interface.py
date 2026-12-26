@@ -991,3 +991,13 @@ def test_mensagem_do_filtro_vazio(pagina: Pagina) -> None:
     assert rodar_js(html, trechos, 'mensagemVazia("aprovados")') == "Nenhum trecho neste filtro."
     peticao = html.split("function desenharPeticao(", 1)[1].split("\n}", 1)[0]
     assert "mensagemVazia(estado.filtro)" in peticao
+
+
+# Brief 055: o custo provável ------------------------------------------------
+
+
+def test_pagina_mostra_o_custo_provavel_junto_do_maximo(pagina: Pagina) -> None:
+    aplicar = _funcao(pagina.get("/"), "aoAplicar")
+    assert "e.provavel_dolares !== null" in aplicar and "Custo provável: " in aplicar
+    alcance = pagina.get("/").split("function alcanceDaRevisao(", 1)[1].split("\n}", 1)[0]
+    assert "a.prontas" in alcance and "uma vez só" in alcance

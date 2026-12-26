@@ -12,7 +12,9 @@ uma versão correta sem motivo (o id do exemplo dela) ou uma regra de forma (`F0
    programa as confirmar (`trocas_que_valem`); e as regras de forma.
 3. Conteúdo, com IA: a triagem lê os textos candidatos, uma vez cada; o que muda é
    reescrito com a petição inteira à vista, e a troca só vale depois de confirmada (na
-   petição-modelo, pela conferência completa dela).
+   petição-modelo, pela conferência completa dela). O texto idêntico em várias petições
+   dos lotes e das rodadas, cuja correção não depende do caso, é reescrito e confirmado
+   uma vez e vai para todas (brief 055).
 
 Nas três, a troca que mude marca ou título, traga norma sem prova, dado que pareça real ou
 colchete fora do padrão não é feita: o trecho fica como está e vai às dúvidas.
@@ -49,6 +51,7 @@ from fabrica.comum.formatos import (
     ExemploElemento,
     OrigemVersao,
     Propagacao,
+    ReescritaUnica,
     RegraDeForma,
     RegrasDeForma,
     Reprovacao,
@@ -67,6 +70,7 @@ REGRAS = "dados/acervo/regras_de_forma.json"
 PROPAGACAO = "saida/acervo/propagacao.jsonl"
 TRIAGENS = "saida/acervo/triagens.jsonl"
 REPROVACOES = "saida/acervo/reprovacoes.jsonl"
+REESCRITAS = "saida/acervo/reescritas.jsonl"
 INSTRUCAO_TRIAGEM = "instrucoes/triar_trechos.md"
 INSTRUCAO_CONFIRMACAO = "instrucoes/confirmar_troca.md"
 TRIAGEM, CONFIRMACAO = "triar_trechos", "confirmar_troca"
@@ -75,6 +79,8 @@ OUTRA_DEPOIS = "outra correção mexeu depois no mesmo trecho"
 _COLCHETES = re.compile(r"\[[^\[\]\n]*\]")
 
 Onde = tuple[str, int]  # petição e parte
+type Par = tuple[acervo.Peticao, acervo.Trecho]
+Exato = tuple[str, str | None, str]  # elemento, variante e o texto, caractere por caractere
 
 
 # ---------------------------------------------------------------------------
@@ -640,7 +646,7 @@ class Grupo:
     """Trechos de texto igual: a IA lê o texto uma vez."""
 
     chave: str
-    trechos: list[tuple[acervo.Peticao, acervo.Trecho]] = field(default_factory=list)
+    trechos: list[Par] = field(default_factory=list)
 
     @property
     def contextos(self) -> list[str]:
@@ -656,11 +662,15 @@ class Falta:
     formas: set[str] = field(default_factory=set)
     grupos: list[Grupo] = field(default_factory=list)  # a triagem ainda não leu
     respondidos: list[tuple[acervo.Peticao, acervo.Trecho, Triagem]] = field(default_factory=list)
+    # Brief 055: o mesmo texto já foi reescrito, uma vez para todas; não há o que pedir.
+    prontos: list[tuple[acervo.Peticao, acervo.Trecho, ReescritaUnica]] = field(
+        default_factory=list
+    )
     desfeitas: int = 0
 
     @property
     def ha(self) -> bool:
-        return bool(self.iguais or self.formas or self.grupos or self.respondidos)
+        return bool(self.iguais or self.formas or self.grupos or self.respondidos or self.prontos)
 
 
 def _impressao(texto: str, tamanho: int = 12) -> str:
@@ -669,6 +679,35 @@ def _impressao(texto: str, tamanho: int = 12) -> str:
 
 def _chave(t: acervo.Trecho) -> str:
     return _impressao(f"{t.codigo}|{t.variante}|{_igualar(t.texto)}")
+
+
+def _exato(t: acervo.Trecho) -> Exato:
+    return t.codigo, t.variante, t.texto
+
+
+def _reescritas(arquivos: Arquivos) -> dict[tuple[str, Exato], ReescritaUnica]:
+    return {
+        (x.causa, (x.codigo, x.variante, x.texto_antigo)): x
+        for x in arquivos.ler_linhas(REESCRITAS, ReescritaUnica)
+    }
+
+
+def _repetidos(pares: Iterable[Par]) -> dict[Exato, list[Par]]:
+    """Os textos idênticos em duas ou mais petições de fora da base (brief 055)."""
+    grupos: dict[Exato, list[Par]] = {}
+    for p, t in pares:
+        if p.origem != acervo.BASE:
+            grupos.setdefault(_exato(t), []).append((p, t))
+    return {k: g for k, g in grupos.items() if len({p.id for p, _ in g}) > 1}
+
+
+def _de_uma_vez(
+    respondidos: Iterable[tuple[acervo.Peticao, acervo.Trecho, Triagem]],
+) -> dict[Exato, list[Par]]:
+    """Dos trechos já triados, os que a IA reescreve uma vez para todas as petições."""
+    return _repetidos(
+        (p, t) for p, t, x in respondidos if x.resposta == "muda" and x.vale_para_todas
+    )
 
 
 def _triagens(arquivos: Arquivos) -> dict[tuple[str, str, str], Triagem]:
@@ -685,6 +724,7 @@ def _falta(
     banco: acervo.Acervo,
     historico: Historico,
     triagens: Mapping[tuple[str, str, str], Triagem],
+    reescritas: Mapping[tuple[str, Exato], ReescritaUnica],
 ) -> Falta:
     falta = Falta(causa)
     grupos: dict[str, Grupo] = {}
@@ -702,6 +742,10 @@ def _falta(
             if novo is not None:
                 (falta.iguais if novo.camada == "texto_igual" else falta.formas).add(p.id)
             elif _candidato(causa, p, t):
+                pronta = reescritas.get((causa.id, _exato(t)))
+                if pronta is not None and p.origem != acervo.BASE:
+                    falta.prontos.append((p, t, pronta))
+                    continue
                 lida = triagens.get((causa.id, _chave(t), p.contexto))
                 if lida is not None:
                     falta.respondidos.append((p, t, lida))
@@ -728,10 +772,12 @@ class Alcance:
     envios: int
     desfeitas: int
     descarte: str
+    prontas: int = 0  # brief 055: petições com o texto que a IA já reescreveu para todas
+    provavel: int | None = None  # brief 055: o custo esperado; None se não há como saber
 
     @property
     def ha(self) -> bool:
-        return bool(self.iguais or self.formas or self.ler or self.reescrever)
+        return bool(self.iguais or self.formas or self.ler or self.reescrever or self.prontas)
 
     def sem_a_ia(self) -> Alcance:
         """Só as trocas de graça, para o botão que não usa a IA."""
@@ -743,6 +789,8 @@ class Alcance:
             custo_reescrita=0,
             custo_por_trecho=0,
             envios=0,
+            prontas=0,
+            provavel=0,
         )
 
 
@@ -755,10 +803,11 @@ class Levantamento:
         self.historico = Historico(servicos.arquivos)
         self.historico.situar(self.banco.peticoes.values())
         self.triagens = _triagens(servicos.arquivos)
+        self.reescritas = _reescritas(servicos.arquivos)
         self._modelos = atualizacao.Estimador(servicos)
 
     def falta(self, causa: Causa) -> Falta:
-        return _falta(causa, self.banco, self.historico, self.triagens)
+        return _falta(causa, self.banco, self.historico, self.triagens, self.reescritas)
 
     def alcance(self, causa: Causa) -> Alcance:
         falta = self.falta(causa)
@@ -785,7 +834,46 @@ class Levantamento:
             envios=envios + atualizacao.ENVIOS_POR_TRECHO * len(a_reescrever),
             desfeitas=falta.desfeitas,
             descarte=causa.descarte,
+            prontas=len({p.id for p, _, _ in falta.prontos}),
+            provavel=self._provavel(falta, custo_triagem + sum(custos)),
         )
+
+    @functools.cached_property
+    def _medias(self) -> dict[str, float]:
+        """O custo médio real de uma chamada de cada tarefa, em `saida/registro/`."""
+        custos: dict[str, list[int]] = {}
+        for c in self.servicos.registro.chamadas():
+            custos.setdefault(c.tarefa, []).append(c.custo_milionesimos)
+        return {tarefa: sum(lista) / len(lista) for tarefa, lista in custos.items()}
+
+    def _provavel(self, falta: Falta, maximo: int) -> int | None:
+        """Brief 055: os pedidos esperados vezes o custo médio de cada tarefa, sem passar do
+        máximo. Do texto ainda não triado, conta que muda e serve a todas as petições."""
+        por_ler = [par for g in falta.grupos for par in g.trechos]
+        triados = [x for x in falta.respondidos if x[2].resposta != "mantem"]
+        da_base = sum(p.origem == acervo.BASE for p, _ in por_ler)
+        da_base += sum(p.origem == acervo.BASE for p, _, _ in triados)
+        unicos = len({_exato(t) for p, t in por_ler if p.origem != acervo.BASE})
+        juntos = _de_uma_vez(triados)
+        sozinhos = sum(
+            p.origem != acervo.BASE
+            and not (x.resposta == "muda" and x.vale_para_todas and _exato(t) in juntos)
+            for p, t, x in triados
+        )
+        de_fora = unicos + len(juntos) + sozinhos
+        pedidos = {
+            TRIAGEM: sum(1 for _ in _lotes(falta.grupos, self.servicos)),
+            atualizacao.TAREFA: da_base + de_fora,
+            base.TAREFA_CONFERENCIA: da_base,
+            CONFIRMACAO: de_fora,
+        }
+        total = 0.0
+        for tarefa, quantos in pedidos.items():
+            media = self._medias.get(tarefa, self._medias.get(atualizacao.TAREFA))
+            if quantos and media is None:
+                return None
+            total += quantos * (media or 0)
+        return min(math.ceil(total), maximo)
 
     def _custo_de_reescrever(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> int:
         """O pior caso: dois pedidos, cada um repetido, e a confirmação, repetida."""
@@ -887,6 +975,24 @@ def _partes_da_triagem(causa: Causa, lote: Sequence[Grupo], servicos: Servicos) 
         "estrutura": _cartao(causa.codigo, arquivos),
         "conteudo": "\n".join(linhas),
     }
+
+
+def _contextos(pares: Iterable[Par]) -> list[str]:
+    return sorted({p.contexto for p, _ in pares})
+
+
+def _amostra(pares: Iterable[Par], quantas: int) -> list[acervo.Peticao]:
+    """As petições que a confirmação do grupo lê: primeiro uma de cada tipo, depois uma de
+    cada área e rito que faltar e, por fim, as outras."""
+    todas = list({p.id: p for p, _ in pares}.values())
+    por_tipo = {p.tipo: p for p in reversed(todas)}
+    por_contexto = {p.contexto: p for p in reversed(todas)}
+    ordem = [
+        *(p for p in todas if por_tipo[p.tipo] is p),
+        *(p for p in todas if por_contexto[p.contexto] is p),
+        *todas,
+    ]
+    return list({p.id: p for p in ordem}.values())[:quantas]
 
 
 def _pedir[R: BaseModel](
@@ -1062,6 +1168,7 @@ class _Aplicacao:
                 resposta=unico.resposta if unico is not None else "sem_resposta",
                 porque=unico.porque if unico is not None else (porque or SEM_RESPOSTA),
                 quando=self.servicos.relogio(),
+                vale_para_todas=unico is not None and unico.vale_para_todas,
             )
             self.arquivos.acrescentar_linha(TRIAGENS, linha)
             feitas.append(linha)
@@ -1069,14 +1176,22 @@ class _Aplicacao:
 
     def com_ia(self, causa: Causa) -> None:
         falta = self.levantamento.falta(causa)
-        if not falta.grupos and not falta.respondidos:
-            return
+        for p, t, pronta in falta.prontos:
+            self._levar(causa, p.id, t, pronta)
         respondidos = list(falta.respondidos)
         for lote in _lotes(falta.grupos, self.servicos):
             for grupo, lida in zip(lote, self.triar(causa, lote), strict=True):
                 respondidos += [(p, t, lida) for p, t in grupo.trechos]
+        juntos, feitos = _de_uma_vez(respondidos), set()
         for p, t, lida in respondidos:
-            self._um(causa, p.id, t, lida)
+            chave = _exato(t)
+            if not (lida.resposta == "muda" and lida.vale_para_todas and chave in juntos):
+                self._um(causa, p.id, t, lida)
+            elif p.origem == acervo.BASE:
+                self._um(causa, p.id, t, lida)
+            elif chave not in feitos:
+                feitos.add(chave)
+                self._reescrever_uma_vez(causa, juntos[chave])
 
     def _um(self, causa: Causa, id_: str, lido: acervo.Trecho, triagem: Triagem) -> None:
         p = self.banco.peticoes[id_]
@@ -1125,6 +1240,122 @@ class _Aplicacao:
         for aviso in self.andamento.avisos[ditos:]:
             self.avisar(aviso)
 
+    def _achados(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str) -> list[str]:
+        """O que o programa acha no trecho que a IA escreveu."""
+        achados = self.conferente.achados(causa, p, t, novo)
+        classificada = causa.classificada
+        if (
+            classificada is not None
+            and classificada.tipo == "regra_do_programa"
+            and _violado(causa, acervo.Trecho(t.parte, t.codigo, t.variante, novo))
+        ):
+            achados.append(f"o trecho continua contra a regra: {classificada.texto}")
+        return achados
+
+    def _reescrever_uma_vez(self, causa: Causa, pares: Sequence[Par]) -> None:
+        """Brief 055: um pedido de reescrita e um de confirmação para o texto idêntico em
+        várias petições. A decisão é gravada antes da primeira troca: depois de uma queda,
+        e para a petição que entrar no banco mais tarde, nada é pedido de novo."""
+        _, t = pares[0]
+        situacao, novo, motivo = self._decidir_uma_vez(causa, pares)
+        decidida = ReescritaUnica.model_validate(
+            {
+                "causa": causa.id,
+                "codigo": t.codigo,
+                "variante": t.variante,
+                "contextos": _contextos(pares),
+                "situacao": situacao,
+                "texto_antigo": t.texto,
+                "texto_novo": novo,
+                "motivo": motivo,
+                "quando": self.servicos.relogio(),
+            }
+        )
+        self.arquivos.acrescentar_linha(REESCRITAS, decidida)
+        for p, t in pares:
+            self._levar(causa, p.id, t, decidida)
+
+    def _decidir_uma_vez(self, causa: Causa, pares: Sequence[Par]) -> tuple[str, str, str]:
+        """A situação do grupo, o texto novo e o porquê; não grava nada além dos pedidos."""
+        api, arquivos, rodada = self._api(), self.arquivos, self._rodada(causa)
+        p, t = pares[0]
+        cabeca = _cabeca_do_pedido(causa, t.codigo, self.servicos)
+
+        def pedido(instrucao: str, ficha: str, corpo: Sequence[str]) -> tuple[str, dict[str, str]]:
+            partes = {
+                "instrucoes": arquivos.ler_texto(instrucao),
+                "estrutura": _cartao(t.codigo, arquivos),
+                "ficha": ficha,
+                "conteudo": "\n".join([*cabeca, *corpo, ""]),
+            }
+            # Com outras petições no grupo, o pedido é outro, e o nome também.
+            impressao = _impressao(partes["ficha"] + partes["conteudo"])
+            return f"acervo_{causa.id}_grupo_{impressao}", partes
+
+        aparece = [f"- {contexto}" for contexto in _contextos(pares)]
+        inteira = elementos.sem_marcadores(p.texto).strip()
+        peca, partes = pedido(
+            atualizacao.INSTRUCAO,
+            p.ficha,
+            [
+                *("## Trecho atual", "", t.texto, ""),
+                *("## Petições em que este mesmo trecho aparece", "", *aparece, ""),
+                *("## Petição inteira (uma delas)", "", inteira),
+            ],
+        )
+        caminho = api.gravar_pedido(
+            rodada, peca, 1, atualizacao.TAREFA, partes, RespostaAtualizacao
+        )
+        resposta, porque = atualizacao._pedir(api, arquivos, caminho)
+        if resposta is None:
+            return "duvida", "", porque
+        novo = resposta.trecho_novo.strip("\n")
+        if resposta.decisao == "mantem" or novo == t.texto:
+            return "mantida", "", resposta.justificativa
+        achados = [self._achados(causa, *par, novo) for par in pares]
+        passaram = [par for par, dela in zip(pares, achados, strict=True) if not dela]
+        if not passaram:
+            return "duvida", "", "; ".join(achados[0])
+        fichas, corpo = [], ["## Trecho antigo", "", t.texto, "", "## Trecho novo", "", novo, ""]
+        amostra = _amostra(passaram, self.servicos.config.geral.acervo.peticoes_por_confirmacao)
+        for n, dela in enumerate(amostra, start=1):
+            titulo = f"Petição inteira {n} de {len(amostra)}"
+            fichas += [f"### {titulo}", "", dela.ficha, ""]
+            inteira = elementos.sem_marcadores(self._com_o_novo(dela, passaram, novo)).strip()
+            corpo += [f"## {titulo}", "", inteira, ""]
+        peca, partes = pedido(INSTRUCAO_CONFIRMACAO, "\n".join(fichas), corpo)
+        caminho = api.gravar_pedido(rodada, peca, 1, CONFIRMACAO, partes, RespostaConfirmacao)
+        lida, porque = _pedir(api, arquivos, caminho, RespostaConfirmacao, lambda r: True)
+        if lida is None or lida.confirmacao == "nao_serve":
+            return "duvida", novo, f"não confirmada: {lida.porque if lida is not None else porque}"
+        return "confirmada", novo, resposta.justificativa
+
+    def _com_o_novo(self, p: acervo.Peticao, pares: Iterable[Par], novo: str) -> str:
+        """A petição com o texto novo em todos os trechos dela que estão no grupo. De trás
+        para a frente: trocar um trecho não muda as linhas dos que vêm antes."""
+        dela = [t for q, t in pares if q.id == p.id]
+        for t in sorted(dela, key=lambda t: t.parte, reverse=True):
+            p = replace(p, texto=self.banco.previa(p, t, novo))
+        return p.texto
+
+    def _levar(self, causa: Causa, id_: str, lido: acervo.Trecho, decidida: ReescritaUnica) -> None:
+        """A decisão do grupo numa das petições, depois da conferência do programa nela."""
+        p = self.banco.peticoes[id_]
+        t = p.trecho(lido.parte)
+        if t is None or t.texto != lido.texto:  # mudou por outro trecho: a próxima vez olha
+            return
+        novo, motivo = decidida.texto_novo, decidida.motivo
+        if decidida.situacao == "mantida":
+            self._linha(causa, p, t, "mantido", "conteudo", motivo)
+            return
+        achados = self._achados(causa, p, t, novo) if novo else []
+        if achados:
+            self._linha(causa, p, t, "duvida", "conteudo", "; ".join(achados))
+        elif decidida.situacao == "duvida":
+            self._linha(causa, p, t, "duvida", "conteudo", motivo, novo)
+        else:
+            self.trocar(causa, p, t, novo, "conteudo", 1, motivo)
+
     def _reescrever(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> None:
         """Lotes e rodadas aprovadas: a reescrita com a petição inteira e a confirmação."""
         api, arquivos = self._api(), self.arquivos
@@ -1156,14 +1387,7 @@ class _Aplicacao:
             if resposta.decisao == "mantem" or novo == t.texto:
                 self._linha(causa, p, t, "mantido", "conteudo", resposta.justificativa)
                 return
-            achados = self.conferente.achados(causa, p, t, novo)
-            classificada = causa.classificada
-            if (
-                classificada is not None
-                and classificada.tipo == "regra_do_programa"
-                and _violado(causa, acervo.Trecho(t.parte, t.codigo, t.variante, novo))
-            ):
-                achados.append(f"o trecho continua contra a regra: {classificada.texto}")
+            achados = self._achados(causa, p, t, novo)
             if not achados:
                 break
             partes["motivo"] = "O programa achou no trecho novo:\n" + "\n".join(
@@ -1462,6 +1686,17 @@ def previsao(alcances: Iterable[Alcance], servicos: Servicos) -> int:
     limite = servicos.config.geral.acervo.limite_por_aplicacao_centavos
     total = sum(a.custo_triagem + a.custo_reescrita for a in alcances)
     return min(total, limite * revisao.MILIONESIMOS_POR_CENTAVO)
+
+
+def previsao_provavel(alcances: Iterable[Alcance]) -> int | None:
+    """Brief 055: o custo esperado de levar tudo ao banco, mesmo que não caiba numa aplicação
+    só. None se não há chamada anterior de que tirar a média."""
+    total = 0
+    for a in alcances:
+        if a.provavel is None:
+            return None
+        total += a.provavel
+    return total
 
 
 def em_dolares(milionesimos: int) -> float:

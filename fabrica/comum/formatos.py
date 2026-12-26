@@ -1894,11 +1894,34 @@ class Triagem(Modelo):
     resposta: Literal["muda", "mantem", "precisa_da_peticao", "sem_resposta"]
     porque: str
     quando: datetime.datetime
+    # Brief 055: o texto corrigido é o mesmo em todas as petições do grupo. O valor padrão é
+    # o das triagens antigas: um pedido de reescrita por petição.
+    vale_para_todas: bool = False
+
+
+class ReescritaUnica(Modelo):
+    """Uma linha de `saida/acervo/reescritas.jsonl` (brief 055): o que a IA decidiu, uma vez
+    só, para o texto idêntico de várias petições. Gravada antes da primeira troca."""
+
+    causa: str
+    codigo: str
+    variante: str | None
+    contextos: list[str]
+    situacao: Literal["confirmada", "mantida", "duvida"]
+    texto_antigo: str
+    texto_novo: str  # vazio se não houve
+    motivo: str  # a justificativa da IA ou o porquê da dúvida
+    quando: datetime.datetime
 
 
 class ItemTriagem(Modelo):
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, json_schema_extra=_todos_os_campos
+    )
+
     numero: int
     resposta: Literal["muda", "mantem", "precisa_da_peticao"]
+    vale_para_todas: bool = False  # brief 055
     porque: str
 
 
@@ -2327,6 +2350,7 @@ class ConfigAcervo(Modelo):
     pasta_dos_lotes: str
     limite_por_aplicacao_centavos: Centavos
     trechos_por_triagem: Annotated[int, Field(ge=1)]
+    peticoes_por_confirmacao: Annotated[int, Field(ge=1)]  # brief 055
 
 
 class ConfigElementos(Modelo):

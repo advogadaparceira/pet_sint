@@ -658,6 +658,9 @@ def _guardar_estimativa(
     codigo = secrets.token_hex(8)
     with estado.trava:
         estado.estimada = _Estimada(codigo, rodada, assinatura, e.classificacoes)
+    # Brief 055: o provável nunca passa do máximo mostrado; se não cabe nele, a página avisa.
+    provavel = propagacao.previsao_provavel(e.alcances)
+    cabe = provavel is None or provavel <= e.custo_milionesimos
     return {
         "codigo": codigo,
         "retomar": e.retomar,
@@ -668,6 +671,12 @@ def _guardar_estimativa(
         "trechos": e.trechos,
         "chamadas": e.chamadas,  # brief 043
         "dolares": propagacao.em_dolares(e.custo_milionesimos),
+        "provavel_dolares": (
+            propagacao.em_dolares(min(provavel, e.custo_milionesimos))
+            if provavel is not None
+            else None
+        ),
+        "provavel_cabe": cabe,
         "aviso": e.aviso,
         "limite_dolares": e.limite_centavos / 100,
         "avisos": list(e.avisos),  # brief 041
@@ -690,6 +699,7 @@ def _do_alcance(a: propagacao.Alcance) -> dict[str, Any]:
         "ler_dolares": propagacao.em_dolares(a.custo_triagem),
         "reescrever": a.reescrever,
         "trecho_dolares": propagacao.em_dolares(a.custo_por_trecho),
+        "prontas": a.prontas,  # brief 055
         "desfeitas": a.desfeitas,
         "descarte": a.descarte,
     }
@@ -798,8 +808,9 @@ def _da_parada(estado: _Estado, parada: revisao_trechos.Parada) -> str:
     ler, reescrever = sum(a.ler for a in faltam), sum(a.reescrever for a in faltam)
     return (
         f"parou no limite de US$ {limite:.2f} por aplicação. Falta a IA ler {ler} trecho(s) e "
-        f"olhar até {reescrever} na petição inteira. O que já foi feito está guardado: clique "
-        "em Aplicar revisão de novo para continuar; nada é pedido duas vezes"
+        f"olhar os de até {reescrever} na petição inteira, os repetidos uma vez só. "
+        "O que já foi feito está guardado: clique em Aplicar revisão de novo para continuar; "
+        "nada é pedido duas vezes"
     )
 
 

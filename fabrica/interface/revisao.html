@@ -950,7 +950,8 @@ function alcanceDaRevisao(e) {
     ...e.alcance.map((a) => el("div", { class: "item" }, el("strong", null, a.nome),
       el("div", null, "Texto igual: " + pet(a.iguais) + ", de graça. Troca de forma: " + pet(a.formas) + ", de graça."
         + (a.ler ? " A IA vai ler " + a.ler + " trecho(s): até US$ " + a.ler_dolares.toFixed(2) + "." : "")),
-      a.reescrever ? el("div", null, "Trechos que a IA pode reescrever: até " + a.reescrever + ", no máximo US$ " + a.trecho_dolares.toFixed(2) + " cada um. Só depois da leitura se sabe quantos.") : null,
+      a.reescrever ? el("div", null, "Trechos que a IA pode mudar: até " + a.reescrever + ", no máximo US$ " + a.trecho_dolares.toFixed(2) + " cada um. O texto que se repete, e que serve igual a todas as petições, é reescrito uma vez só. Só depois da leitura se sabe quantos.") : null,
+      a.prontas ? el("div", null, "Texto que a IA já reescreveu antes: " + pet(a.prontas) + ", de graça.") : null,
       a.desfeitas ? el("div", null, "Desfeitas pelo senhor, que continuam como estão: " + a.desfeitas + ".") : null,
       a.descarte ? el("div", null, "A troca automática foi descartada: " + a.descarte) : null)),
     e.fora.length ? el("div", { class: "alerta" }, "Fora do alcance:\n" + e.fora.map((f) => "• " + f).join("\n")) : null,
@@ -1028,6 +1029,7 @@ async function aoAplicar() {
   if (!e.decisoes && !e.retomar) { janela(el("h2", null, "Nada novo para aplicar"), el("div", null, "Nenhuma decisão nova desde a última aplicação."), avisos, el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar"))); return; }
   // Brief 043: a aplicação parou antes do fim e não há decisão nova: só falta retomar.
   const retomar = !e.decisoes && e.interrompida;
+  const lera = e.alcance.some((a) => a.ler);  // brief 055: antes da triagem, só se sabe o "até"
   janela(el("h2", null, (retomar ? "Retomar" : "Aplicar") + " a revisão da rodada " + estado.rodada + "?"),
     retomar ? el("div", null, "A última aplicação parou antes do fim. O que já foi feito não é pedido de novo.") : null,
     el("ul", null,
@@ -1035,7 +1037,10 @@ async function aoAplicar() {
       el("li", null, e.versoes + " versão(ões) correta(s) a aplicar"),
       el("li", null, e.trechos + " trecho(s) para a IA ler no banco inteiro"),
       el("li", null, "até " + e.chamadas + " envio(s) à API"),
-      el("li", null, "Custo estimado, no máximo: US$ " + e.dolares.toFixed(2))),
+      el("li", null, "Custo estimado, no máximo: US$ " + e.dolares.toFixed(2)),
+      e.trechos && e.provavel_dolares !== null ? el("li", null, "Custo provável: " + (lera ? "até " : "") + "US$ " + e.provavel_dolares.toFixed(2)
+        + (lera ? ", se todo texto lido mudar e o texto novo servir a todas as petições que o têm" : "")
+        + (e.provavel_cabe ? "" : ". Tudo não cabe numa aplicação só: vai ser preciso aplicar mais de uma vez")) : null),
     ...alcanceDaRevisao(e),
     e.trechos ? el("div", { class: "item" }, "Limite por aplicação: US$ " + e.limite_por_aplicacao.toFixed(2) + ". Ao chegar nele, a revisão para, guarda o que fez e mostra quanto falta.") : null,
     e.aviso ? el("div", { class: "destaque" }, "Atenção: a estimativa passa de US$ " + e.limite_dolares.toFixed(2) + ".") : null,

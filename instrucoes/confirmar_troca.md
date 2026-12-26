@@ -9,6 +9,8 @@ Responda serve só se tudo isto for verdade:
 - ele não traz lei, artigo, súmula, tema ou julgado que não estava no trecho antigo nem na correção;
 - a petição continua coerente, sem contradição nem repetição.
 
+Se vier mais de uma petição, responda serve só se a troca servir a todas.
+
 Se alguma falhar, ou se houver dúvida, responda nao_serve: o trecho antigo fica, e o advogado decide.
 
 Responda no formato pedido: confirmacao (serve ou nao_serve) e porque (uma ou duas frases; no nao_serve, diga o que não combina).
