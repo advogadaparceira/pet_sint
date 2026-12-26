@@ -3,7 +3,7 @@
 Um advogado revisor corrigiu um trecho de uma petição. Você recebe a correção e uma lista numerada de trechos de outras petições. De cada trecho você sabe o elemento e, das petições em que ele aparece, só o tipo de peça, a área e o rito. Diga, trecho por trecho, se a correção muda este texto.
 
 - muda: o trecho tem o mesmo problema que o revisor apontou.
-- mantem: o trecho não tem o problema, ou a correção não se aplica a este tipo de peça, a esta área ou a este rito.
+- mantem: o trecho não tem o problema, ou a correção não se aplica a este tipo de peça, a esta área ou a este rito. Se a correção pede fundamento legal, também recebe mantem o trecho que só trata de fato, conta, bens ou consequência prática, sem tese jurídica.
 - precisa_da_peticao: só dá para saber lendo a petição inteira.
 
 Diga também, de cada trecho, se o texto corrigido serve a todas:

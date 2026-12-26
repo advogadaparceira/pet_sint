@@ -411,12 +411,21 @@ def _lista_de_campos(campos: CamposPadrao) -> str:
 
 def _trecho(caso: CasoBase, ctx: _Contexto) -> str:
     geral = ctx.servicos.config.geral
-    return estruturas.trecho_da_tabela(
+    da_tabela = estruturas.trecho_da_tabela(
         ctx.tabela,
         caso.tipo,
         geral.trecho.teto_tokens,
         divisor=geral.api.divisor_caracteres_por_token,
     ).texto
+    if not ctx.normas.do_responsavel:
+        return da_tabela
+    # Brief 056: valem como as da tabela, exatamente como estão escritas.
+    linhas = [
+        f"- {citacoes.rotulo(n, ctx.tabela)}{f': {n.o_que_diz}' if n.o_que_diz else ''}"
+        for n in ctx.normas.do_responsavel
+    ]
+    titulo = "## Normas usadas pelo revisor (valem como as da tabela)"
+    return "\n".join([da_tabela.rstrip("\n"), "", titulo, "", *linhas, ""])
 
 
 def _fichas(caso: CasoBase, ctx: _Contexto) -> str:

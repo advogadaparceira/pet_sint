@@ -40,7 +40,6 @@ from fabrica.comum.formatos import (
     TermosInequivocos,
     ValorExtraido,
 )
-from fabrica.conferencia import citacoes
 from fabrica.conferencia.dados_reais import Detector
 from fabrica.conferencia.extracao import (
     caminho_etapa,
@@ -606,7 +605,7 @@ class EtapaProgramas:
         perfil = arquivos.ler_json(f"dados/estruturas/perfis/{catalogo.perfil}.json", Perfil)
         termos = arquivos.ler_json("dados/conferencia/termos_inequivocos.json", TermosInequivocos)
         feriados = arquivos.ler_json("dados/conferencia/feriados_nacionais.json", FeriadosNacionais)
-        normas = citacoes.normas(arquivos)
+        normas = revisao_fabrica.normas_da_rodada(peca.rodada, arquivos)  # brief 056
         pedidos = [i for i in catalogo.itens_conferencia if i in ITENS_DE_REGRAS]
         de_regras = conferir(
             rascunho,

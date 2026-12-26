@@ -25,7 +25,6 @@ __all__ = ["base_da_rodada", "rodada"]
 RAIZ = Path(__file__).resolve().parent.parent
 NORMAS = citacoes.normas(Arquivos(RAIZ))
 INVENTADA = "Aplica-se a Súmula 9.999 do STJ."
-RECUSA = "Não gravei: a norma Súmula 9.999 não está na lista conferida."
 
 
 @pytest.fixture
@@ -124,17 +123,15 @@ def _versao_no_formulario(amb: Ambiente, caso: str = "B01") -> str:
     return caminho.read_text("utf-8")
 
 
-def test_correcao_com_norma_inventada_nao_e_gravada_e_as_outras_sao(amb: Ambiente) -> None:
+def test_correcao_do_responsavel_com_norma_de_fora_e_gravada(amb: Ambiente) -> None:
+    """Brief 056: o texto é dele, e a lista não o limita."""
     amb.rodar(["B01"])
     pagina = Pagina(amb)
-    antes = _versao_no_formulario(amb)
-    status, dados = pagina.post("/api/decisao", _decisao(versao=INVENTADA))
-    assert (status, dados["erro"]) == (400, RECUSA)
-    assert _versao_no_formulario(amb) == antes
+    assert pagina.post("/api/decisao", _decisao(versao=INVENTADA))[0] == 200
     certa = _decisao(trecho=f"C12_{RODADA}_B01_5", versao="A cobrança é indevida.")
     assert pagina.post("/api/decisao", certa)[0] == 200
     gravado = _versao_no_formulario(amb)
-    assert "A cobrança é indevida." in gravado and "9.999" not in gravado
+    assert "A cobrança é indevida." in gravado and INVENTADA in gravado
     pagina.fechar()
 
 
@@ -147,7 +144,7 @@ def test_artigo_sem_o_nome_da_lei_nao_impede_a_correcao(amb: Ambiente) -> None:
     pagina.fechar()
 
 
-def test_correcao_escrita_direto_no_formulario_tambem_nao_vale(amb: Ambiente) -> None:
+def test_correcao_escrita_direto_no_formulario_tambem_vale(amb: Ambiente) -> None:
     amb.rodar(["B01"])
     revisao_trechos.salvar_decisao(
         amb.arquivos, RODADA, "B01", C11_B01, "reprovo", "", "Os fatos, com clareza."
@@ -161,7 +158,7 @@ def test_correcao_escrita_direto_no_formulario_tambem_nao_vale(amb: Ambiente) ->
     caminho.write_text(escrito, "utf-8")
     assert da_base._aplicar(amb) == 0
     corrigidos = {e.texto for e in elementos.Banco(amb.arquivos).exemplos() if e.origem == "pessoa"}
-    assert corrigidos == {"A cobrança é indevida."}
+    assert corrigidos == {"A cobrança é indevida.", INVENTADA}  # brief 056
 
 
 def test_correcao_na_peticao_do_ensaio(base_da_rodada: Path, tmp_path: Path) -> None:  # noqa: F811
@@ -170,11 +167,8 @@ def test_correcao_na_peticao_do_ensaio(base_da_rodada: Path, tmp_path: Path) -> 
     pagina = Pagina(amb, "e01")
     exposicao = next(t for t in da_fabrica.trechos(pagina, "e01", alvo) if t["codigo"] == "K27")
     pedido = _decisao(rodada="e01", id=alvo, trecho=exposicao["trecho"], versao=INVENTADA)
-    antes = da_fabrica.formulario(amb, alvo).read_text("utf-8")
-    status, dados = pagina.post("/api/decisao", pedido)
-    assert (status, dados["erro"]) == (400, RECUSA)
-    assert da_fabrica.formulario(amb, alvo).read_text("utf-8") == antes
-    assert pagina.post("/api/decisao", {**pedido, "versao": da_fabrica.VERSAO})[0] == 200
+    assert pagina.post("/api/decisao", pedido)[0] == 200  # brief 056
+    assert INVENTADA in da_fabrica.formulario(amb, alvo).read_text("utf-8")
     pagina.fechar()
 
 
@@ -190,13 +184,14 @@ def test_exemplo_com_norma_inventada_nao_entra_no_banco(amb: Ambiente) -> None:
     banco = elementos.Banco(amb.arquivos)
     modelo = banco.exemplo(C11_B01)
     assert modelo is not None
-    for origem in ("ia_forte", "pessoa"):
-        novo = modelo.model_copy(
-            update={"id": f"C11_{RODADA}_B09_4", "texto": INVENTADA, "origem": origem}
-        )
-        with pytest.raises(elementos.NormaForaDaLista, match="Súmula 9.999"):
-            banco.gravar_exemplo(novo)
-        assert banco.exemplo(novo.id) is None
+    novo = modelo.model_copy(
+        update={"id": f"C11_{RODADA}_B09_4", "texto": INVENTADA, "origem": "ia_forte"}
+    )
+    with pytest.raises(elementos.NormaForaDaLista, match="Súmula 9.999"):
+        banco.gravar_exemplo(novo)
+    assert banco.exemplo(novo.id) is None
+    dele = novo.model_copy(update={"id": f"C11_{RODADA}_B08_4", "origem": "pessoa"})
+    assert banco.gravar_exemplo(dele)  # brief 056: o texto do responsável entra
     sem_lei = novo.model_copy(update={"texto": "Conforme o art. 319."})
     assert banco.gravar_exemplo(sem_lei)  # só reprova petição nova
 

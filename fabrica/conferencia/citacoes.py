@@ -11,6 +11,11 @@ artigo, pelas formas de `dados/normas/formas_de_norma.json`. `conferir` reprova 
 citação não resolvida, o dispositivo fora da tabela, o inciso ou a alínea que o texto
 conferido não traz e a menção fora da tabela. Dessas, só a citação não resolvida não
 bloqueia as outras portas (`Conferencia.bloqueios`). Só `normas` lê arquivo.
+
+Brief 056, por decisão do responsável em 26/12/2026: a lista impede a IA de inventar e não
+limita o que ele escreve. A norma que ele usa numa correção e que não está na tabela fica em
+`saida/acervo/normas_do_responsavel.jsonl` (`lidas` a acha no texto dele) e passa a valer
+junto com a tabela, exatamente como ele a citou.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ import re
 import unicodedata
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Final, Literal
 
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -31,6 +36,7 @@ from fabrica.comum.formatos import (
     Dispositivo,
     Divergencia,
     FormasDeNorma,
+    NormaDoResponsavel,
     ResultadoItem,
     TabelaNormas,
 )
@@ -38,6 +44,7 @@ from fabrica.comum.formatos import (
 ITEM: Final = "citacao_fora_da_tabela"
 TABELA = "dados/normas/tabela_normas.json"
 FORMAS = "dados/normas/formas_de_norma.json"
+DO_RESPONSAVEL = "saida/acervo/normas_do_responsavel.jsonl"
 SEM_LEI = "artigo sem o nome da lei, ou de lei fora da tabela"
 SEM_INCISO = "inciso ou alínea que não está no texto conferido"
 FORA_DA_TABELA = "norma fora da tabela"
@@ -68,7 +75,7 @@ _DEPOIS: list[tuple[str, str]] = [
     ("PARS", r"(?i:§§|\bparagrafos\b)"),
     ("PAR", r"(?i:§|\bparagrafo\b)"),
     ("CAPUT", r"(?i:\bcaput\b)"),
-    ("INCISO", r"(?i:\bincisos?\b)"),
+    ("INCISO", r"(?i:\bincisos?\b|\bincs?\.)"),
     ("ALINEA", r"(?i:\balineas?\s+[\"“']?(?P<letra>[a-z])\b[\"”']?)"),
     ("NUM", r"\b(?P<num>\d{1,3}(?:\.\d{3})+|\d+)(?:\s?[º°o](?!\w))?(?:-(?P<suf>[A-Z])\b)?"),
     ("ROMANO", r"\b[IVXLCDM]+\b"),
@@ -137,6 +144,67 @@ class Mencao:
 
     trecho: str
     posicao: int
+    especie: Literal["ato", "nome", "outra"] = "outra"
+
+
+@dataclass(frozen=True)
+class NormaLida:
+    """Brief 056: uma norma de um texto do responsável, como o leitor a entendeu."""
+
+    trecho: str
+    diploma: str | None = None  # None: súmula, tema, julgado, jurisprudência
+    artigo: str | None = None  # None: a lei sem artigo
+    paragrafo: str | None = None
+    inciso: str | None = None
+    alinea: str | None = None
+
+
+Chave = tuple[str, ...]
+
+
+def chave_da_norma(n: NormaLida | NormaDoResponsavel) -> Chave:
+    """O que faz de duas citações a mesma norma; sem a lei, só o texto igual."""
+    if n.diploma is None:
+        return ("", igualar(n.trecho))
+    return (n.diploma, n.artigo or "", n.paragrafo or "", n.inciso or "", n.alinea or "")
+
+
+def igualar(texto: str) -> str:
+    """Sem acento, maiúscula nem espaço repetido."""
+    return " ".join(dobrar(texto).lower().split())
+
+
+# Como cada lei da lista dos lotes também é citada; os mesmos nomes de
+# `scripts/conferir_normas.py`.
+OUTRAS_FORMAS = {
+    "CPP": ["Código de Processo Penal", "Decreto-Lei 3.689/1941"],
+    "CP": ["Código Penal", "Decreto-Lei 2.848/1940"],
+    "CLT": ["Consolidação das Leis do Trabalho", "Decreto-Lei 5.452/1943"],
+    "CTN": ["Código Tributário Nacional", "Lei 5.172/1966"],
+    "CTB": ["Código de Trânsito Brasileiro", "Lei 9.503/1997"],
+    "LEP": ["Lei de Execução Penal", "Lei 7.210/1984"],
+    "LINDB": ["Lei de Introdução às Normas do Direito Brasileiro", "Decreto-Lei 4.657/1942"],
+    "Código Eleitoral": ["Lei 4.737/1965"],
+    "ADCT": ["Ato das Disposições Constitucionais Transitórias"],
+    "Lei 8.069/1990": ["ECA", "Estatuto da Criança e do Adolescente"],
+    "Lei 10.741/2003": ["Estatuto da Pessoa Idosa", "Estatuto do Idoso"],
+    "Lei 8.906/1994": ["Estatuto da Advocacia"],
+    "Lei 8.245/1991": ["Lei do Inquilinato"],
+    "Lei 11.340/2006": ["Lei Maria da Penha"],
+}
+
+
+def _diplomas_de_fora(
+    nomes: Sequence[str | None], tabela: TabelaNormas | Sequence[Diploma]
+) -> list[Diploma]:
+    """As leis citadas pelo responsável que a tabela não tem, na forma dela."""
+    da_tabela = tabela.diplomas if isinstance(tabela, TabelaNormas) else tabela
+    ids = {d.id for d in da_tabela}
+    return [
+        Diploma(id=nome, nome=nome, formas=[nome, *OUTRAS_FORMAS.get(nome, [])])
+        for nome in dict.fromkeys(nomes)
+        if nome is not None and nome not in ids
+    ]
 
 
 def _forma(forma: str) -> str:
@@ -268,6 +336,9 @@ def _intervalo(inicio: str, fim: str) -> list[str] | None:
     if len(n1) > 6 or len(n2) > 6 or not 0 <= int(n2) - int(n1) <= MAIOR_INTERVALO:
         return None
     return [str(n) for n in range(int(n1), int(n2) + 1)]
+
+
+_DO_ARTIGO = ("PAR", "PARS", "UNICO", "CAPUT")
 
 
 class _Leitor:
@@ -498,11 +569,26 @@ class _Leitor:
         spec.entradas += entradas
         return depois
 
+    def _de_dentro_para_fora(self, entradas: list[_Entrada], j: int) -> int:
+        """Brief 056: "alínea a do inciso II do § 1º do art. 5º": cada parte escrita depois
+        completa as que vieram antes."""
+        while self.tipo(j) == "DO" and self.tipo(j + 1) in ("INCISO", *_DO_ARTIGO):
+            de_fora, depois = self.partes(j + 1)
+            if len(de_fora) != 1:
+                break
+            for e in entradas:
+                e.inciso = e.inciso or de_fora[0].inciso
+                if e.paragrafo == "caput":
+                    e.paragrafo = de_fora[0].paragrafo
+            j = depois
+        return j
+
     def prefixo(self, i: int) -> int:
         """ "§ 3º do art. 218", "o inciso VIII do art. 6º", "§ 2º do mesmo artigo"."""
         entradas, j = self.partes(i - 1 if self.tipo(i - 1) == "VIRGULA" else i)
         if not entradas:
             return i + 1
+        j = self._de_dentro_para_fora(entradas, j)
         inicio = self.t[i].inicio
         if self.tipo(j) == "ELIP_ARTIGO":
             fim = self.t[j].fim
@@ -535,7 +621,7 @@ class _Leitor:
             tipo = self.t[i].tipo
             if tipo == "ART":
                 i = self.grupo(i)
-            elif tipo in ("PAR", "PARS", "UNICO", "INCISO", "CAPUT"):
+            elif tipo in ("INCISO", "ALINEA", *_DO_ARTIGO):
                 i = self.prefixo(i)
             else:
                 i += 1
@@ -713,6 +799,7 @@ def fora_da_lista(
     e = _expressoes(formas.model_dump_json())
     atos = _atos([(f, d.id) for d in diplomas for f in [*d.formas, d.nome]])
     achados: list[tuple[int, int]] = []
+    especies: dict[tuple[int, int], Literal["ato", "nome", "outra"]] = {}
 
     def na_tabela(especie: str, m: re.Match[str]) -> bool:
         ano = m["ano"] or m.groupdict().get("data")
@@ -726,6 +813,7 @@ def fora_da_lista(
         especie = _singular(m["especie"])
         if not na_tabela(especie, m):
             achados.append(m.span())
+            especies[m.span()] = "ato"
         fim = m.end()
         # "Leis 8.078/1990 e 99.999/2030": cada número da lista é conferido.
         while (outro := _OUTRO_ATO.match(lido, fim)) is not None:
@@ -734,6 +822,7 @@ def fora_da_lista(
             fim = outro.end()
     for padrao in (e.nomes, e.enunciados, e.julgados):
         achados += [m.span() for m in padrao.finditer(lido)]
+    especies |= {m.span(): "nome" for m in e.nomes.finditer(lido)}
     for inicio, fim in _frases(lido):
         termo = e.jurisprudencia.search(lido, inicio, fim)
         quem = e.da_jurisprudencia.search(lido, inicio, fim)
@@ -744,21 +833,50 @@ def fora_da_lista(
     for inicio, fim in sorted(set(achados), key=lambda x: (x[0], -x[1])):
         if fim <= ate or any(a <= inicio and fim <= b for a, b in da_tabela):
             continue  # já dito por uma menção maior, ou diploma da tabela
-        mencoes.append(Mencao(texto[inicio:fim], inicio))
+        especie_ = especies.get((inicio, fim), "outra")
+        mencoes.append(Mencao(texto[inicio:fim], inicio, especie_))
         ate = max(ate, fim)
     return mencoes
 
 
-def conferir(texto: str, tabela: TabelaNormas, formas: FormasDeNorma) -> Conferencia:
-    """`citacao_fora_da_tabela`: reprova tudo o que não se confirma na tabela (brief 047).
+# "Súmula 532" é de um tribunal: o texto igual vai até o nome dele.
+_DONO = re.compile(
+    r"[ \t]*\([ \t]*[A-Z]{2,}[ \t]*\)"
+    r"|(?:[ \t]+(?i:da[ \t]+repercussao[ \t]+geral))?[ \t]+d[aeo]s?[ \t]+[A-Z][\w/-]*"
+    r"(?:[ \t]+(?:d[aeo]s?[ \t]+)?[A-Z][\w/-]*)*"
+)
+
+
+def _com_o_dono(texto: str, m: Mencao) -> str:
+    fim = m.posicao + len(m.trecho)
+    dono = _DONO.match(dobrar(texto), fim)
+    return texto[m.posicao : dono.end() if dono is not None else fim]
+
+
+def chave_da_citacao(c: CitacaoResolvida) -> Chave:
+    return (c.diploma, c.artigo, c.paragrafo, c.inciso or "", c.alinea or "")
+
+
+def conferir(
+    texto: str,
+    tabela: TabelaNormas,
+    formas: FormasDeNorma,
+    do_responsavel: Sequence[NormaDoResponsavel] = (),
+) -> Conferencia:
+    """`citacao_fora_da_tabela`: reprova tudo o que não se confirma na tabela (brief 047) nem
+    nas normas do responsável (brief 056), exatamente como ele as citou.
     A citação não resolvida continua também como alerta e pergunta ao checklist."""
-    leitura = ler(texto, tabela)
+    diplomas = [*tabela.diplomas, *_diplomas_de_fora([n.diploma for n in do_responsavel], tabela)]
+    dele = {chave_da_norma(n) for n in do_responsavel}
+    leitura = ler(texto, diplomas)
     por_chave: dict[tuple[str, str, str], list[Dispositivo]] = {}
     for d in tabela.dispositivos:
         por_chave.setdefault(chave(d), []).append(d)
     achadas: list[tuple[int, Divergencia]] = []
     vistos: set[tuple[object, ...]] = set()
     for c in leitura.resolvidas:
+        if chave_da_citacao(c) in dele:
+            continue
         dispositivos = por_chave.get((c.diploma, c.artigo, c.paragrafo))
         onde = f"{c.diploma}, art. {c.artigo}, {c.paragrafo}"
         # Uma divergência por dispositivo; por inciso, só quando o dispositivo existe.
@@ -776,7 +894,9 @@ def conferir(texto: str, tabela: TabelaNormas, formas: FormasDeNorma) -> Confere
         if marca not in vistos:
             vistos.add(marca)
             achadas.append((c.posicao, Divergencia(regra=regra, extraido=c.trecho, ficha=ficha)))
-    for f in fora_da_lista(texto, tabela, formas):
+    for f in fora_da_lista(texto, diplomas, formas):
+        if ("", igualar(_com_o_dono(texto, f))) in dele:
+            continue
         ficha = f"não está na tabela {tabela.versao}"
         achadas.append(
             (f.posicao, Divergencia(regra=FORA_DA_TABELA, extraido=f.trecho, ficha=ficha))
@@ -817,13 +937,30 @@ def conferir(texto: str, tabela: TabelaNormas, formas: FormasDeNorma) -> Confere
 
 @dataclass(frozen=True)
 class Normas:
-    """A tabela conferida e as formas de citar, lidas juntas."""
+    """A tabela conferida, as normas do responsável e as formas de citar, lidas juntas."""
 
     tabela: TabelaNormas
     formas: FormasDeNorma
+    do_responsavel: tuple[NormaDoResponsavel, ...] = ()  # brief 056
+
+    @property
+    def diplomas(self) -> list[Diploma]:
+        """As leis da tabela e as que só o responsável citou."""
+        de_fora = _diplomas_de_fora([n.diploma for n in self.do_responsavel], self.tabela)
+        return [*self.tabela.diplomas, *de_fora]
 
     def conferir(self, texto: str) -> Conferencia:
-        return conferir(texto, self.tabela, self.formas)
+        return conferir(texto, self.tabela, self.formas, self.do_responsavel)
+
+    def cita(self, texto: str) -> bool:
+        """Brief 056: o texto cita alguma norma, qualquer que seja, com ou sem artigo."""
+        leitura = ler(texto, self.diplomas)
+        return bool(
+            leitura.resolvidas
+            or leitura.nao_resolvidas
+            or fora_da_lista(texto, self.diplomas, self.formas)
+            or any(t.tipo == "DIPLOMA" for t in _tokens(texto, self.diplomas))
+        )
 
     def bloqueadas(self, texto: str) -> list[str]:
         """Os trechos com norma fora da lista: o que os traz não entra por porta nenhuma."""
@@ -839,5 +976,132 @@ class Normas:
         return " ".join(ficam).rstrip("; ")
 
 
-def normas(arquivos: Arquivos) -> Normas:
-    return Normas(arquivos.ler_json(TABELA, TabelaNormas), arquivos.ler_json(FORMAS, FormasDeNorma))
+def que_valem(linhas: Sequence[NormaDoResponsavel]) -> tuple[NormaDoResponsavel, ...]:
+    """Brief 056: uma linha por norma que alguma correção em vigor ainda usa."""
+    ultimas = {(n.correcao, chave_da_norma(n)): n for n in linhas}
+    valem: dict[Chave, NormaDoResponsavel] = {}
+    for n in ultimas.values():
+        if n.situacao == "entrou":
+            valem.setdefault(chave_da_norma(n), n)
+    return tuple(valem.values())
+
+
+def normas(
+    arquivos: Arquivos, do_responsavel: Sequence[NormaDoResponsavel] | None = None
+) -> Normas:
+    """O ponto único de leitura: a tabela da fábrica mais as normas do responsável que valem
+    agora ou, com `do_responsavel`, as que valiam na abertura de uma rodada."""
+    if do_responsavel is None:
+        do_responsavel = que_valem(arquivos.ler_linhas(DO_RESPONSAVEL, NormaDoResponsavel))
+    return Normas(
+        arquivos.ler_json(TABELA, TabelaNormas),
+        arquivos.ler_json(FORMAS, FormasDeNorma),
+        tuple(do_responsavel),
+    )
+
+
+# ---------------------------------------------------------------------------
+# O que o responsável cita (brief 056)
+# ---------------------------------------------------------------------------
+
+
+def _e_o_diploma(trecho: str, diploma: Diploma) -> bool:
+    lidos = [t for t in _tokens(trecho, [diploma]) if t.tipo != "FIM"]
+    return len(lidos) == 1 and lidos[0].tipo == "DIPLOMA"
+
+
+def _diploma_da_mencao(m: Mencao, conhecidos: Sequence[Diploma], formas: FormasDeNorma) -> Diploma:
+    """A lei da lista dos lotes, se for uma delas; senão, a que ele escreveu, na forma mais
+    curta ("Lei 99.999/2030") quando ela diz o mesmo."""
+    achado = next((d for d in conhecidos if _e_o_diploma(m.trecho, d)), None)
+    if achado is not None:
+        return achado
+    nome = m.trecho
+    lido = _expressoes(formas.model_dump_json()).atos.fullmatch(dobrar(m.trecho))
+    if lido is not None and len(ano := lido["ano"] or lido["data"] or "") == 4:
+        especie = m.trecho[lido.start("especie") : lido.end("especie")]
+        curto = f"{especie} {lido['numero']}/{ano}"
+        if _e_o_diploma(m.trecho, Diploma(id=curto, nome=curto, formas=[curto])):
+            nome = curto
+    return Diploma(id=nome, nome=nome, formas=[nome])
+
+
+def lidas(
+    texto: str,
+    tabela: TabelaNormas,
+    formas: FormasDeNorma,
+    conhecidos: Sequence[Diploma] = (),
+) -> list[NormaLida]:
+    """Toda norma citada no texto, uma vez cada, na ordem. `conhecidos`: as leis de fora da
+    tabela que já têm nome. O artigo sem o nome da lei não identifica norma e fica de fora."""
+    mencoes = fora_da_lista(texto, tabela, formas)
+    das_mencoes = {
+        m.posicao: _diploma_da_mencao(m, conhecidos, formas)
+        for m in mencoes
+        if m.especie != "outra"
+    }
+    diplomas = {d.id: d for d in [*tabela.diplomas, *das_mencoes.values()]}
+    achadas: list[tuple[int, NormaLida]] = []
+    com_artigo: list[tuple[int, int]] = []
+    for c in ler(texto, list(diplomas.values())).resolvidas:
+        com_artigo.append((c.posicao, c.posicao + len(c.trecho)))
+        norma = NormaLida(c.trecho, c.diploma, c.artigo, c.paragrafo, c.inciso, c.alinea)
+        achadas.append((c.posicao, norma))
+    for m in mencoes:
+        diploma = das_mencoes.get(m.posicao)
+        if diploma is None:
+            achadas.append((m.posicao, NormaLida(_com_o_dono(texto, m))))
+        elif not any(a <= m.posicao < b for a, b in com_artigo):
+            achadas.append((m.posicao, NormaLida(m.trecho, diploma.id)))
+    unicas: dict[Chave, NormaLida] = {}
+    for _, norma in sorted(achadas, key=lambda x: x[0]):
+        unicas.setdefault(chave_da_norma(norma), norma)
+    return list(unicas.values())
+
+
+def na_tabela(norma: NormaLida, tabela: TabelaNormas) -> Dispositivo | None:
+    """O dispositivo da tabela da fábrica que confirma a norma, com o inciso e a alínea."""
+    if norma.diploma is None or norma.artigo is None or norma.paragrafo is None:
+        return None
+    citacao = CitacaoResolvida(
+        diploma=norma.diploma,
+        artigo=norma.artigo,
+        paragrafo=norma.paragrafo,
+        inciso=norma.inciso,
+        alinea=norma.alinea,
+        trecho=norma.trecho,
+        posicao=0,
+    )
+    onde = (norma.diploma, norma.artigo, norma.paragrafo)
+    return next(
+        (d for d in tabela.dispositivos if chave(d) == onde and _tem_as_partes(citacao, [d])), None
+    )
+
+
+_DELAS = re.compile(
+    r"(?:Lei|LC|LEP|LINDB|LGPD|CLT|CF|Constituicao|Consolidacao|Resolucao|Portaria|Medida|MP"
+    r"|Emenda|EC|Instrucao|IN|Circular|Deliberacao|Norma|NR|Convencao)\b",
+    re.IGNORECASE,
+)
+
+
+def rotulo(n: NormaLida | NormaDoResponsavel, tabela: TabelaNormas) -> str:
+    """ "art. 39, III, do CDC", para a página, o relatório e os pedidos à IA."""
+    if n.diploma is None:
+        return n.trecho
+    lei = next((d.formas[0] for d in tabela.diplomas if d.id == n.diploma), n.diploma)
+    if n.artigo is None:
+        return lei
+    partes = [f"art. {_ordinal(n.artigo)}"]
+    if n.paragrafo == "unico":
+        partes.append("parágrafo único")
+    elif n.paragrafo not in (None, "caput"):
+        partes.append(f"§ {_ordinal(n.paragrafo or '')}")
+    partes += [n.inciso] if n.inciso else []
+    partes += [f"alínea {n.alinea}"] if n.alinea else []
+    liga = "da" if _DELAS.match(dobrar(lei)) else "do"
+    return f"{', '.join(partes)}{',' if len(partes) > 1 else ''} {liga} {lei}"
+
+
+def _ordinal(numero: str) -> str:
+    return f"{numero}º" if numero.isdigit() and int(numero) < 10 else numero

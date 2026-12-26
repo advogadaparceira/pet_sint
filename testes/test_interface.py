@@ -785,7 +785,8 @@ IDS_DA_PAGINA = [
         "nome-peticao",
         "sub-peticao",
     ),
-    *("filtro", "trechos", "parecidos", "correcoes", "cobertura", "resumo", "levar"),
+    *("filtro", "trechos", "parecidos", "correcoes", "cobertura", "norma-nova", "resumo"),
+    "levar",  # brief 056: "norma-nova"
     *("aplicar", "janela"),
 ]
 

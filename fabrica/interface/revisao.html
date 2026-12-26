@@ -145,7 +145,7 @@
     </aside>
   </div>
   <footer>
-    <div class="resumo" id="resumo"></div>
+    <div class="resumo"><div id="norma-nova" role="status"></div><div id="resumo"></div></div>
     <div class="acoes">
       <button type="button" class="segundo" id="levar">Levar ao banco o que já foi decidido</button>
       <button type="button" id="aplicar">Aplicar revisão</button>
@@ -220,6 +220,34 @@ const chave = (rodada, id, trecho) => rodada + "|" + id + "|" + trecho;
 // Brief 041: guarda o que o servidor tem em cada trecho, para mandar junto com a decisão.
 // O trecho com texto não salvo fica com o que foi lido antes de o senhor começar a escrever:
 // é assim que o servidor percebe que outra aba, ou o Terminal, mudou o formulário.
+// Brief 056: o que o senhor digita fica guardado no navegador até ser salvo; se a gravação
+// falhar ou a página fechar, volta ao campo quando ela reabrir.
+const GUARDADOS = "pet_sint.rascunhos";
+function lerGuardados(armario) {
+  try { return JSON.parse(armario.getItem(GUARDADOS)) || {}; } catch (falha) { return {}; }
+}
+function guardarRascunho(armario, k, rascunho) {
+  const todos = lerGuardados(armario);
+  if (rascunho) todos[k] = rascunho; else delete todos[k];
+  try { armario.setItem(GUARDADOS, JSON.stringify(todos)); } catch (falha) { /* sem espaço: fica só na tela */ }
+}
+// Só os que diferem do que o formulário já tem.
+function rascunhosQueVoltam(armario, lidos) {
+  const voltam = {};
+  for (const [k, r] of Object.entries(lerGuardados(armario))) {
+    const lido = lidos[k];
+    if (lido && (lido.motivo !== r.motivo || lido.versao !== r.versao)) voltam[k] = r;
+  }
+  return voltam;
+}
+function fraseDaNorma(normas) {
+  if (normas.length === 1) return "Norma nova na fábrica: " + normas[0] + ". Vai valer para as próximas petições.";
+  return "Normas novas na fábrica: " + normas.join("; ") + ". Vão valer para as próximas petições.";
+}
+function dizerNorma(texto) { document.getElementById("norma-nova").textContent = texto; }
+let armario = { getItem: () => null, setItem: () => {} };
+try { armario = window.localStorage || armario; } catch (falha) { /* navegador sem armazenamento */ }
+
 function anotarLidos(trechos, rodada, id) {
   for (const t of trechos) {
     const k = chave(rodada || t.rodada, id || t.id, t.trecho);
@@ -227,6 +255,9 @@ function anotarLidos(trechos, rodada, id) {
     if (estado.sujos[k] && estado.lidos[k]) continue;
     estado.lidos[k] = { decisao: t.decisao || "", motivo: t.motivo || "", versao: t.versao || "" };
     if (!estado.sujos[k]) delete estado.rascunhos[k];
+  }
+  for (const [k, r] of Object.entries(rascunhosQueVoltam(armario, estado.lidos))) {
+    if (!estado.sujos[k]) { estado.rascunhos[k] = r; estado.sujos[k] = true; }
   }
 }
 // Uma gravação de cada vez: a seguinte já leva o que a anterior deixou no servidor.
@@ -345,13 +376,16 @@ async function salvarAgora(t, rodada, id, decisao) {
     return;
   }
   const antes = t.decisao;
+  dizerNorma("");
   try {
     const r = await enviar("/api/decisao", corpo);
     estado.lidos[k] = r.lido;
     // O campo pode ter mudado de novo enquanto o pedido ia: aí o texto novo continua não salvo.
-    if (estado.rascunhos[k] === enviado) { delete estado.rascunhos[k]; delete estado.sujos[k]; }
+    if (estado.rascunhos[k] === enviado) { delete estado.rascunhos[k]; delete estado.sujos[k]; guardarRascunho(armario, k, null); }
     if (decisao === "reprovo") {
       delete estado.mensagens[k];
+      // Na barra de baixo, sempre à vista: em "A revisar", o cartão salvo sai da lista.
+      if (r.normas_novas && r.normas_novas.length) dizerNorma(fraseDaNorma(r.normas_novas));
       estado.salvosEm[k] = new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
     } else {
       const texto = decisao === "aprovo" ? "Aprovado e salvo no formulário."
@@ -411,6 +445,7 @@ function cartao(t, rodada, id, compacto) {
   const mudar = (campo) => (ev) => {
     estado.rascunhos[k] = { ...(estado.rascunhos[k] || rascunho), [campo]: ev.target.value };
     estado.sujos[k] = true;
+    guardarRascunho(armario, k, estado.rascunhos[k]);
     const quadro = ev.target.closest(".reprovar");
     const r = estado.rascunhos[k];
     quadro.querySelector(".efeito-texto").textContent = efeito(r.motivo.trim(), r.versao.trim(), t);
@@ -915,7 +950,9 @@ function desenharDuvidas() {
 
 function cartaoDaDuvida(d) {
   const quantas = d.peticoes.length;
-  const campo = el("textarea", { class: "serif", id: "duv-" + d.id, rows: "4", oninput: (ev) => { estado.respostas[d.id] = ev.target.value; } });
+  const campo = el("textarea", { class: "serif", id: "duv-" + d.id, rows: "4", oninput: (ev) => { estado.respostas[d.id] = ev.target.value; guardarRascunho(armario, "duv|" + d.id, { motivo: "", versao: ev.target.value }); } });
+  const guardada = lerGuardados(armario)["duv|" + d.id];
+  if (estado.respostas[d.id] === undefined && guardada) estado.respostas[d.id] = guardada.versao;
   campo.value = estado.respostas[d.id] !== undefined ? estado.respostas[d.id] : d.texto;
   const msg = estado.mensagens["duv|" + d.id];
   return el("section", { class: "cartao" },
@@ -936,9 +973,14 @@ function cartaoDaDuvida(d) {
 async function responderDuvida(d, resposta) {
   const meu = estado.respostas[d.id] !== undefined ? estado.respostas[d.id] : d.texto;
   delete estado.mensagens["duv|" + d.id];
-  try { await enviar("/api/duvida", { id: d.id, resposta: resposta, texto: resposta === "texto" ? meu : "" }); }
+  let r;
+  try { r = await enviar("/api/duvida", { id: d.id, resposta: resposta, texto: resposta === "texto" ? meu : "" }); }
   catch (falha) { estado.mensagens["duv|" + d.id] = falha.message; desenhar(); return; }
   delete estado.respostas[d.id];
+  guardarRascunho(armario, "duv|" + d.id, null);
+  if (r.avisos && r.avisos.length) janela(el("h2", null, "Resposta gravada"),
+    el("div", { class: "destaque" }, "Para o senhor saber:\n" + r.avisos.map((a) => "• " + a).join("\n")),
+    el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Fechar")));
   await carregarDuvidas();
   desenhar();
 }
@@ -1006,12 +1048,16 @@ function avisarNaoSalvos(chaves) {
     el("div", { class: "alerta" }, "Salve ou descarte antes de aplicar a revisão:"),
     ...chaves.map((k) => el("div", { class: "item" }, el("strong", null, estado.nomes[k] || k),
       el("div", { class: "linhas" }, [estado.rascunhos[k].motivo, estado.rascunhos[k].versao].filter((s) => s.trim()).join("\n\n")),
-      el("button", { type: "button", class: "ligacao", onclick: () => { delete estado.rascunhos[k]; delete estado.sujos[k]; delete estado.mensagens[k]; fecharJanela(); recarregar(); } }, "Descartar este texto"))),
+      el("button", { type: "button", class: "ligacao", onclick: () => { delete estado.rascunhos[k]; delete estado.sujos[k]; delete estado.mensagens[k]; guardarRascunho(armario, k, null); fecharJanela(); recarregar(); } }, "Descartar este texto"))),
     el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Voltar e salvar")));
 }
 
 async function aoAplicar() {
   await fila;  // o que já foi mandado salvar termina antes
+  // Brief 056: o que ficou guardado em petição que o senhor ainda não reabriu também conta.
+  for (const [k, r] of Object.entries(lerGuardados(armario))) {
+    if (k.startsWith(estado.rodada + "|") && !estado.lidos[k] && !estado.sujos[k]) { estado.rascunhos[k] = r; estado.sujos[k] = true; }
+  }
   const naoSalvos = Object.keys(estado.sujos).filter((k) => estado.sujos[k] && comTexto(estado.rascunhos[k]));
   if (naoSalvos.length) { avisarNaoSalvos(naoSalvos); return; }
   let e;

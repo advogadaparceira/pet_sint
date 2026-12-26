@@ -86,6 +86,7 @@ class Peticao:
     trechos: tuple[Trecho, ...]
     sha256: str = ""
     ficha: str = ""  # o que o pedido de reescrita leva do caso
+    normas: tuple[str, ...] = ()  # brief 056: as da ficha da petição, nos lotes
 
     @property
     def contexto(self) -> str:
@@ -138,6 +139,23 @@ def _dos_titulos(texto: str, tipo: str, arquivos: Arquivos) -> tuple[Trecho, ...
 def estrutura(texto: str) -> list[str]:
     """As linhas de marcador e de título: nenhuma troca pode mudá-las."""
     return [li for li in texto.split("\n") if li.startswith(("<!--", "#"))]
+
+
+def secao(p: Peticao, t: Trecho) -> str:
+    """Brief 056: o que está sob o mesmo título `##` do trecho; na base, sob o mesmo `###`."""
+    linhas = p.texto.split("\n")
+    titulos = ("## ", "### ") if p.origem == BASE else ("## ",)
+    inicio, fim = t.inicio, t.fim
+    if p.origem == BASE:  # o trecho da base não guarda as linhas; as partes são as marcadas
+        com_marca = [
+            n for n, parte in enumerate(elementos.ler_marcadores(p.texto), 1) if parte.codigo
+        ]
+        do_marcador, limite = elementos.faixas(p.texto)[com_marca.index(t.parte)]
+        inicio, fim = _miolo(linhas, do_marcador + 1, limite)
+    onde = [i for i, linha in enumerate(linhas) if linha.startswith(titulos)]
+    de = max((i for i in onde if i <= inicio), default=0)
+    ate = min((i for i in onde if i >= max(fim, inicio + 1)), default=len(linhas))
+    return "\n".join(linhas[de:ate])
 
 
 def _trocar_linhas(texto: str, trecho: Trecho, novo: str) -> str:
@@ -242,6 +260,7 @@ class Acervo:
                 original = pasta.ler_bytes(f"lote_{lote}/{id_}.md")
                 ficha = json.loads(pasta.ler_bytes(f"lote_{lote}/{id_}.json"))
                 rito = str(ficha["rito"])
+                normas = tuple(str(n) for n in ficha.get("normas", []))
             except (ErroArquivo, ValueError, KeyError, TypeError) as erro:
                 self.fora.append((id_, f"não consegui ler: {erro}"))
                 continue
@@ -259,6 +278,7 @@ class Acervo:
                     trechos=(),
                     sha256=_impressao(original),
                     ficha=json.dumps(do_caso, ensure_ascii=False, indent=2),
+                    normas=normas,
                 )
             )
 
@@ -438,23 +458,6 @@ def versao_atual(id_: str, servicos: Servicos) -> str:
 # ---------------------------------------------------------------------------
 
 _OFICIAIS = (".gov.br", ".jus.br", ".leg.br", ".mp.br")
-# Como cada lei da lista também é citada; os mesmos nomes de `scripts/conferir_normas.py`.
-OUTRAS_FORMAS = {
-    "CPP": ["Código de Processo Penal", "Decreto-Lei 3.689/1941"],
-    "CP": ["Código Penal", "Decreto-Lei 2.848/1940"],
-    "CLT": ["Consolidação das Leis do Trabalho", "Decreto-Lei 5.452/1943"],
-    "CTN": ["Código Tributário Nacional", "Lei 5.172/1966"],
-    "CTB": ["Código de Trânsito Brasileiro", "Lei 9.503/1997"],
-    "LEP": ["Lei de Execução Penal", "Lei 7.210/1984"],
-    "LINDB": ["Lei de Introdução às Normas do Direito Brasileiro", "Decreto-Lei 4.657/1942"],
-    "Código Eleitoral": ["Lei 4.737/1965"],
-    "ADCT": ["Ato das Disposições Constitucionais Transitórias"],
-    "Lei 8.069/1990": ["ECA", "Estatuto da Criança e do Adolescente"],
-    "Lei 10.741/2003": ["Estatuto da Pessoa Idosa", "Estatuto do Idoso"],
-    "Lei 8.906/1994": ["Estatuto da Advocacia"],
-    "Lei 8.245/1991": ["Lei do Inquilinato"],
-    "Lei 11.340/2006": ["Lei Maria da Penha"],
-}
 _TRIBUNAIS = {
     "STJ": "Superior Tribunal de Justiça",
     "STF": "Supremo Tribunal Federal",
@@ -505,6 +508,10 @@ def _enunciados(texto: str) -> list[tuple[str, Chave]]:
     return lidos
 
 
+def _com_o_que_diz(norma: str, diz: str) -> str:
+    return f"{norma}: {diz}" if diz else norma
+
+
 class NormasDosLotes:
     """`normas_conferidas.csv`, só as linhas com link oficial, e a tabela da fábrica.
 
@@ -532,13 +539,13 @@ class NormasDosLotes:
         )
         diplomas = []
         for nome in nomes:
-            formas = [nome, *OUTRAS_FORMAS.get(nome, [])]
+            formas = [nome, *citacoes.OUTRAS_FORMAS.get(nome, [])]
             formas += [f for grupo in da_tabela if nome in grupo for f in grupo]
             diplomas.append(Diploma(id=nome, nome=nome, formas=list(dict.fromkeys(formas))))
         ja_lidas = {f for d in diplomas for f in d.formas}
         diplomas += [
             Diploma(id=d.nome, nome=d.nome, formas=[d.nome, *d.formas])
-            for d in tabela.diplomas
+            for d in self._normas.diplomas  # brief 056: e as leis que só o responsável citou
             if d.nome not in ja_lidas
         ]
         return diplomas
@@ -593,6 +600,8 @@ class NormasDosLotes:
             chave
             for x in self._linhas
             for _, chave in _enunciados(f"{x['dispositivo'].split('(')[0]} do {x['diploma']}")
+        ) | frozenset(  # brief 056: os que o responsável citou
+            chave for n in self._normas.do_responsavel for _, chave in _enunciados(n.trecho)
         )
 
     def novas_sem_prova(self, antigo: str, novo: str) -> list[str]:
@@ -620,6 +629,84 @@ class NormasDosLotes:
         ]
         return list(dict.fromkeys(fora))
 
+    # --- brief 056: as normas do responsável ------------------------------------
+
+    def lidas(self, texto: str) -> list[citacoes.NormaLida]:
+        """Toda norma citada no texto; a de fora da tabela, com o nome que a lista lhe dá."""
+        return citacoes.lidas(
+            texto, self._normas.tabela, self._normas.formas, self._presentes(texto)
+        )
+
+    def _da_lista(self, norma: citacoes.NormaLida) -> Diploma | None:
+        """A lei da norma na lista dos lotes, também quando é da tabela da fábrica."""
+        if norma.diploma is None:
+            return None
+        da_tabela = [d for d in self._normas.tabela.diplomas if d.id == norma.diploma]
+        nomes = {norma.diploma} | {f for d in da_tabela for f in (d.nome, *d.formas)}
+        return next((d for d in self._diplomas if nomes & {d.nome, *d.formas}), None)
+
+    def _linha_de(self, norma: citacoes.NormaLida) -> dict[str, str] | None:
+        """A linha da lista que traz exatamente este dispositivo ou enunciado."""
+        if norma.diploma is None:
+            pedidas = {chave for _, chave in _enunciados(norma.trecho) if chave[2]}
+            for x in self._linhas:
+                dito = f"{x['dispositivo'].split('(')[0]} do {x['diploma']}"
+                if pedidas & {chave for _, chave in _enunciados(dito)}:
+                    return x
+            return None
+        lei = self._da_lista(norma)
+        if lei is None or norma.artigo is None:
+            return None
+        pedida = citacoes.chave_da_norma(replace(norma, diploma=lei.id))
+        numero = norma.artigo.partition("-")[0]
+        for x in self._linhas:
+            dito = x["dispositivo"].replace(".", "")
+            if x["diploma"] != lei.id or numero not in dito:
+                continue
+            lida = citacoes.ler(f"{x['dispositivo']} do {lei.formas[0]}", [lei])
+            if any(citacoes.chave_da_citacao(c) == pedida for c in lida.resolvidas):
+                return x
+        return None
+
+    def prova(self, norma: citacoes.NormaLida) -> tuple[str, str]:
+        """O link oficial e o que a norma diz: os do dispositivo; sem ele na lista, o link da
+        mesma lei, na tabela ou na lista; sem nenhum, vazios."""
+        linha = self._linha_de(norma)
+        if linha is not None:
+            return linha["fonte"].strip(), linha["o_que_diz"].strip()
+        da_tabela = self._normas.tabela.dispositivos
+        fontes = [d.fonte for d in da_tabela if d.diploma == norma.diploma and _oficial(d.fonte)]
+        lei = self._da_lista(norma)
+        fontes += [x["fonte"].strip() for x in self._linhas if lei and x["diploma"] == lei.id]
+        return (fontes[0] if fontes else ""), ""
+
+    def em_linha(self, norma: citacoes.NormaLida) -> str:
+        """ "art. 39, III, do CDC: venda casada, serviço não pedido", para o pedido à IA."""
+        tabela = self._normas.tabela
+        dispositivo = citacoes.na_tabela(norma, tabela)
+        diz = dispositivo.assunto if dispositivo is not None else self.prova(norma)[1]
+        return _com_o_que_diz(citacoes.rotulo(norma, tabela), diz)
+
+    def da_ficha(self, escrita: str) -> str:
+        """O mesmo, para a norma como a ficha da petição a traz ("CPC, art. 104")."""
+        if escrita not in self._das_fichas:
+            exata = self._por_nome.get(escrita)
+            if exata is not None:
+                diz = exata["o_que_diz"].strip()
+            else:
+                ditas = [self.em_linha(n).partition(": ")[2] for n in self.lidas(escrita)]
+                diz = "; ".join(dict.fromkeys(d for d in ditas if d))
+            self._das_fichas[escrita] = _com_o_que_diz(escrita, diz)
+        return self._das_fichas[escrita]
+
+    @functools.cached_property
+    def _por_nome(self) -> Mapping[str, dict[str, str]]:
+        return {f"{x['diploma']}, {x['dispositivo']}": x for x in self._linhas}
+
+    @functools.cached_property
+    def _das_fichas(self) -> dict[str, str]:
+        return {}
+
     def _cita_a_lista(self, trecho: str) -> bool:
         """ "Lei nº 9.656, de 3 de junho de 1998" é o diploma "Lei 9.656/1998" da lista; e
         "art. 35-C da Lei 9.656/1998" cita um dispositivo dele."""
@@ -635,7 +722,7 @@ class NormasDosLotes:
         """As citações do texto que a tabela da fábrica confirma, com o nome da lista."""
         conferida = self._normas.conferir(texto)
         reprovados = {d.extraido for d in conferida.item.divergencias}
-        nomes = {d.id: {d.nome, *d.formas} for d in self._normas.tabela.diplomas}
+        nomes = {d.id: {d.nome, *d.formas} for d in self._normas.diplomas}
         chaves: set[Chave] = set()
         for c in conferida.resolvidas:
             if c.trecho in reprovados:

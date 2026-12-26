@@ -342,9 +342,6 @@ def aplicar_versao(
     if ja is not None:  # retomada: a versão foi gravada antes da interrupção
         return ja
     banco = elementos.Banco(arquivos)
-    fora = banco.normas.bloqueadas(texto)
-    if fora:  # brief 047: antes de gravar qualquer coisa
-        raise revisao_trechos.ErroRevisao(f"{caso}: {elementos.nao_gravei(fora[0])}")
     ficha = _ficha(arquivos, rodada, caso)
     versao, lista = blocos_atuais(arquivos, rodada, caso, banco)
     bloco = next((b for b in lista if b.trecho == trecho), None)
@@ -353,7 +350,8 @@ def aplicar_versao(
     nova, exemplo = _trocar(servicos, banco, ficha, rodada, versao, bloco, texto, "pessoa")
     if not _mesma_estrutura(versao.marcada, nova):
         raise revisao_trechos.ErroRevisao(
-            f"{caso}, trecho {bloco.numero}: a versão correta mudaria as partes da petição"
+            f"{caso}, trecho {bloco.numero}: a versão correta mudaria as partes da petição. Tire "
+            "dela as linhas que começam com “## ” ou “<!--”, salve de novo e aplique"
         )
     valem = {b.parte: b for b in lista}
     avisos = _divergencias_novas(
@@ -513,11 +511,11 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
         codigo = elementos.codigo_do_exemplo(origem.trecho_novo)
         ficha = _ficha(arquivos, rodada, caso)
         novo, pai = origem.trecho_novo, origem.trecho_antigo
-        if banco.normas.bloqueadas(parte.texto):
-            return  # brief 047: versão antiga com norma fora da lista não vira exemplo
         quem: OrigemExemplo = (
             "ia_forte" if origem.origem == "correcao" else _quem_escreveu(banco, origem.restaura)
         )
+        if quem != "pessoa" and banco.normas.bloqueadas(parte.texto):
+            return  # brief 047: versão antiga da IA com norma fora da lista não vira exemplo
         banco.gravar_exemplo(
             _exemplo_novo(servicos, ficha, rodada, numero, codigo, novo, pai, parte, quem)
         )
@@ -773,9 +771,12 @@ def _caso(arquivos: Arquivos, caso: str) -> CasoBase:
     return base.caso_por_id(arquivos, caso)
 
 
-def _conteudo(origem: Origem, alvo: Alvo, marcada: str, servicos: Servicos) -> str:
+def _conteudo(
+    origem: Origem, alvo: Alvo, marcada: str, servicos: Servicos, normas: Sequence[str]
+) -> str:
     linhas = [
         *_cabeca(origem, servicos.arquivos),
+        *normas,
         "## Trecho atual",
         "",
         alvo.bloco.texto,
@@ -883,8 +884,9 @@ class Estimador:
             self._estruturas[chave] = len(_estrutura(origem, alvo.ficha, self.servicos, da_peticao))
         return self._estruturas[chave]
 
-    def custo(self, origem: Origem, alvos: Sequence[Alvo]) -> int:
+    def custo(self, origem: Origem, alvos: Sequence[Alvo], normas: Sequence[str] = ()) -> int:
         cabeca = len("\n".join(_cabeca(origem, self.servicos.arquivos))) if alvos else 0
+        cabeca += len("\n".join(normas))
         total = 0
         for alvo in alvos:
             peticao, conferir = self._da_peticao(alvo)
@@ -997,7 +999,9 @@ def _um_trecho(
     servicos: Servicos,
     contextos: dict[str, object],
     andamento: Andamento,
+    normas: Sequence[str] = (),
 ) -> AtualizacaoTrecho:
+    """`normas` (brief 056): a seção do pedido com as normas que o trecho novo pode citar."""
     arquivos = servicos.arquivos
     api = servicos.api_claude
     if api is None:
@@ -1026,7 +1030,7 @@ def _um_trecho(
             origem, ficha, servicos, revisao_trechos.variantes_da_peticao(lista)
         ),
         "ficha": caso.model_dump_json(indent=2),
-        "conteudo": _conteudo(origem, alvo, versao.marcada, servicos),
+        "conteudo": _conteudo(origem, alvo, versao.marcada, servicos, normas),
     }
     antes = base.regras_do_programa(versao.marcada, ficha.tipo, servicos, valem)
     motivo = ""

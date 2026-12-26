@@ -65,6 +65,7 @@ __all__ = [
     "assinatura",
     "congelar_validacoes",
     "estimar",
+    "normas_da_rodada",
     "novidades_da_rodada",
     "preparar",
     "rodada_inicial",
@@ -126,8 +127,21 @@ def congelar_validacoes(rodada: str, tipos: Sequence[str], servicos: Servicos) -
         )
     arquivos.gravar_json(
         caminho_validacoes(rodada),
-        ValidacoesRodada(rodada=rodada, tipos=lista, quando=servicos.relogio()),
+        ValidacoesRodada(
+            rodada=rodada,
+            tipos=lista,
+            quando=servicos.relogio(),
+            normas=list(citacoes.normas(arquivos).do_responsavel),
+        ),
     )
+
+
+def normas_da_rodada(rodada: str, arquivos: Arquivos) -> citacoes.Normas:
+    """Brief 056: a tabela e as normas do responsável que valiam quando a rodada foi aberta."""
+    caminho = caminho_validacoes(rodada)
+    if not arquivos.existe(caminho):
+        return citacoes.normas(arquivos, ())
+    return citacoes.normas(arquivos, arquivos.ler_json(caminho, ValidacoesRodada).normas)
 
 
 def _da_rodada(peca: RefPeca, arquivos: Arquivos) -> ValidacoesTipo | None:
@@ -156,13 +170,14 @@ def validacoes_em_markdown(peca: RefPeca, ficha: FichaQualquer, servicos: Servic
     if correcoes:
         secoes.append(revisao_trechos.orientacoes_em_markdown(correcoes))
     banco = elementos.Banco(arquivos)
+    normas = normas_da_rodada(peca.rodada, arquivos)
     linhas: list[str] = []
     nomes = {e.codigo: e.nome for e in elementos.ler_catalogo_gravado(arquivos).elementos}
     for codigo, ids in valem.modelos.items():
         lidos = [
             e
             for id_ in ids
-            if (e := banco.exemplo(id_)) is not None and not banco.normas.bloqueadas(e.texto)
+            if (e := banco.exemplo(id_)) is not None and not normas.bloqueadas(e.texto)
         ]
         # A ordem do banco: primeiro os da mesma matéria da ficha.
         lidos.sort(key=lambda e: e.materia != ficha.casa_matriz.materia)
@@ -778,7 +793,6 @@ def novidades_da_rodada(rodada: str, arquivos: Arquivos) -> revisao_trechos.Novi
     novas: list[tuple[str, revisao_trechos.DecisaoLida]] = []
     avisos: list[str] = []
     ultimas = _ultimas(arquivos)
-    normas = citacoes.normas(arquivos)
     for caminho in caminhos:
         caso = peticao_do_formulario(caminho.name)
         if respondida(ler_peticao(caso, arquivos), arquivos):
@@ -790,10 +804,6 @@ def novidades_da_rodada(rodada: str, arquivos: Arquivos) -> revisao_trechos.Novi
         for d in lidas:
             ultima = ultimas.get(d.trecho)
             if d.decisao != _aplicada(ultima):
-                fora = normas.bloqueadas(d.versao) if d.decisao == "reprovo" else []
-                if fora:  # brief 047: escrita direto no formulário, ou antes desta regra
-                    avisos.append(f"{caso}, trecho {d.numero}: {elementos.nao_gravei(fora[0])}")
-                    continue
                 novas.append((caso, d))
             elif d.decisao == "reprovo" and ultima and _texto_mudou(d, ultima, arquivos):
                 if especie_do_trecho(d.trecho) != "bloco":  # só a resposta o usa
@@ -1238,5 +1248,6 @@ def _resultado_desde(
         inicio.atualizacoes :
     ]
     r.no_banco = revisao_trechos.no_banco_desde(inicio.quando, arquivos)
+    r.normas = propagacao.normas_desde(inicio.quando, arquivos)
     r.custo_milionesimos = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
     return r

@@ -20,6 +20,7 @@ A correção vai valer para todas as petições parecidas. Diga também como ach
 - trocas: a lista de trocas de texto exato, quando a correção é só de forma (uma expressão, uma grafia, um campo entre colchetes). Em cada uma, "de" é o texto como está no trecho reprovado, com as mesmas maiúsculas e a mesma pontuação, e "para" é o texto que entra no lugar. Havendo versão correta, as trocas, juntas, têm de transformar o trecho reprovado exatamente nela. Se a correção muda o conteúdo, ou se a troca puder dar errado em outra petição, deixe a lista vazia.
 - termos_de_busca: palavras ou expressões curtas que aparecem nos trechos com o mesmo problema, sem diferença entre maiúsculas e minúsculas. Servem para separar o que será lido.
 - busca_completa: verdadeiro se o problema não se acha por palavras (por exemplo, falta de uma informação) e é preciso ler todos os trechos do elemento; falso se os termos ou as trocas bastam.
+- falta_de_norma: verdadeiro se o erro apontado é a ausência de fundamento legal (o trecho afirma um direito sem dizer a lei, o artigo, a súmula ou o julgado em que se apoia). Então só serão lidas as seções que não citam nenhuma norma. Falso se o erro é outro, inclusive norma errada ou mal aplicada.
 
 ## Material recebido
 

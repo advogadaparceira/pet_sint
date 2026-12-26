@@ -17,7 +17,12 @@ uma versão correta sem motivo (o id do exemplo dela) ou uma regra de forma (`F0
    uma vez e vai para todas (brief 055).
 
 Nas três, a troca que mude marca ou título, traga norma sem prova, dado que pareça real ou
-colchete fora do padrão não é feita: o trecho fica como está e vai às dúvidas.
+colchete fora do padrão não é feita: o trecho fica como está e vai às dúvidas. Brief 056: o
+texto que o responsável escreveu só não entra se mudar marca ou título; o resto é aviso.
+
+As normas que ele escreve entram em `saida/acervo/normas_do_responsavel.jsonl`
+(`acertar_normas`) enquanto a correção delas vale, e a IA pode citá-las. Se o erro é a falta
+de norma, a IA só lê as seções que não citam nenhuma.
 
 O que já foi feito é lido do disco, das versões e das linhas gravadas; nada é olhado nem
 pedido duas vezes. Por isso aplicar de novo continua de onde parou, e a petição que entrou
@@ -27,6 +32,7 @@ no banco depois recebe as correções antigas.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import functools
 import hashlib
 import math
@@ -49,6 +55,7 @@ from fabrica.comum.formatos import (
     Correcao,
     CorrecaoClassificada,
     ExemploElemento,
+    NormaDoResponsavel,
     OrigemVersao,
     Propagacao,
     ReescritaUnica,
@@ -59,6 +66,7 @@ from fabrica.comum.formatos import (
     RespostaAtualizacao,
     RespostaConfirmacao,
     RespostaTriagem,
+    TabelaNormas,
     Triagem,
     TrocaDeTexto,
 )
@@ -76,6 +84,9 @@ INSTRUCAO_CONFIRMACAO = "instrucoes/confirmar_troca.md"
 TRIAGEM, CONFIRMACAO = "triar_trechos", "confirmar_troca"
 SEM_RESPOSTA = "a IA não respondeu sobre este trecho"
 OUTRA_DEPOIS = "outra correção mexeu depois no mesmo trecho"
+COMO_ACERTAR = (
+    "Deixe as linhas que começam com “#” ou “<!--” iguais às do trecho e responda de novo"
+)
 _COLCHETES = re.compile(r"\[[^\[\]\n]*\]")
 
 Onde = tuple[str, int]  # petição e parte
@@ -122,6 +133,12 @@ class Causa:
         """A petição-modelo de onde a correção veio; vazio se veio da fábrica."""
         do_modelo = self.rodada and not revisao_fabrica.da_fabrica(self.rodada)
         return f"{self.rodada}_{self.caso}" if do_modelo else ""
+
+    @property
+    def escritos(self) -> list[str]:
+        """O que o responsável escreveu nesta correção."""
+        motivo = self.correcao.motivo if self.correcao is not None else ""
+        return [x for x in (motivo, self.versao_texto) if x]
 
     @property
     def depende_do_caso(self) -> bool:
@@ -300,12 +317,7 @@ def causas(servicos: Servicos) -> list[Causa]:
     arquivos = servicos.arquivos
     banco = elementos.Banco(arquivos)
     lista = [Causa(id=r.id, nome=r.nome, regra=r) for r in ler_regras(arquivos)]
-    # Brief 047: a versão antiga com norma fora da lista não é modelo para ninguém.
-    versoes = [
-        v
-        for v in atualizacao._versoes_corretas(arquivos)
-        if not banco.normas.bloqueadas(v.texto_novo)
-    ]
+    versoes = atualizacao._versoes_corretas(arquivos)
     da_correcao = {v.correcao: v for v in versoes if v.correcao}
     por_id = {v.causa: v for v in versoes}
     trecho_da_versao = {v.causa: v.trecho_antigo for v in versoes}
@@ -433,14 +445,19 @@ def sem_ia(causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> SemIA | None:
     return SemIA(novo, "troca_de_forma", quantas) if quantas else None
 
 
-def _candidato(causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> bool:
-    """Camada 3: a IA tem de ler este texto?"""
+type SemNorma = Callable[[acervo.Peticao, acervo.Trecho], bool]
+
+
+def _candidato(causa: Causa, p: acervo.Peticao, t: acervo.Trecho, sem_norma: SemNorma) -> bool:
+    """Camada 3: a IA tem de ler este texto? `sem_norma`: a seção do trecho não cita nenhuma."""
     if causa.regra is not None or p.id == causa.peticao:
         return False
     igual = _igualar(t.texto)
     if causa.versao_texto and igual == _igualar(causa.versao_texto):
         return False
     do_elemento = _do_mesmo_elemento(causa, p, t) and _no_alcance(causa, p, t)
+    if causa.classificada is not None and causa.classificada.falta_de_norma:  # brief 056
+        return do_elemento and sem_norma(p, t)
     if do_elemento and causa.reprovado and igual == _igualar(causa.reprovado):
         return True
     c = causa.classificada
@@ -607,13 +624,28 @@ class Conferente:
     def _normas(self) -> acervo.NormasDosLotes:
         return acervo.NormasDosLotes(self.servicos)
 
+    def quebra(self, t: acervo.Trecho, novo: str) -> str:
+        """O que nem o texto do responsável pode fazer com o arquivo; vazio se nada."""
+        if not novo.strip():
+            return "o trecho ficaria vazio"
+        if acervo.estrutura(t.texto) != acervo.estrutura(novo):
+            return "a troca mudaria as marcas ou os títulos da petição"
+        return ""
+
     def achados(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str) -> list[str]:
         if not novo.strip():
-            return ["o trecho ficaria vazio"]
-        fora = []
-        if acervo.estrutura(t.texto) != acervo.estrutura(novo):
-            fora.append("a troca mudaria as marcas ou os títulos da petição")
+            return [self.quebra(t, novo)]
+        fora = [quebra] if (quebra := self.quebra(t, novo)) else []
+        return fora + self.do_conteudo(causa, p, t, novo)
+
+    def do_conteudo(
+        self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str
+    ) -> list[str]:
+        fora: list[str] = []
         normas = self._normas.novas_sem_prova(t.texto, novo)
+        if normas:  # brief 056: valem também as da petição inteira, da ficha e da correção
+            ja = "\n".join([p.texto, *p.normas, *causa.escritos])
+            normas = self._normas.novas_sem_prova(ja, novo)
         if p.origem == acervo.BASE:  # o trecho vai ao banco, que só aceita a tabela da fábrica
             normas += [n for n in self._banco.normas.bloqueadas(novo) if n not in normas]
         fora += [f"norma sem prova: {n}" for n in normas]
@@ -725,6 +757,7 @@ def _falta(
     historico: Historico,
     triagens: Mapping[tuple[str, str, str], Triagem],
     reescritas: Mapping[tuple[str, Exato], ReescritaUnica],
+    sem_norma: SemNorma,
 ) -> Falta:
     falta = Falta(causa)
     grupos: dict[str, Grupo] = {}
@@ -741,7 +774,7 @@ def _falta(
             novo = sem_ia(causa, p, t)
             if novo is not None:
                 (falta.iguais if novo.camada == "texto_igual" else falta.formas).add(p.id)
-            elif _candidato(causa, p, t):
+            elif _candidato(causa, p, t, sem_norma):
                 pronta = reescritas.get((causa.id, _exato(t)))
                 if pronta is not None and p.origem != acervo.BASE:
                     falta.prontos.append((p, t, pronta))
@@ -807,7 +840,24 @@ class Levantamento:
         self._modelos = atualizacao.Estimador(servicos)
 
     def falta(self, causa: Causa) -> Falta:
-        return _falta(causa, self.banco, self.historico, self.triagens, self.reescritas)
+        return _falta(
+            causa, self.banco, self.historico, self.triagens, self.reescritas, self._sem_norma
+        )
+
+    @functools.cached_property
+    def normas(self) -> NormasDoPedido:
+        return NormasDoPedido(self.servicos)
+
+    @functools.cached_property
+    def _secoes(self) -> dict[str, bool]:
+        return {}
+
+    def _sem_norma(self, p: acervo.Peticao, t: acervo.Trecho) -> bool:
+        """Brief 056: a seção do trecho não cita norma nenhuma."""
+        secao = acervo.secao(p, t)
+        if secao not in self._secoes:
+            self._secoes[secao] = not self.normas.tabela.cita(secao)
+        return self._secoes[secao]
 
     def alcance(self, causa: Causa) -> Alcance:
         falta = self.falta(causa)
@@ -877,13 +927,17 @@ class Levantamento:
 
     def _custo_de_reescrever(self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> int:
         """O pior caso: dois pedidos, cada um repetido, e a confirmação, repetida."""
+        normas = self.normas.em_markdown(causa, [p])
         if p.origem == acervo.BASE:
             origem, alvo = _origem(causa, t), _alvo(p, t, self.servicos)
-            return self._modelos.custo(origem, [alvo]) if alvo is not None else 0
+            return self._modelos.custo(origem, [alvo], normas) if alvo is not None else 0
         cabeca = self._cabeca(causa, t.codigo)
         caracteres = cabeca + len(p.ficha) + len(p.texto) + len(t.texto)
         olhar = atualizacao._custo_de(
-            self.servicos, atualizacao.TAREFA, caracteres, RespostaAtualizacao
+            self.servicos,
+            atualizacao.TAREFA,
+            caracteres + len("\n".join(normas)),
+            RespostaAtualizacao,
         )
         conferir = atualizacao._custo_de(
             self.servicos, CONFIRMACAO, caracteres + len(t.texto), RespostaConfirmacao
@@ -931,6 +985,42 @@ def _alvo(p: acervo.Peticao, t: acervo.Trecho, servicos: Servicos) -> atualizaca
 def _cartao(codigo: str, arquivos: Arquivos) -> str:
     catalogo = elementos.ler_catalogo_gravado(arquivos)
     return elementos.ficha_do_elemento(codigo, catalogo, citacoes.normas(arquivos))
+
+
+class NormasDoPedido:
+    """Brief 056, seção 4: as normas que a IA pode citar no trecho novo, além das listas que
+    já podia usar: as da correção do responsável e as que já estão na petição."""
+
+    def __init__(self, servicos: Servicos) -> None:
+        self.tabela = citacoes.normas(servicos.arquivos)
+        self._lotes = acervo.NormasDosLotes(servicos)
+        self._dos_textos: dict[str, list[str]] = {}
+
+    def _do_texto(self, texto: str) -> list[str]:
+        if texto not in self._dos_textos:
+            self._dos_textos[texto] = [self._lotes.em_linha(n) for n in self._lotes.lidas(texto)]
+        return self._dos_textos[texto]
+
+    def _da_peticao(self, p: acervo.Peticao) -> list[str]:
+        """Nos lotes, a lista da ficha; sem ela, o que o texto cita."""
+        if p.normas:
+            return [self._lotes.da_ficha(n) for n in p.normas]
+        return self._do_texto(p.texto)
+
+    def em_markdown(self, causa: Causa, peticoes: Sequence[acervo.Peticao]) -> list[str]:
+        """A seção do pedido. Com várias petições, só as normas que todas elas têm."""
+        da_correcao = [n for escrito in causa.escritos for n in self._do_texto(escrito)]
+        listas = [self._da_peticao(p) for p in peticoes]
+        de_todas = [n for n in listas[0] if all(n in outra for outra in listas[1:])]
+        linhas = ["## Lista de normas que o trecho novo pode citar", ""]
+        for titulo, normas in (
+            ("Da correção do revisor:", da_correcao),
+            ("Da própria petição:", de_todas),
+        ):
+            linhas += [titulo, *(f"- {n}" for n in dict.fromkeys(normas)), ""]
+            if not normas:
+                linhas[-1:] = ["- (nenhuma)", ""]
+        return linhas
 
 
 def _cabeca_do_pedido(causa: Causa, codigo: str, servicos: Servicos) -> list[str]:
@@ -1043,6 +1133,7 @@ class _Aplicacao:
         self.andamento = atualizacao.Andamento()
         self.conferente = Conferente(servicos)
         self._contextos: dict[str, object] = {}
+        self._ditos: set[str] = set()
         self._ler()
 
     def _ler(self) -> None:
@@ -1094,12 +1185,26 @@ class _Aplicacao:
                 if novo is None:
                     continue
                 achados = self.conferente.achados(causa, p, t, novo.texto)
+                if novo.camada == "texto_igual":  # brief 056: o texto é do responsável
+                    achados = self._so_o_que_quebra(causa, t, novo.texto, achados)
                 if achados:
                     self._linha(causa, p, t, "duvida", novo.camada, "; ".join(achados))
                     continue
                 self.trocar(causa, p, t, novo.texto, novo.camada, novo.ocorrencias, causa.nome)
                 mudadas.add(id_)
         return len(mudadas)
+
+    def _so_o_que_quebra(
+        self, causa: Causa, t: acervo.Trecho, novo: str, achados: Sequence[str]
+    ) -> list[str]:
+        """O que sobra contra o texto do responsável; o resto vira aviso, dito uma vez."""
+        quebra = self.conferente.quebra(t, novo)
+        for achado in achados:
+            aviso = f"{causa.id}, aviso sobre o texto que o senhor escreveu: {achado}"
+            if achado != quebra and aviso not in self._ditos:
+                self._ditos.add(aviso)
+                self.avisar(aviso)
+        return [quebra] if quebra else []
 
     def trocar(
         self,
@@ -1230,7 +1335,12 @@ class _Aplicacao:
             )
         else:
             feita = atualizacao._um_trecho(
-                _origem(causa, t), alvo, self.servicos, self._contextos, self.andamento
+                _origem(causa, t),
+                alvo,
+                self.servicos,
+                self._contextos,
+                self.andamento,
+                self.levantamento.normas.em_markdown(causa, [p]),
             )
             self.banco.reler_da_base(p.id)
         self.historico.olhados[causa.id, p.id, t.parte] = feita
@@ -1293,11 +1403,13 @@ class _Aplicacao:
             return f"acervo_{causa.id}_grupo_{impressao}", partes
 
         aparece = [f"- {contexto}" for contexto in _contextos(pares)]
+        normas = self.levantamento.normas.em_markdown(causa, [q for q, _ in pares])
         inteira = elementos.sem_marcadores(p.texto).strip()
         peca, partes = pedido(
             atualizacao.INSTRUCAO,
             p.ficha,
             [
+                *normas,
                 *("## Trecho atual", "", t.texto, ""),
                 *("## Petições em que este mesmo trecho aparece", "", *aparece, ""),
                 *("## Petição inteira (uma delas)", "", inteira),
@@ -1362,17 +1474,23 @@ class _Aplicacao:
         peca = f"acervo_{p.id}_{causa.id}_p{t.parte}_{_impressao(t.texto, 8)}"
         cabeca = _cabeca_do_pedido(causa, t.codigo, self.servicos)
 
-        def conteudo(titulo: str, trecho: Sequence[str], peticao: str) -> str:
+        def conteudo(
+            titulo: str, trecho: Sequence[str], peticao: str, normas: Sequence[str] = ()
+        ) -> str:
+            corpo = [f"## {titulo}", "", *trecho, "", "## Petição inteira", ""]
             inteira = elementos.sem_marcadores(peticao).strip()
-            return "\n".join(
-                [*cabeca, f"## {titulo}", "", *trecho, "", "## Petição inteira", "", inteira, ""]
-            )
+            return "\n".join([*cabeca, *normas, *corpo, inteira, ""])
 
         partes = {
             "instrucoes": arquivos.ler_texto(atualizacao.INSTRUCAO),
             "estrutura": _cartao(t.codigo, arquivos),
             "ficha": p.ficha,
-            "conteudo": conteudo("Trecho atual", [t.texto], p.texto),
+            "conteudo": conteudo(
+                "Trecho atual",
+                [t.texto],
+                p.texto,
+                self.levantamento.normas.em_markdown(causa, [p]),
+            ),
         }
         rodada = self._rodada(causa)
         for vez in range(1, atualizacao.PEDIDOS_AO_AGENTE + 1):
@@ -1436,6 +1554,7 @@ def propagar(
 ) -> atualizacao.Andamento:
     """Leva ao banco inteiro o que falta de cada causa. `so_de_graca`: só as camadas 1 e 2,
     sem API (o botão "Levar ao banco o que já foi decidido")."""
+    acertar_normas(servicos, avisar)  # brief 056: antes de conferir qualquer troca
     aplicacao = _Aplicacao(servicos, avisar)
     banco = aplicacao.banco
     aplicacao.andamento.fora += [*banco.avisos, *(f"{i}: {m}" for i, m in banco.fora)]
@@ -1443,6 +1562,132 @@ def propagar(
         avisar(motivo)
     aplicacao.tudo(so_de_graca)
     return aplicacao.andamento
+
+
+# ---------------------------------------------------------------------------
+# As normas do responsável (brief 056)
+# ---------------------------------------------------------------------------
+
+
+def _escritos_do_responsavel(servicos: Servicos) -> list[tuple[str, str]]:
+    """(correção, texto) de tudo o que ele escreveu e continua valendo: o motivo e a versão
+    correta das reprovações não desfeitas nem trocadas, e as respostas às dúvidas. Aprovar o
+    que a IA escreveu, inclusive a proposta de uma dúvida, não conta."""
+    arquivos = servicos.arquivos
+    banco = elementos.Banco(arquivos)
+    ultimas = banco.ultimas_decisoes()
+    versoes = {
+        (o.trecho_antigo, o.rodada, o.caso): o
+        for o in atualizacao.todas_as_origens(arquivos)
+        if o.origem == "versao_correta"
+    }
+    lista: list[tuple[str, str]] = []
+    for onde, e in ultimas.items():
+        # Com versão, o evento é o da petição inteira; os da fábrica vêm a seguir.
+        if e.evento != "reprovado_pelo_responsavel" or e.versao is not None:
+            continue
+        if revisao_fabrica.da_fabrica(e.rodada):
+            continue
+        v = versoes.get(onde)
+        if v is not None:
+            depois = ultimas.get((v.trecho_novo, *onde[1:]))
+            if depois is None or depois.evento != "aprovado_pelo_responsavel":
+                continue  # a versão correta foi desfeita ou trocada por outra
+            lista.append((e.item or v.causa, v.texto_novo))
+        lista.append((e.item or e.exemplo, e.motivo))
+    for trecho, e in revisao_fabrica._ultimas(arquivos).items():
+        do_bloco = revisao_fabrica.especie_do_trecho(trecho) == "bloco"
+        if e.evento != "reprovado_pelo_responsavel" or not do_bloco:
+            continue
+        modelo = banco.exemplo(e.novo_exemplo) if e.novo_exemplo else None
+        textos = [e.motivo, modelo.texto if modelo is not None else ""]
+        lista += [(e.item or e.novo_exemplo or trecho, x) for x in textos]
+    linhas = {(x.causa, x.peticao, x.parte): x for x in arquivos.ler_linhas(PROPAGACAO, Propagacao)}
+    respostas = [x for x in linhas.values() if (x.situacao, x.motivo) == ("respondida", "texto")]
+    if respostas:
+        feitas = Historico(arquivos).feitas
+        for x in respostas:
+            delas = [f for f in feitas.get((x.peticao, x.parte), []) if f.causa == x.causa]
+            if not delas or delas[-1].acao != "desfazer":
+                lista.append((x.causa, x.proposta))
+    return [(id_, texto) for id_, texto in lista if texto.strip()]
+
+
+def acertar_normas(servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None) -> None:
+    """Põe `normas_do_responsavel.jsonl` de acordo com o que ele escreveu e ainda vale: uma
+    linha para cada norma que entra e para cada uma que sai. O link é achado aqui; sem ele, a
+    norma entra do mesmo modo. Repetir não grava nada."""
+    arquivos = servicos.arquivos
+    tabela = citacoes.normas(arquivos).tabela
+    lotes = acervo.NormasDosLotes(servicos)
+    usadas: dict[tuple[str, citacoes.Chave], citacoes.NormaLida] = {}
+    for id_, texto in _escritos_do_responsavel(servicos):
+        for n in lotes.lidas(texto):
+            if citacoes.na_tabela(n, tabela) is None:
+                usadas.setdefault((id_, citacoes.chave_da_norma(n)), n)
+    gravadas = {
+        (n.correcao, citacoes.chave_da_norma(n)): n
+        for n in arquivos.ler_linhas(citacoes.DO_RESPONSAVEL, NormaDoResponsavel)
+    }
+    antes = {onde for onde, n in gravadas.items() if n.situacao == "entrou"}
+    for onde, n in usadas.items():
+        if onde in antes:
+            continue
+        fonte, diz = lotes.prova(n)
+        nova = NormaDoResponsavel(
+            situacao="entrou",
+            trecho=n.trecho,
+            diploma=n.diploma,
+            artigo=n.artigo,
+            paragrafo=n.paragrafo,
+            inciso=n.inciso,
+            alinea=n.alinea,
+            origem="responsavel",
+            correcao=onde[0],
+            fonte=fonte,
+            o_que_diz=diz,
+            data=servicos.relogio(),
+        )
+        arquivos.acrescentar_linha(citacoes.DO_RESPONSAVEL, nova)
+        avisar(f"norma nova na fábrica: {_com_a_fonte(nova, tabela)}")
+    for onde in gravadas:
+        if onde in antes and onde not in usadas:
+            velha = gravadas[onde].model_copy(
+                update={"situacao": "saiu", "data": servicos.relogio()}
+            )
+            arquivos.acrescentar_linha(citacoes.DO_RESPONSAVEL, velha)
+
+
+def _com_a_fonte(n: NormaDoResponsavel, tabela: TabelaNormas) -> str:
+    return f"{citacoes.rotulo(n, tabela)}: {n.fonte or 'sem link'}"
+
+
+def normas_novas(texto: str, servicos: Servicos) -> list[str]:
+    """As que o texto do responsável acrescenta à fábrica, para a frase da página."""
+    normas = citacoes.normas(servicos.arquivos)
+    if not normas.bloqueadas(texto):
+        return []
+    ja = {citacoes.chave_da_norma(n) for n in normas.do_responsavel}
+    return [
+        citacoes.rotulo(n, normas.tabela)
+        for n in acervo.NormasDosLotes(servicos).lidas(texto)
+        if citacoes.na_tabela(n, normas.tabela) is None and citacoes.chave_da_norma(n) not in ja
+    ]
+
+
+def normas_desde(quando: datetime.datetime, arquivos: Arquivos) -> list[str]:
+    """As que entraram e as que saíram, para o relatório da aplicação."""
+    tabela = citacoes.normas(arquivos).tabela
+    linhas = arquivos.ler_linhas(citacoes.DO_RESPONSAVEL, NormaDoResponsavel)
+    valem = {citacoes.chave_da_norma(n) for n in citacoes.que_valem(linhas)}
+    ditas = [
+        f"{_com_a_fonte(n, tabela)} (correção {n.correcao})"
+        if n.situacao == "entrou"
+        else f"{citacoes.rotulo(n, tabela)}: saiu, porque nenhuma correção a usa mais"
+        for n in linhas
+        if n.data >= quando and (n.situacao == "entrou") == (citacoes.chave_da_norma(n) in valem)
+    ]
+    return list(dict.fromkeys(ditas))
 
 
 # ---------------------------------------------------------------------------
@@ -1456,6 +1701,7 @@ class Volta:
 
     mudadas: list[str]
     nao_mudadas: list[tuple[str, str]]  # petição e motivo
+    avisos: list[str] = field(default_factory=list)  # brief 056: sobre o texto do responsável
 
 
 def _causa(id_: str, servicos: Servicos) -> Causa:
@@ -1520,6 +1766,7 @@ def _voltar(
             restaura=ultima.trecho_antigo or None,
         )
         mudadas[p.id] = None
+    acertar_normas(servicos)  # brief 056: a resposta desfeita leva as normas dela
     return Volta(list(mudadas), nao)
 
 
@@ -1636,8 +1883,9 @@ def duvidas(servicos: Servicos) -> list[Duvida]:
 def responder(
     id_: str, resposta: Literal["fica", "proposta", "texto"], texto: str, servicos: Servicos
 ) -> Volta:
-    """A resposta do responsável vale para o grupo inteiro. O texto dele passa pela mesma
-    conferência do programa; com algum achado, nada muda e a frase diz o porquê."""
+    """A resposta do responsável vale para o grupo inteiro. A proposta da IA passa pela mesma
+    conferência do programa; com algum achado, nada muda e a frase diz o porquê. Brief 056:
+    no texto dele, só impede o que mudaria as marcas ou os títulos; o resto é aviso."""
     duvida = next((d for d in duvidas(servicos) if d.id == id_), None)
     if duvida is None:
         raise revisao.ErroRevisao("esta dúvida já foi respondida")
@@ -1645,6 +1893,7 @@ def responder(
     causa = _causa(duvida.causa, servicos)
     novo = duvida.proposta if resposta == "proposta" else texto.strip("\n")
     pares = []
+    avisos: list[str] = []
     nao: list[tuple[str, str]] = []
     fora = dict(aplicacao.banco.fora)
     for peticao, parte in duvida.onde:
@@ -1662,6 +1911,10 @@ def responder(
             raise revisao.ErroRevisao("escreva o texto do trecho")
         for p, t, _ in pares:
             achados = aplicacao.conferente.achados(causa, p, t, novo)
+            if resposta == "texto":
+                quebra = aplicacao.conferente.quebra(t, novo)
+                avisos += [a for a in achados if a != quebra and a not in avisos]
+                achados = [f"{quebra}. {COMO_ACERTAR}"] if quebra else []
             if achados:
                 raise revisao.ErroRevisao(f"nada mudou. {p.id}: {'; '.join(achados)}")
     mudadas = []
@@ -1678,7 +1931,8 @@ def responder(
                     update={"situacao": "respondida", "quando": servicos.relogio()}
                 )
                 servicos.arquivos.acrescentar_linha(PROPAGACAO, respondida)
-    return Volta(list(dict.fromkeys(mudadas)), nao)
+    acertar_normas(servicos)
+    return Volta(list(dict.fromkeys(mudadas)), nao, avisos)
 
 
 def previsao(alcances: Iterable[Alcance], servicos: Servicos) -> int:

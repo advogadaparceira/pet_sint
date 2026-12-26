@@ -26,7 +26,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
-from fabrica import estado, estruturas, matriz
+from fabrica import estado, estruturas, matriz, revisao_fabrica
 from fabrica.comum import normalizacao as norm
 from fabrica.comum.api_claude import nome_do_pedido
 from fabrica.comum.congelamento import Congelamento
@@ -50,6 +50,7 @@ from fabrica.comum.formatos import (
     Gabarito,
     ListaConferencia,
     ListasFicticias,
+    NormaDoResponsavel,
     Ocorrencia,
     Pedido,
     Perfil,
@@ -104,6 +105,10 @@ class Material:
     erros: CatalogoErros
     feriados: list[datetime.date]
     perfis: dict[str, Perfil]
+    do_responsavel: tuple[NormaDoResponsavel, ...] = ()  # brief 056: as da rodada
+
+    def conferir(self, texto: str) -> citacoes.Conferencia:
+        return citacoes.conferir(texto, self.tabela, self.formas, self.do_responsavel)
 
 
 @dataclass(frozen=True)
@@ -430,7 +435,7 @@ def _citacao_fora_da_tabela(m: Material, rng: random.Random) -> Copia | None:
             if novo in artigos:
                 continue
             copia = _copia(m, "citacao_fora_da_tabela", inicio, fim, novo)
-            if citacoes.conferir(copia.texto, m.tabela, m.formas).item.resposta == "nao_passa":
+            if m.conferir(copia.texto).item.resposta == "nao_passa":
                 return copia
     return None
 
@@ -527,7 +532,7 @@ def _funcao_trocada(m: Material, rng: random.Random) -> Copia | None:
                 (c.diploma, citacoes._artigo(c.artigo), citacoes._paragrafo(c.paragrafo))
                 for c in lidas
             }
-            passa = citacoes.conferir(copia.texto, m.tabela, m.formas).item.resposta == "passa"
+            passa = m.conferir(copia.texto).item.resposta == "passa"
             if citacoes.chave(par) in chaves and passa:
                 return copia
     return None
@@ -642,6 +647,7 @@ def material(ref: RefPeca, servicos: Servicos) -> Material:
         ),
         tabela=tabela,
         formas=arquivos.ler_json(citacoes.FORMAS, FormasDeNorma),
+        do_responsavel=revisao_fabrica.normas_da_rodada(ref.rodada, arquivos).do_responsavel,
         trecho=estruturas.trecho_da_tabela(
             tabela,
             ref.tipo,  # type: ignore[arg-type]
@@ -1033,7 +1039,7 @@ def itens_de_programa_da_copia(
         texto, extracao, m.ficha, m.montada, perfil(m), m.termos, m.feriados, m.config, pedidos
     )
     por_item = {r.item: r for r in de_regras}
-    cit = citacoes.conferir(texto, m.tabela, m.formas)
+    cit = m.conferir(texto)
     por_item["citacao_fora_da_tabela"] = cit.item
     if "dado_real" in m.catalogo.itens_conferencia:
         por_item["dado_real"] = regras.dado_real(

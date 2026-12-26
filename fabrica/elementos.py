@@ -698,14 +698,14 @@ class Banco:
 
     def gravar_exemplo(self, exemplo: ExemploElemento) -> bool:
         """Grava uma vez; se já existe, não grava de novo (retomada). Brief 047: com norma
-        fora da lista, não grava, qualquer que seja a origem."""
+        fora da lista, não grava; brief 056: salvo o texto do responsável."""
         if exemplo.origem is None:  # brief 043, G5
             raise ErroArquivo(f"{exemplo.id}: exemplo novo sem origem (ia_forte ou pessoa)")
         caminho = self.caminho(exemplo.id)
         if self.arquivos.existe(caminho):
             return False
         fora = self.normas.bloqueadas(exemplo.texto)
-        if fora:
+        if fora and exemplo.origem != "pessoa":
             raise NormaForaDaLista(f"{exemplo.id}: {nao_gravei(fora[0])}")
         self.arquivos.gravar_json(caminho, exemplo)
         return True

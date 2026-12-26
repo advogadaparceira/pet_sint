@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import docx
 
-from fabrica import revisao
+from fabrica import revisao, revisao_fabrica
 from fabrica.comum.congelamento import Congelamento
 from fabrica.comum.formatos import (
     CatalogoTipos,
@@ -160,7 +160,7 @@ def publicar(
     arquivos = servicos.arquivos
     escolhidas = publicaveis(rodada, servicos)
     textos = {p.ref.nome_versao: _texto(p, servicos) for p in escolhidas}
-    normas = citacoes.normas(arquivos)
+    normas = revisao_fabrica.normas_da_rodada(rodada, arquivos)  # brief 056
     recusadas = {n: porque for n, t in textos.items() if (porque := _problemas_de_norma(t, normas))}
     for nome, porque in recusadas.items():
         avisar(f"{nome} não foi publicada: {porque}")

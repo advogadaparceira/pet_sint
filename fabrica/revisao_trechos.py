@@ -657,7 +657,10 @@ def texto_invalido(texto: str) -> str:
     """Vazio se o motivo ou a versão correta pode ir ao formulário; senão, o porquê."""
     for linha in texto.split("\n"):
         if _LINHA_PROIBIDA.match(linha):
-            return f"a linha {linha[:30]!r} não pode começar assim"
+            return (
+                f"a linha “{linha[:30]}” quebraria o formulário. Mude o começo dela e salve de "
+                "novo; o que o senhor escreveu continua no campo"
+            )
     return ""
 
 
@@ -1210,10 +1213,6 @@ def salvar_decisao(
         porque = texto_invalido(texto)
         if porque:
             raise ErroRevisao(f"{nome_campo}: {porque}")
-    # Brief 047: a correção com norma fora da lista não é gravada. O artigo sem o nome da
-    # lei passa aqui: há petição aprovada com esse caso.
-    if decisao == "reprovo" and (fora := citacoes.normas(arquivos).bloqueadas(versao)):
-        raise ErroRevisao(elementos.nao_gravei(fora[0]))
     linhas = texto_atual.split("\n")
     inicio = next(
         (
@@ -1376,6 +1375,7 @@ class ResultadoRevisao:
     atualizacoes: list[AtualizacaoTrecho] = field(default_factory=list)  # brief 036
     no_banco: list[NoBanco] = field(default_factory=list)  # brief 054
     fora: list[str] = field(default_factory=list)  # brief 054: petições fora do alcance
+    normas: list[str] = field(default_factory=list)  # brief 056: as que entraram e saíram
     custo_milionesimos: int = 0  # brief 036: o gasto desta aplicação
     arquivo: Path | None = None
 
@@ -1392,6 +1392,7 @@ class ResultadoRevisao:
                 self.atualizacoes,
                 self.exemplos_retirados,
                 self.no_banco,
+                self.normas,
             )
         )
 
@@ -1452,10 +1453,6 @@ def _novidades(rodada: str, arquivos: Arquivos, banco: elementos.Banco) -> Novid
         ultima = ultimas.get((d.trecho, rodada, caso))
         aplicada = _DECISAO_DO_EVENTO.get(ultima.evento) if ultima is not None else None
         if d.decisao != aplicada:
-            fora = banco.normas.bloqueadas(d.versao) if d.decisao == "reprovo" else []
-            if fora:  # brief 047: escrita direto no formulário, ou antes desta regra
-                avisos.append(f"{caso}, trecho {d.numero}: {elementos.nao_gravei(fora[0])}")
-                continue
             novas.append((caso, d))
         elif d.decisao == "reprovo" and _texto_nao_aplicado(
             d, ultima, atualizacao.origens_da_peticao(arquivos, rodada, caso)
@@ -2314,6 +2311,7 @@ def _resultado_desde(inicio: AplicacaoRevisao, servicos: Servicos) -> ResultadoR
     linhas = arquivos.ler_linhas(atualizacao.ATUALIZACOES, AtualizacaoTrecho)
     r.atualizacoes = linhas[inicio.atualizacoes :]
     r.no_banco = no_banco_desde(inicio.quando, arquivos)
+    r.normas = propagacao.normas_desde(inicio.quando, arquivos)
     r.custo_milionesimos = servicos.gasto.total_gasto() - inicio.gasto_milionesimos
     return r
 
@@ -2417,6 +2415,8 @@ def _secoes_036(r: ResultadoRevisao, da_fabrica: bool) -> list[str]:
         linhas += [f"  - aviso do programa: {a}" for a in v.avisos]
     if not r.versoes:
         linhas.append("- nenhuma")
+    if r.normas:  # brief 056
+        linhas += ["", "## Normas novas na fábrica", "", *(f"- {n}" for n in r.normas)]
     feitas = r.atualizacoes
     contagem = {s: sum(a.situacao == s for a in feitas) for s in ("atualizado", "mantido")}
     pendentes = [a for a in feitas if a.situacao == "a_revisar"]

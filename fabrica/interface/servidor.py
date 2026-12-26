@@ -632,7 +632,14 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         raise ErroTrechoMudou(str(erro)) from None
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
-    return {"salvo": True, "lido": {"decisao": decisao, "motivo": motivo, "versao": versao}}
+    # Brief 056: a norma que só passa a existir na fábrica com esta correção, para a página
+    # dizer em uma linha.
+    escrito = f"{versao}\n{motivo}" if decisao == "reprovo" else ""
+    return {
+        "salvo": True,
+        "lido": {"decisao": decisao, "motivo": motivo, "versao": versao},
+        "normas_novas": propagacao.normas_novas(escrito, estado.servicos),
+    }
 
 
 def _das_novidades(estado: _Estado, rodada: str) -> tuple[revisao_trechos.Estimativa, str]:
@@ -955,7 +962,11 @@ def _post_duvida(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         )
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
-    return {"mudadas": len(volta.mudadas), "ficaram": [list(x) for x in volta.nao_mudadas]}
+    return {
+        "mudadas": len(volta.mudadas),
+        "ficaram": [list(x) for x in volta.nao_mudadas],
+        "avisos": volta.avisos,  # brief 056
+    }
 
 
 ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {

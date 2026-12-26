@@ -269,10 +269,10 @@ def test_norma_fora_das_listas_nao_entra_em_nenhuma_camada(
         versao = FATOS.replace("a inscrição de", norma) if igual else ""
         _reprovar(amb, "Cite a lei.", versao)
     assert _aplicar(amb) == 0
-    assert alvo in texto_atual(amb, "L01_01")
-    if igual:  # a versão correta com a norma nem chega a ser gravada, como antes
-        assert propagacao.causas(amb.servicos)[1:] == []
+    if igual:  # brief 056: o texto é do responsável, e a norma dele entra
+        assert versao in texto_atual(amb, "L01_01")
         return
+    assert alvo in texto_atual(amb, "L01_01")
     [duvida] = propagacao.duvidas(amb.servicos)
     assert duvida.onde == [("L01_01", 1)] and "12.345/2099" in duvida.motivo
 
@@ -556,11 +556,14 @@ def test_resposta_da_duvida_vale_para_o_grupo(com_duvida: Ambiente, resposta: An
     assert len(amb.api.enviados) == enviados and propagacao.duvidas(amb.servicos) == []
 
 
-def test_texto_da_resposta_passa_pela_conferencia(com_duvida: Ambiente) -> None:
+def test_texto_da_resposta_so_e_recusado_se_quebra_a_peticao(com_duvida: Ambiente) -> None:
     [duvida] = propagacao.duvidas(com_duvida.servicos)
     with pytest.raises(revisao_trechos.ErroRevisao, match="nada mudou"):
-        propagacao.responder(duvida.id, "texto", "CPF 123.456.789-09.", com_duvida.servicos)
+        propagacao.responder(duvida.id, "texto", "## Título\nTexto.", com_duvida.servicos)
     assert len(propagacao.duvidas(com_duvida.servicos)) == 1
+    # Brief 056: o que parece dado real vira aviso no texto dele.
+    volta = propagacao.responder(duvida.id, "texto", "CPF 123.456.789-09.", com_duvida.servicos)
+    assert volta.avisos and propagacao.duvidas(com_duvida.servicos) == []
 
 
 # A página -----------------------------------------------------------------

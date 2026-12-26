@@ -704,6 +704,27 @@ class CitacaoResolvida(Modelo):
     posicao: int
 
 
+class NormaDoResponsavel(Modelo):
+    """Brief 056: uma linha de `saida/acervo/normas_do_responsavel.jsonl`, só acrescentado:
+    a norma que o responsável escreveu numa correção e que não está na tabela da fábrica.
+
+    Sem `diploma`, o leitor não a entende (súmula, tema, julgado), e ela vale pelo texto
+    igual. A última linha da mesma correção e da mesma norma diz se ela ainda vale."""
+
+    situacao: Literal["entrou", "saiu"]
+    trecho: str  # como ele escreveu
+    diploma: str | None  # o id da tabela da fábrica ou, fora dela, o nome da lei
+    artigo: str | None
+    paragrafo: str | None
+    inciso: str | None
+    alinea: str | None
+    origem: Literal["responsavel"]
+    correcao: str  # a correção de onde veio: K0001 ou o id da versão correta
+    fonte: str  # o link oficial, ou vazio
+    o_que_diz: str  # o resumo da lista conferida dos lotes, ou vazio
+    data: datetime.datetime
+
+
 class CitacaoNaoResolvida(Modelo):
     trecho: str
     posicao: int
@@ -1669,6 +1690,7 @@ class CorrecaoClassificada(Modelo):
     trocas: list[TrocaDeTexto] = []
     termos_de_busca: list[str] = []
     busca_completa: bool = False
+    falta_de_norma: bool = False  # brief 056: o erro é a ausência de fundamento legal
 
 
 class Correcao(Modelo):
@@ -1706,6 +1728,9 @@ class ValidacoesRodada(Modelo):
     rodada: str
     tipos: list[ValidacoesTipo]
     quando: datetime.datetime
+    # Brief 056: as normas do responsável que valiam na abertura; as rodadas abertas antes
+    # não têm nenhuma.
+    normas: list[NormaDoResponsavel] = []
 
 
 class PeticaoARefazer(Modelo):
