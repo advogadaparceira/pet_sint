@@ -6,6 +6,7 @@ com campo a mais e com tipo errado é recusado. Todos os dados são fictícios.
 
 import copy
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1040,3 +1041,21 @@ def test_esquema_das_respostas_proibe_campo_a_mais(nome: str) -> None:
     objetos = _objetos(esquema)
     assert objetos
     assert all(objeto.get("additionalProperties") is False for objeto in objetos)
+
+
+def test_tabela_do_repositorio_tem_o_art_18_do_cdc_corrigido() -> None:
+    """Brief 049, versão 2: decisão do responsável de 25/12/2026, no lugar da de 28/11."""
+    caminho = Path(__file__).resolve().parent.parent / "dados/normas/tabela_normas.json"
+    tabela = f.TabelaNormas.model_validate_json(caminho.read_text("utf-8"))
+    assert tabela.versao == "2026-12-25-conferida-2"
+    [art18] = [d for d in tabela.dispositivos if d.id == "cdc_art18"]
+    assert "disparidade, com as indicações constantes do recipiente, da" in art18.texto_vigente
+    assert art18.fonte == (
+        "https://www2.camara.leg.br/legin/fed/lei/1990/"
+        "lei-8078-11-setembro-1990-365086-normaatualizada-pl.html"
+    )
+    assert art18.data_conferencia.isoformat() == "2026-12-25"
+    assert not any("com a indicações" in d.texto_vigente for d in tabela.dispositivos)
+    outros = [d for d in tabela.dispositivos if d.id != "cdc_art18"]
+    assert len(outros) == 55
+    assert all(d.fonte.startswith("https://www.planalto.gov.br/") for d in outros)

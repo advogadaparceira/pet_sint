@@ -1,5 +1,5 @@
 {
-  "versao": "2026-11-28-conferida-1",
+  "versao": "2026-12-25-conferida-2",
   "diplomas": [
     {
       "id": "cpc",
@@ -508,13 +508,13 @@
       "paragrafo": "caput",
       "assunto": "responsabilidade do fornecedor",
       "funcao": "consequencia",
-      "texto_vigente": "Os fornecedores de produtos de consumo duráveis ou não duráveis respondem solidariamente pelos vícios de qualidade ou quantidade que os tornem impróprios ou inadequados ao consumo a que se destinam ou lhes diminuam o valor, assim como por aqueles decorrentes da disparidade, com a indicações constantes do recipiente, da embalagem, rotulagem ou mensagem publicitária, respeitadas as variações decorrentes de sua natureza, podendo o consumidor exigir a substituição das partes viciadas.",
+      "texto_vigente": "Os fornecedores de produtos de consumo duráveis ou não duráveis respondem solidariamente pelos vícios de qualidade ou quantidade que os tornem impróprios ou inadequados ao consumo a que se destinam ou lhes diminuam o valor, assim como por aqueles decorrentes da disparidade, com as indicações constantes do recipiente, da embalagem, rotulagem ou mensagem publicitária, respeitadas as variações decorrentes de sua natureza, podendo o consumidor exigir a substituição das partes viciadas.",
       "tipos": [
         "peticao_inicial_jec",
         "embargos_declaracao"
       ],
-      "fonte": "https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm",
-      "data_conferencia": "2026-11-28"
+      "fonte": "https://www2.camara.leg.br/legin/fed/lei/1990/lei-8078-11-setembro-1990-365086-normaatualizada-pl.html",
+      "data_conferencia": "2026-12-25"
     },
     {
       "id": "cdc_art18_p1",
