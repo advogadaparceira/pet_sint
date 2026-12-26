@@ -38,7 +38,9 @@ from fabrica.comum.registro import Registro
 from fabrica.estado import Servicos
 from testes import apoio_config
 from testes.apoio_api import ComFluxo, textos_do_envio
+from testes.apoio_local import LocalDeTeste
 from testes.test_api_claude import erro_rede, mensagem
+from testes.test_modelo_local import Porteiro, tags_do_config
 
 RAIZ = Path(__file__).resolve().parent.parent
 INICIO = datetime.datetime(2026, 12, 1, 10, 0, tzinfo=datetime.UTC)
@@ -377,6 +379,7 @@ class Ambiente:
         for chave, valor in numeros.items():
             apoio_config.trocar_numero(self.raiz / "config", chave, valor)
         self.api = ApiDeTeste()
+        self.local, self.porteiro = LocalDeTeste(), Porteiro()  # brief 057
         relogio = Relogio()
         arquivos = Arquivos(self.raiz, relogio=relogio)
         lida = config.carregar(arquivos)
@@ -386,7 +389,15 @@ class Ambiente:
             api_claude=ApiClaude(
                 self.api, lida, arquivos, registro, gasto, relogio=relogio, dormir=lambda s: None
             ),
-            modelo_local=ModeloLocal(lida, arquivos, registro, relogio=relogio),
+            modelo_local=ModeloLocal(
+                lida,
+                arquivos,
+                registro,
+                abrir_vez=self.porteiro,
+                enviar=self.local,
+                relogio=relogio,
+                tags=tags_do_config(lida),
+            ),
             arquivos=arquivos,
             config=lida,
             registro=registro,

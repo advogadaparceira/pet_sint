@@ -522,6 +522,9 @@ def comando_revisao(argumentos: Sequence[str], servicos: Servicos, ler_linha: Le
     return 0
 
 
+REGRA_DA_LOCAL = "Regra lida pela LLM local. Confira o texto dela antes de confirmar."
+
+
 def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bool]:
     """Brief 036: antes de gastar, a estimativa no Terminal e a confirmação."""
 
@@ -529,7 +532,7 @@ def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bo
         print(
             f"revisao: {estimativa.decisoes} decisão(ões) nova(s); "
             f"{estimativa.versoes} versão(ões) correta(s); "
-            f"{estimativa.trechos} trecho(s) para o agente olhar; "
+            f"{estimativa.trechos} trecho(s) para a LLM local olhar, sem custo; "
             f"até {estimativa.chamadas} envio(s) à API; "
             f"custo estimado, no pior caso: US$ {estimativa.dolares:.2f}.",
             flush=True,
@@ -537,10 +540,14 @@ def _confirmar(ler_linha: LerLinha) -> Callable[[revisao_trechos.Estimativa], bo
         for a in estimativa.alcances:  # brief 054: o banco inteiro
             print(
                 f"- {a.nome}: texto igual em {a.iguais} petição(ões) e troca de forma em "
-                f"{a.formas}, de graça; a IA lê {a.ler} trecho(s) e reescreve até "
+                f"{a.formas}, de graça; a LLM local lê {a.ler} trecho(s) e reescreve até "
                 f"{a.reescrever}.",
                 flush=True,
             )
+        for regra in estimativa.lidas_pela_local:  # brief 057
+            print(f"- {REGRA_DA_LOCAL} {regra}", flush=True)
+        if estimativa.aviso_da_local:
+            print(f"ATENÇÃO: {estimativa.aviso_da_local}", flush=True)
         for fora in estimativa.fora:
             print(f"- fica de fora: {fora}", flush=True)
         if estimativa.aviso:

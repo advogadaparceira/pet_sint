@@ -214,6 +214,9 @@ pasta_dos_lotes = "~/github/pet_sint_lotes"    # só leitura; se não existir, a
 limite_por_aplicacao_centavos = 1000     # brief 054, seção 4: US$ 10,00 por "Aplicar revisão"
 trechos_por_triagem = 20                 # brief 054, seção 3: trechos por pedido de triagem
 peticoes_por_confirmacao = 3             # brief 055, seção 2: petições inteiras na confirmação do grupo
+fracao_maxima_removida = 0.30            # brief 057, seção 2: mais que isto de palavras a menos é caso difícil
+fracao_minima_de_acerto = 0.90           # brief 057, seção 6: abaixo disto, a LLM local ainda não serve
+teto_saida_local_tokens = 4096           # brief 057: a saída de cada pedido à LLM local na propagação
 
 [base]                                   # brief 043, A23: números que estavam no código
 versoes = 2                              # brief 032, decisão 3: refeita uma vez

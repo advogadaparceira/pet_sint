@@ -23,8 +23,7 @@ import pytest
 from fabrica import __main__ as principal
 from fabrica import revisao_trechos
 from fabrica.interface import servidor
-from testes.test_api_claude import erro_rede
-from testes.test_base import RODADA, Ambiente, texto
+from testes.test_base import RODADA, Ambiente
 from testes.test_pendencia import EMBARGOS, INICIAL, Mesa
 
 C11_B01 = f"C11_{RODADA}_B01_4"
@@ -318,7 +317,9 @@ def test_estimar_antes_de_aplicar(amb: Ambiente, pagina: Pagina) -> None:
     try:
         estimativa = nova.estimar()  # a classificação ficou guardada
         assert estimativa["classificacoes"] == 0 and estimativa["trechos"] == 1
-        assert estimativa["chamadas"] == 2 + 6 and estimativa["alcance"][0]["ler"] == 1
+        # Brief 057: quem lê é a LLM local; depois da classificação, nada vai para a API.
+        assert estimativa["chamadas"] == 0 and estimativa["dolares"] == 0
+        assert estimativa["alcance"][0]["trechos"] == 1
         status, corpo = nova.aplicar()
         assert status == 200 and corpo["iniciado"] is True
         andamento = nova.esperar()
@@ -535,8 +536,8 @@ def test_com_a_aplicacao_em_andamento_nada_grava(
     assert pagina.aplicar()[0] == 200
     try:
         assert comecou.wait(10)
-        gravam = set(servidor.ROTAS_POST) - {"/api/estimar", "/api/levar/estimar"}
-        assert len(gravam) == 11
+        gravam = set(servidor.ROTAS_POST) - set(servidor.SEM_TRAVA)
+        assert len(gravam) == 13
         for rota in sorted(gravam):
             status, resposta = pagina.post(rota, _decisao(decisao="aprovo"))
             assert status == 400 and "sendo aplicada" in resposta["erro"], rota
@@ -689,16 +690,13 @@ def test_aplicar_sem_estimativa_e_recusado(amb: Ambiente, pagina: Pagina) -> Non
 def test_pagina_retoma_trechos_pendentes(amb: Ambiente, pagina: Pagina) -> None:
     pagina.post("/api/decisao", _decisao(motivo="Os fatos estão vagos."))
 
-    def cair(argumentos: dict[str, Any]) -> Any:
-        raise erro_rede()
-
-    amb.api.atualizacoes += [cair] * 4
+    amb.porteiro.respostas = ["vez_nao_veio"]
     assert pagina.aplicar()[0] == 200
     andamento = pagina.esperar()
-    assert "parou (pausa)" in andamento["erro"]
+    assert "Clique em Continuar mais tarde." in andamento["erro"]
     estimativa = pagina.estimar()
     assert (estimativa["decisoes"], estimativa["trechos"]) == (0, 1)
-    assert estimativa["retomar"] is True and estimativa["dolares"] > 0
+    assert estimativa["retomar"] is True and estimativa["dolares"] == 0
     assert pagina.aplicar()[0] == 200
     andamento = pagina.esperar()
     assert andamento["erro"] is None and andamento["resultado"]["olhados"] == 1
@@ -754,8 +752,11 @@ def test_portas_tentadas_vem_do_config(tmp_path: Path) -> None:
 
 def test_pagina_diz_o_que_a_estimativa_conta(pagina: Pagina) -> None:
     aplicar = _funcao(pagina.get("/"), "aoAplicar")
-    assert "e.chamadas" in aplicar
-    for frase in ("segundo pedido", "uma conferência", "Limite por aplicação"):
+    for frase in (
+        "para a LLM local ler no banco inteiro, sem custo",
+        "Nenhum trecho das outras petições vai para a API",
+        "da leitura das correções",
+    ):
         assert frase in aplicar
 
 
@@ -786,7 +787,7 @@ IDS_DA_PAGINA = [
         "sub-peticao",
     ),
     *("filtro", "trechos", "parecidos", "correcoes", "cobertura", "norma-nova", "resumo"),
-    "levar",  # brief 056: "norma-nova"
+    *("continuar", "levar"),  # brief 057: "continuar"; brief 056: "norma-nova"
     *("aplicar", "janela"),
 ]
 
@@ -846,10 +847,8 @@ def test_numeros_mudam_depois_de_aplicar(amb: Ambiente) -> None:
             )
             assert pagina.post("/api/decisao", corpo)[0] == 200
         assert _numeros(pagina) == {"B01": 0, "B03": 2}
-        for novo in ("[NOME DA PARTE AUTORA], pessoa física.", "Fatos novos, com a data."):
-            amb.api.atualizacoes.append(
-                texto({"decisao": "atualiza", "trecho_novo": novo, "justificativa": "Faltava."})
-            )
+        velhos = {t["codigo"]: t["texto"] for t in _trechos(pagina)}
+        amb.local.muda(*(f"{velhos[c]} Com a data." for c in ("C03", "C11")))
         assert pagina.aplicar()[0] == 200
         assert pagina.esperar()["resultado"]["atualizados"] == 2
         assert _numeros(pagina) == {"B01": 0, "B03": 2}
@@ -937,7 +936,7 @@ def test_a_estrutura_da_pagina_e_a_mesma(pagina: Pagina) -> None:
         ("sugestoes", "Sugestões de elemento "),
         ("variantes", "Variantes a validar "),
         ("banco", "Banco inteiro"),  # brief 054
-        ("duvidas", "Dúvidas "),  # brief 054
+        ("duvidas", "Casos difíceis "),  # briefs 054 e 057
     ]
     corpo = html.split("<body>", 1)[1].split("<script", 1)[0]
     assert re.findall(r'id="([^"]+)"', corpo) == IDS_DA_PAGINA
@@ -998,7 +997,8 @@ def test_mensagem_do_filtro_vazio(pagina: Pagina) -> None:
 
 
 def test_pagina_mostra_o_custo_provavel_junto_do_maximo(pagina: Pagina) -> None:
-    aplicar = _funcao(pagina.get("/"), "aoAplicar")
-    assert "e.provavel_dolares !== null" in aplicar and "Custo provável: " in aplicar
+    mandar = _funcao(pagina.get("/"), "aoMandar")  # brief 057: só ao mandar para a API
+    assert "e.provavel_dolares === null" in mandar and "Custo provável: " in mandar
+    assert "e.maximo_dolares" in mandar and "e.limite_dolares" in mandar
     alcance = pagina.get("/").split("function alcanceDaRevisao(", 1)[1].split("\n}", 1)[0]
-    assert "a.prontas" in alcance and "uma vez só" in alcance
+    assert "a.prontas" in alcance and "sem custo" in alcance

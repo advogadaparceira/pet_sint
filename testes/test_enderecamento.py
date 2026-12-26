@@ -26,7 +26,14 @@ from fabrica import (
 from fabrica.comum import arquivos as modulo_arquivos
 from fabrica.comum.formatos import EventoExemplo, ResultadoProgramaBase
 from fabrica.conferencia import regras
-from testes.test_atualizacao import _copia, _decidir, _formulario, _fotografia, _versoes
+from testes.test_atualizacao import (
+    _aplicar_e_mandar,
+    _copia,
+    _decidir,
+    _formulario,
+    _fotografia,
+    _versoes,
+)
 from testes.test_base import (
     ATUALIZACAO_PADRAO,
     MARCA,
@@ -174,7 +181,7 @@ def test_agente_que_muda_o_enderecamento_recebe_segundo_pedido(amb: Ambiente) ->
     trocado = {"decisao": "atualiza", "trecho_novo": ANTIGO, "justificativa": "x"}
     amb.api.atualizacoes += [texto(trocado), texto(ATUALIZACAO_PADRAO)]
     _decidir(amb, "B01", {1: ("reprovo", "Falta o juízo.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     pedidos = [amb.pedido(Path(c).stem) for c in amb.pedidos("*_atualizar_trecho_t1.json")]
     assert len(pedidos) == 2
     motivo = next(m for p in pedidos if (m := _parte(p, "motivo")))
@@ -293,7 +300,7 @@ def test_versao_correta_pendente_fora_da_formula_nao_vira_modelo(amb: Ambiente) 
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B01", {1: ("reprovo", "", VARA)})
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(propagacao, "propagar", lambda *a: 1 / 0)
+        m.setattr(propagacao, "propagar", lambda *a, **k: 1 / 0)
         with pytest.raises(ZeroDivisionError):
             revisao_trechos.aplicar(RODADA, amb.servicos)
     assert [c.caso for c in propagacao.causas(amb.servicos) if c.versao] == ["B01"]

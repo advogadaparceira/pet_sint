@@ -19,6 +19,7 @@ está em `fabrica/revisao_fabrica.py`; as rotas são as mesmas.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import secrets
@@ -54,6 +55,7 @@ ALERTA = "O gasto passou do alerta do gasto.toml."
 PAGINA = Path(__file__).resolve().parent / "revisao.html"
 PASTAS_DE_ESCRITA = (revisao_trechos.PASTA_APROVACAO, "saida")
 LEVAR = "levar"  # brief 054
+CASOS = "casos"  # brief 057
 _FORMULARIO = re.compile(r"^(B\d{2}(?:-[CDEGHIJK]\d{2}-[a-z0-9]+)?)_revisao\.md$")  # 038
 
 
@@ -101,6 +103,20 @@ class _Estado:
     erro: str | None = None
     resultado: dict[str, Any] | None = None
     estimada: _Estimada | None = None  # brief 043
+    # Brief 057: o andamento dos trechos, a ordem de parar e o trabalho em curso.
+    feitos: int = 0
+    total: int = 0
+    parar: threading.Event = field(default_factory=threading.Event)
+    trabalho: threading.Thread | None = None
+    continuar: str = ""  # a rodada cuja aplicação parou e pode seguir
+
+    def andou(self, feitos: int, total: int) -> None:
+        with self.trava:
+            self.feitos, self.total = feitos, total
+
+    @property
+    def controle(self) -> propagacao.Controle:
+        return propagacao.Controle(self.parar.is_set, self.andou)
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +327,13 @@ def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "sugestoes": pendentes.get((rodada, caso), 0),  # brief 037
             }
         )
-    return {"rodada": rodada, "peticoes": lista, "correcoes": _correcoes(estado)}
+    aberta = revisao_trechos._aplicacao_aberta(rodada, estado.servicos.arquivos)
+    return {
+        "rodada": rodada,
+        "peticoes": lista,
+        "correcoes": _correcoes(estado),
+        "interrompida": aberta is not None and not estado.rodando,  # brief 057
+    }
 
 
 def _pendentes(estado: _Estado) -> list[AtualizacaoTrecho]:
@@ -590,6 +612,9 @@ def _api_andamento(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
             "linhas": list(estado.linhas),
             "erro": estado.erro,
             "resultado": estado.resultado,
+            # Brief 057: "37 de 88 trechos", e se há o que continuar.
+            "trechos": f"{estado.feitos} de {estado.total} trechos" if estado.total else "",
+            "continuar": estado.continuar,
             "alerta": ALERTA if passou_do_alerta(estado.servicos) else "",  # brief 043
         }
 
@@ -633,8 +658,9 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     except revisao_trechos.ErroRevisao as erro:
         raise ErroPedido(str(erro)) from None
     # Brief 056: a norma que só passa a existir na fábrica com esta correção, para a página
-    # dizer em uma linha.
-    escrito = f"{versao}\n{motivo}" if decisao == "reprovo" else ""
+    # dizer em uma linha. Brief 057: só a da versão correta; a do motivo pode ser proibida, e
+    # quem diz é a leitura da correção.
+    escrito = versao if decisao == "reprovo" else ""
     return {
         "salvo": True,
         "lido": {"decisao": decisao, "motivo": motivo, "versao": versao},
@@ -693,6 +719,8 @@ def _guardar_estimativa(
         "limite_por_aplicacao": (
             estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100
         ),
+        "lidas_pela_local": list(e.lidas_pela_local),  # brief 057
+        "aviso_da_local": e.aviso_da_local,
     }
 
 
@@ -703,9 +731,8 @@ def _do_alcance(a: propagacao.Alcance) -> dict[str, Any]:
         "iguais": a.iguais,
         "formas": a.formas,
         "ler": a.ler,
-        "ler_dolares": propagacao.em_dolares(a.custo_triagem),
+        "trechos": a.trechos,  # brief 057: os que a LLM local lê, sem custo
         "reescrever": a.reescrever,
-        "trecho_dolares": propagacao.em_dolares(a.custo_por_trecho),
         "prontas": a.prontas,  # brief 055
         "desfeitas": a.desfeitas,
         "descarte": a.descarte,
@@ -731,7 +758,7 @@ def _post_estimar_levar(estado: _Estado, _: dict[str, Any]) -> dict[str, Any]:
     return _guardar_estimativa(estado, LEVAR, e, _assinatura_de_levar(estado))
 
 
-def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
+def _resumo(r: revisao_trechos.ResultadoRevisao, dificeis: int) -> dict[str, Any]:
     feitas = r.atualizacoes
     return {
         "aprovados": len(r.aprovados),
@@ -746,7 +773,7 @@ def _resumo(r: revisao_trechos.ResultadoRevisao) -> dict[str, Any]:
         "olhados": len(feitas),
         "atualizados": sum(a.situacao == "atualizado" for a in feitas),
         "mantidos": sum(a.situacao == "mantido" for a in feitas),
-        "a_revisar": sum(a.situacao == "a_revisar" for a in feitas),
+        "dificeis": dificeis,  # brief 057
         "a_refazer": len(r.a_refazer),
         "dolares": round(r.custo_milionesimos / revisao_trechos.MILIONESIMOS_POR_DOLAR, 2),
         "arquivo": str(r.arquivo) if r.arquivo else None,
@@ -778,10 +805,16 @@ def _conferir_estimativa(estado: _Estado, rodada: str, codigo: str) -> None:
 
 
 def _em_segundo_plano(
-    estado: _Estado, trabalho: Callable[[Callable[[str], None]], dict[str, Any]]
+    estado: _Estado,
+    trabalho: Callable[[Callable[[str], None]], dict[str, Any]],
+    rodada: str = "",
 ) -> dict[str, Any]:
-    """Começa o trabalho e responde na hora; a página acompanha por `/api/andamento`."""
+    """Começa o trabalho e responde na hora; a página acompanha por `/api/andamento`.
+    `rodada`: a que está sendo aplicada, para o botão "Continuar" (brief 057)."""
     estado.rodando, estado.linhas, estado.erro, estado.resultado = True, [], None, None
+    estado.feitos = estado.total = 0
+    estado.continuar = ""
+    estado.parar.clear()
 
     def anotar(linha: str) -> None:
         with estado.trava:
@@ -790,34 +823,36 @@ def _em_segundo_plano(
     def trabalhar() -> None:
         resultado: dict[str, Any] | None = None
         erro: str | None = None
+        continuar = ""
         try:
             resultado = trabalho(anotar)
         except revisao_trechos.Parada as parada:
             erro = _da_parada(estado, parada)
+            continuar = rodada if parada.frase else ""
         except Exception as falha:  # a página mostra a falha em vez de travar
             erro = f"{type(falha).__name__}: {falha}"
         with estado.trava:
             estado.rodando, estado.erro, estado.resultado = False, erro, resultado
+            estado.continuar = continuar
 
-    threading.Thread(target=trabalhar, daemon=True).start()
+    estado.trabalho = threading.Thread(target=trabalhar, daemon=True)
+    estado.trabalho.start()
     return {"iniciado": True}
 
 
 def _da_parada(estado: _Estado, parada: revisao_trechos.Parada) -> str:
+    if parada.frase:  # brief 057
+        return parada.frase
     if parada.situacao != "limite":
         return (
             f"parou ({parada.situacao}): clique em Aplicar revisão e em Retomar; "
             "o que já foi feito não é pedido de novo"
         )
     limite = estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100
-    levantamento = propagacao.Levantamento(estado.servicos)
-    faltam = [levantamento.alcance(c) for c in propagacao.causas(estado.servicos)]
-    ler, reescrever = sum(a.ler for a in faltam), sum(a.reescrever for a in faltam)
     return (
-        f"parou no limite de US$ {limite:.2f} por aplicação. Falta a IA ler {ler} trecho(s) e "
-        f"olhar os de até {reescrever} na petição inteira, os repetidos uma vez só. "
-        "O que já foi feito está guardado: clique em Aplicar revisão de novo para continuar; "
-        "nada é pedido duas vezes"
+        f"parou no limite de US$ {limite:.2f} por envio à API. O que já foi feito está "
+        "guardado, e nada é pedido duas vezes: para continuar, faça o mesmo de novo; os casos "
+        "difíceis que faltaram continuam na aba deles"
     )
 
 
@@ -827,9 +862,9 @@ def _post_classificar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
 
     def classificar(anotar: Callable[[str], None]) -> dict[str, Any]:
         if revisao_fabrica.da_fabrica(rodada):
-            revisao_fabrica.classificar_rodada(rodada, estado.servicos, anotar)
+            revisao_fabrica.classificar_rodada(rodada, estado.servicos, anotar, estado.controle)
         else:
-            revisao_trechos.classificar_rodada(rodada, estado.servicos, anotar)
+            revisao_trechos.classificar_rodada(rodada, estado.servicos, anotar, estado.controle)
         return {"classificado": True}
 
     return _em_segundo_plano(estado, classificar)
@@ -838,13 +873,40 @@ def _post_classificar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
 def _post_aplicar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     rodada = _validar_rodada(_texto(corpo, "rodada"))
     _conferir_estimativa(estado, rodada, _texto(corpo, "codigo"))
+    return _aplicar(estado, rodada)
+
+
+def _aplicar(estado: _Estado, rodada: str) -> dict[str, Any]:
+    da_fabrica = revisao_fabrica.da_fabrica(rodada)
+    modulo = revisao_fabrica.aplicar if da_fabrica else revisao_trechos.aplicar
 
     def aplicar(anotar: Callable[[str], None]) -> dict[str, Any]:
-        if revisao_fabrica.da_fabrica(rodada):
-            return _resumo(revisao_fabrica.aplicar(rodada, estado.servicos, avisar=anotar))
-        return _resumo(revisao_trechos.aplicar(rodada, estado.servicos, avisar=anotar))
+        servicos = estado.servicos
+        feito = modulo(rodada, servicos, avisar=anotar, controle=estado.controle)
+        return _resumo(feito, len(propagacao.duvidas(servicos)))
 
-    return _em_segundo_plano(estado, aplicar)
+    return _em_segundo_plano(estado, aplicar, rodada)
+
+
+def _post_continuar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Brief 057, seção 3: o resto da aplicação que parou. Só o que não custa nada e não
+    traz decisão nova; senão, o caminho é "Aplicar revisão", que mostra tudo antes."""
+    rodada = _validar_rodada(_texto(corpo, "rodada"))
+    try:
+        e, _ = _das_novidades(estado, rodada)
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    if not e.interrompida:
+        raise ErroPedido("não há trabalho parado nesta rodada")
+    if e.decisoes or e.classificacoes or e.custo_milionesimos:
+        raise ErroPedido("há decisão nova: clique em Aplicar revisão, que continua o trabalho")
+    return _aplicar(estado, rodada)
+
+
+def _post_parar(estado: _Estado, _: dict[str, Any]) -> dict[str, Any]:
+    """A página fechou: a LLM local termina o pedido em curso e para. Nada se perde."""
+    estado.parar.set()
+    return {"parando": estado.rodando}
 
 
 def _post_levar(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
@@ -942,11 +1004,62 @@ def _api_duvidas(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
                 "texto": d.texto,
                 "proposta": d.proposta,
                 "motivo": d.motivo,
+                "vai_a_api": d.vai_a_api,  # brief 057
                 "peticoes": sorted({peticao for peticao, _ in d.onde}),
             }
             for d in propagacao.duvidas(estado.servicos)
         ]
     }
+
+
+def _ids(corpo: dict[str, Any]) -> list[str]:
+    ids = corpo.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+        raise ErroPedido("ids: lista de casos")
+    return sorted(set(ids))
+
+
+def _post_estimar_casos(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Brief 057, seção 4: a quantidade e o custo, antes de mandar os casos para a API."""
+    ids = _ids(corpo)
+    if estado.servicos.api_claude is None:
+        raise ErroPedido(propagacao.SEM_CHAVE)
+    try:
+        envio = propagacao.estimar_envio(ids, estado.servicos)
+    except revisao_trechos.ErroRevisao as erro:
+        raise ErroPedido(str(erro)) from None
+    codigo = secrets.token_hex(8)
+    with estado.trava:
+        estado.estimada = _Estimada(codigo, CASOS, repr(ids))
+    provavel = envio.provavel
+    return {
+        "codigo": codigo,
+        "casos": envio.casos,
+        "trechos": envio.trechos,
+        "provavel_dolares": propagacao.em_dolares(provavel) if provavel is not None else None,
+        "maximo_dolares": propagacao.em_dolares(envio.maximo),
+        "limite_dolares": (estado.servicos.config.geral.acervo.limite_por_aplicacao_centavos / 100),
+    }
+
+
+def _post_mandar_casos(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Só os casos da estimativa confirmada; o código vale uma vez."""
+    ids, estimada = _ids(corpo), estado.estimada
+    pedida = (_texto(corpo, "codigo"), CASOS, repr(ids))
+    if estimada is None or (estimada.codigo, estimada.rodada, estimada.assinatura) != pedida:
+        raise ErroPedido("falta a confirmação: clique de novo em Mandar para a API")
+    estado.estimada = None
+
+    def mandar(anotar: Callable[[str], None]) -> dict[str, Any]:
+        feito = propagacao.mandar(ids, estado.servicos, anotar, estado.controle)
+        return {
+            "enviados": True,
+            "mudados": feito.mudados,
+            "mantidos": feito.mantidos,
+            "dificeis": feito.dificeis,
+        }
+
+    return _em_segundo_plano(estado, mandar)
 
 
 def _post_duvida(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
@@ -995,18 +1108,23 @@ ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/desfazer": _post_desfazer,  # brief 054
     "/api/refazer": _post_refazer,  # brief 054
     "/api/duvida": _post_duvida,  # brief 054
+    "/api/continuar": _post_continuar,  # brief 057
+    "/api/parar": _post_parar,  # brief 057
+    "/api/casos/estimar": _post_estimar_casos,  # brief 057
+    "/api/casos/mandar": _post_mandar_casos,  # brief 057
 }
 
 
 # As que só leem; toda outra rota de ROTAS_POST grava e passa pela trava (brief 041).
-SO_LEITURA = frozenset({"/api/estimar", "/api/levar/estimar"})
+SO_LEITURA = frozenset({"/api/estimar", "/api/levar/estimar", "/api/casos/estimar"})
+SEM_TRAVA = SO_LEITURA | {"/api/parar"}  # brief 057: parar só serve com o trabalho em curso
 
 
 def _atender_post(estado: _Estado, caminho: str, corpo: dict[str, Any]) -> dict[str, Any]:
     """Uma gravação por vez, e nenhuma com a revisão sendo aplicada: `rodando` é lido e
     marcado dentro da mesma trava."""
     rota = ROTAS_POST[caminho]
-    if caminho in SO_LEITURA:
+    if caminho in SEM_TRAVA:
         return rota(estado, corpo)
     with estado.trava:
         if estado.rodando:
@@ -1092,21 +1210,34 @@ def _manipulador(estado: _Estado) -> type[BaseHTTPRequestHandler]:
     return Manipulador
 
 
-def criar(servicos: Servicos, rodada: str | None, porta_inicial: int) -> ThreadingHTTPServer:
+class _Servidor(ThreadingHTTPServer):
+    estado: _Estado
+
+    def parar_o_trabalho(self) -> None:
+        """Espera o pedido em curso, para a vez da LLM local ser devolvida na hora."""
+        trabalho = self.estado.trabalho
+        self.estado.parar.set()
+        if trabalho is not None and trabalho.is_alive():
+            trabalho.join()
+
+
+def criar(servicos: Servicos, rodada: str | None, porta_inicial: int) -> _Servidor:
     """O servidor em 127.0.0.1, na primeira porta livre a partir de `porta_inicial`.
 
     Brief 046: antes, grava o formulário de cada petição da fábrica que ainda não tem."""
     if rodada is not None and not revisao_fabrica.da_fabrica(rodada):
         revisao_trechos._rodada(rodada)
     revisao_fabrica.preparar(servicos)
-    manipulador = _manipulador(_Estado(servicos=servicos, rodada=rodada))
+    estado = _Estado(servicos=servicos, rodada=rodada)
+    manipulador = _manipulador(estado)
     tentadas = servicos.config.geral.revisao.portas_tentadas
     for porta in range(porta_inicial, porta_inicial + tentadas):
         try:
-            http = ThreadingHTTPServer((HOST, porta), manipulador)
+            http = _Servidor((HOST, porta), manipulador)
         except OSError:
             continue
         http.daemon_threads = True
+        http.estado = estado
         return http
     raise revisao_trechos.ErroRevisao(
         f"nenhuma porta livre de {porta_inicial} a {porta_inicial + tentadas - 1}"
@@ -1144,6 +1275,10 @@ def rodar(
         try:
             http.serve_forever()
         except KeyboardInterrupt:
+            if http.estado.rodando:  # brief 057
+                avisar("revisar: terminando o pedido em curso; o resto fica guardado.")
+            with contextlib.suppress(KeyboardInterrupt):  # o segundo Ctrl+C não espera
+                http.parar_o_trabalho()
             avisar("revisar: encerrado.")
         finally:
             http.server_close()

@@ -22,8 +22,7 @@ from fabrica.comum.formatos import CorrecaoClassificada, NormaDoResponsavel
 from fabrica.conferencia import citacoes
 from testes import test_revisao_fabrica as da_fabrica
 from testes.apoio_acervo import NORMAS, Lotes, classificada, com_lotes, situacoes, texto_atual
-from testes.apoio_api import textos_do_envio
-from testes.test_atualizacao import _aplicar, _decidir, _enviados
+from testes.test_atualizacao import _aplicar, _aplicar_e_mandar, _decidir
 from testes.test_base import PETICAO_OK, RODADA, Ambiente, resposta_redacao, texto, triagem
 from testes.test_integracao import MAN
 from testes.test_interface import Pagina, _decisao, rodar_js
@@ -193,7 +192,7 @@ def test_resposta_a_duvida_com_norma_e_com_dado(amb: Ambiente, lotes: Lotes) -> 
     nova = texto({"decisao": "atualiza", "trecho_novo": "Ninguém pediu.", "justificativa": "x"})
     amb.api.atualizacoes.append(nova)
     amb.api.confirmacoes.append(texto({"confirmacao": "nao_serve", "porque": "Falta quem."}))
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     [duvida] = propagacao.duvidas(amb.servicos)
     escrito = f"{DE_FORA} O CPF é 123.456.789-09."
     with pytest.raises(revisao_trechos.ErroRevisao, match="título"):
@@ -304,9 +303,8 @@ def test_a_ia_que_leva_a_correcao_as_outras(
         amb.rodar(["B03"])
     _classificar(amb, termos_de_busca=["dívida inexistente"])
     _reprovar(amb, MOTIVO, CASO_REAL)
-    novo = f"A cobrança é indevida, conforme o {norma}."
-    resposta = texto({"decisao": "atualiza", "trecho_novo": novo, "justificativa": "A regra."})
-    amb.api.atualizacoes += [resposta, resposta]
+    novo = f"A cobrança de dívida inexistente é indevida, conforme o {norma}."
+    amb.local.sempre_muda(novo)
     assert _aplicar(amb) == 0
     assert (novo in texto_atual(amb, onde)) is passa
     assert [s for s, _ in situacoes(amb, "K0001")[onde]] == ["mudou" if passa else "duvida"]
@@ -327,10 +325,8 @@ def test_norma_que_ja_esta_na_peticao_ou_na_ficha_pode_ser_citada(
             caminho.write_text(json.dumps(ficha, ensure_ascii=False), "utf-8")
     _classificar(amb, termos_de_busca=["dívida inexistente"])
     _reprovar(amb, MOTIVO)
-    novo = "A cobrança é indevida, pela Lei 12.345/2099."
-    resposta = texto({"decisao": "atualiza", "trecho_novo": novo, "justificativa": "A regra."})
-    amb.api.atualizacoes += [resposta] * 4
-    amb.api.triagens.append(triagem("muda"))
+    novo = "A cobrança de dívida inexistente é indevida, pela Lei 12.345/2099."
+    amb.local.sempre_muda(novo)
     assert _aplicar(amb) == 0
     mudadas = [i for i in ("L01_01", "L01_02", "L01_03") if novo in texto_atual(amb, i)]
     assert mudadas == ["L01_01", "L01_02"]
@@ -344,8 +340,9 @@ def test_o_pedido_leva_as_normas_e_o_que_cada_uma_diz(amb: Ambiente, lotes: Lote
     amb.rodar(["B03"])
     _classificar(amb, termos_de_busca=["dívida inexistente"])
     _reprovar(amb, MOTIVO, CASO_REAL)
+    amb.local.sempre_muda("A cobrança de dívida inexistente é indevida. É venda casada.")
     assert _aplicar(amb) == 0
-    pedidos = ["\n".join(textos_do_envio(e)) for e in _enviados(amb, "trecho_novo")]
+    pedidos = amb.local.pedidos("local_reescrever")
     assert len(pedidos) == 2
     for pedido in pedidos:
         assert "- art. 39, III, do CDC: venda casada, serviço não pedido" in pedido
@@ -382,7 +379,7 @@ def test_aprovar_trecho_da_ia_nao_acrescenta_norma(amb: Ambiente, lotes: Lotes) 
     nova = texto({"decisao": "atualiza", "trecho_novo": dela, "justificativa": "x"})
     amb.api.atualizacoes.append(nova)
     amb.api.confirmacoes.append(texto({"confirmacao": "nao_serve", "porque": "Não sei."}))
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     [duvida] = propagacao.duvidas(amb.servicos)
     propagacao.responder(duvida.id, "proposta", "", amb.servicos)
     assert dela in texto_atual(amb, "L01_01")

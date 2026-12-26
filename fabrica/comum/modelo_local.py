@@ -17,7 +17,7 @@ import json
 import math
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import ValidationError
@@ -29,6 +29,7 @@ from fabrica.comum.formatos import (
     MODELOS_RESPOSTA,
     CausaIndisponivel,
     Chamada,
+    Modelo,
     Ocorrencia,
     Pedido,
     Resposta,
@@ -100,6 +101,7 @@ class Resultado:
     fracao_contexto: float
     duracao_segundos: float
     resposta: str | None  # caminho da resposta gravada, quando houve envio
+    lida: Modelo | None = None  # brief 057: a resposta no formato que o pedido trouxe
 
 
 class ModeloLocal:
@@ -259,6 +261,14 @@ class ModeloLocal:
     # --- conferência ----------------------------------------------------------
 
     def conferir(self, pedido: Pedido) -> Resultado:
+        """O pedido do conferente local: só vale a resposta no formato dele."""
+        feito = self.pedir(pedido)
+        lida = feito.lida
+        return replace(feito, respostas=lida if isinstance(lida, RespostaLocal) else None)
+
+    def pedir(self, pedido: Pedido) -> Resultado:
+        """Brief 057: qualquer pedido ao modelo local, com a resposta validada no formato que
+        ele traz. Só com a vez aberta."""
         if pedido.servico != "local":
             raise ValueError(f"{pedido.nome}: pedido não é do modelo local")
         texto = self.texto_enviado(pedido)
@@ -296,7 +306,7 @@ class ModeloLocal:
         fim = self._relogio()
         duracao = (fim - inicio).total_seconds()
         motivo = bruto.get("done_reason")
-        situacao, respostas = self._situacao(pedido, conteudo, motivo)
+        situacao, lida = self._situacao(pedido, conteudo, motivo)
         tokens = Tokens(
             entrada=int(bruto.get("prompt_eval_count") or 0),
             cache=0,
@@ -304,7 +314,7 @@ class ModeloLocal:
             saida=int(bruto.get("eval_count") or 0),
         )
         if not self._leu_inteiro(pedido, tokens.entrada):
-            situacao, respostas = "fora_do_formato", None
+            situacao, lida = "fora_do_formato", None
         caminho = f"{RESPOSTAS}/{pedido.nome}.json"
         self._arquivos.gravar_json(
             caminho,
@@ -324,7 +334,7 @@ class ModeloLocal:
                 rodada=pedido.rodada,
                 peca=pedido.peca,
                 pedido=pedido.nome,
-                tarefa="conferente_local",
+                tarefa=pedido.tarefa,
                 modelo=etiqueta,
                 tokens_entrada=tokens.entrada,
                 tokens_cache=0,
@@ -336,7 +346,7 @@ class ModeloLocal:
             )
         )
         self.conferidas += 1
-        return Resultado("rodou", None, situacao, respostas, fracao, duracao, caminho)
+        return Resultado("rodou", None, situacao, None, fracao, duracao, caminho, lida)
 
     def _leu_inteiro(self, pedido: Pedido, lidos: int) -> bool:
         """Os tokens lidos ficaram longe do fim da janela? Sem contagem, não há como saber."""
@@ -352,12 +362,11 @@ class ModeloLocal:
     @staticmethod
     def _situacao(
         pedido: Pedido, conteudo: str, motivo: object
-    ) -> tuple[SituacaoResposta, RespostaLocal | None]:
+    ) -> tuple[SituacaoResposta, Modelo | None]:
         if motivo == MOTIVO_TAMANHO or cerca.tem_marca(conteudo):
             return "fora_do_formato", None
         modelo = MODELOS_RESPOSTA.get(pedido.formato or "", RespostaLocal)
         try:
-            lida = modelo.model_validate_json(conteudo)
+            return "ok", modelo.model_validate_json(conteudo)
         except ValidationError:
             return "fora_do_formato", None
-        return "ok", lida if isinstance(lida, RespostaLocal) else None

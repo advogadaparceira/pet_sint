@@ -8,11 +8,12 @@
   passa a apontar para ele (`base:`).
 - Versão correta do responsável: entra literalmente, numa versão nova; o que o
   programa achar vira aviso, e não impede a troca.
-- Atualização: o agente (tarefa `atualizar_trecho`) olha um trecho parecido de outra
-  petição aprovada e decide manter ou atualizar. A troca passa pelas regras do programa
-  e pela conferência completa (`base_conferencia`) antes de valer. Cada trecho olhado
-  vira uma linha de `saida/correcoes/atualizacoes.jsonl`. Quais trechos olhar, no banco
-  inteiro, e as trocas que não precisam da IA são de `propagacao.py` (brief 054).
+- Atualização: quais trechos olhar, no banco inteiro, e quem os lê são de `propagacao.py`
+  (briefs 054 e 057). A troca que a LLM local fez numa petição-modelo passa pelas regras do
+  programa (`trocar_no_modelo`) antes de valer. No caso difícil que o responsável manda para
+  a API, o agente (tarefa `atualizar_trecho`) decide manter ou atualizar, e a troca passa
+  também pela conferência completa (`base_conferencia`). Cada trecho olhado vira uma linha
+  de `saida/correcoes/atualizacoes.jsonl`; o que a API não resolveu continua caso difícil.
 - Interrupção (brief 043): o `.json` é gravado por último e vale como a marca de que a
   versão existe. Sem ele, os arquivos `.md` já gravados são aceitos se forem iguais; se
   não, a versão nova usa o número seguinte. Com ele, `completar` grava o exemplo, os
@@ -43,6 +44,7 @@ from fabrica.comum.formatos import (
     FichaEscolha,
     OrigemExemplo,
     OrigemVersao,
+    QuemRespondeu,
     Resposta,
     RespostaAtualizacao,
     RespostaBase,
@@ -511,9 +513,9 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
         codigo = elementos.codigo_do_exemplo(origem.trecho_novo)
         ficha = _ficha(arquivos, rodada, caso)
         novo, pai = origem.trecho_novo, origem.trecho_antigo
-        quem: OrigemExemplo = (
-            "ia_forte" if origem.origem == "correcao" else _quem_escreveu(banco, origem.restaura)
-        )
+        quem: OrigemExemplo = _quem_escreveu(banco, origem.restaura)
+        if origem.origem == "correcao":
+            quem = "ia_local" if origem.quem == "local" else "ia_forte"
         if quem != "pessoa" and banco.normas.bloqueadas(parte.texto):
             return  # brief 047: versão antiga da IA com norma fora da lista não vira exemplo
         banco.gravar_exemplo(
@@ -988,9 +990,87 @@ def registrar_olhado(
             }
         ),
     )
-    if situacao == "a_revisar":  # brief 043: volta a "a revisar", com o motivo da falha
-        andamento.avisos += revisao_trechos.atualizar_pasta(alvo.rodada, alvo.ficha.id, servicos)
     return feita
+
+
+@dataclass(frozen=True)
+class TrocaNoModelo:
+    """O trecho novo já posto na petição-modelo, com o que o programa achou; nada gravado."""
+
+    nova: str  # a petição inteira, com os marcadores
+    exemplo: ExemploElemento
+    programa: ResultadoProgramaBase | None  # None: a estrutura mudou, e nada foi conferido
+    achados: list[str]
+
+
+def trocar_no_modelo(
+    origem: Origem, alvo: Alvo, texto: str, servicos: Servicos, quem: QuemRespondeu = "api"
+) -> TrocaNoModelo:
+    """O que o programa exige do trecho que uma IA, a da API ou a local, escreveu."""
+    banco = elementos.Banco(servicos.arquivos)
+    rodada, ficha = alvo.rodada, alvo.ficha
+    versao, lista = blocos_atuais(servicos.arquivos, rodada, ficha.id, banco)
+    valem = {b.parte: b for b in lista}  # a troca não muda o elemento nem a variante
+    escreveu: OrigemExemplo = "ia_local" if quem == "local" else "ia_forte"
+    nova, exemplo = _trocar(servicos, banco, ficha, rodada, versao, alvo.bloco, texto, escreveu)
+    if not _mesma_estrutura(versao.marcada, nova):
+        achado = "o trecho novo mudou as partes da petição (título ## ou marcador)"
+        return TrocaNoModelo(nova, exemplo, None, [achado])
+    antes = base.regras_do_programa(versao.marcada, ficha.tipo, servicos, valem)
+    depois = base.regras_do_programa(nova, ficha.tipo, servicos, valem)
+    novas = _divergencias_novas(antes, depois)
+    # Brief 047: o trecho novo não guarda a norma fora da lista que o antigo tinha.
+    novas += [
+        f"{citacoes.FORA_DA_TABELA}: {trecho}"
+        for trecho in banco.normas.bloqueadas(exemplo.texto)
+        if not any(trecho in n for n in novas)
+    ]
+    # Brief 043: o erro que a correção manda tirar não é "erro antigo".
+    novo = replace(alvo, bloco=replace(alvo.bloco, texto=exemplo.texto))
+    c = origem.correcao
+    if c is not None and c.classificada.tipo == "regra_do_programa" and _violado(c, novo):
+        achado = next(
+            (d.extraido for d in depois.divergencias if d.regra == f"correção {c.id}"), ""
+        )
+        frase = f"correção {c.id}: {achado} ({c.classificada.texto})"
+        novas += [frase] if frase not in novas else []
+    return TrocaNoModelo(nova, exemplo, depois, novas)
+
+
+def gravar_no_modelo(
+    origem: Origem,
+    alvo: Alvo,
+    trocada: TrocaNoModelo,
+    justificativa: str,
+    servicos: Servicos,
+    andamento: Andamento,
+) -> AtualizacaoTrecho:
+    """A versão nova da petição-modelo, que aparece em "Atualizados pelo agente"."""
+    rodada, ficha, exemplo = alvo.rodada, alvo.ficha, trocada.exemplo
+    origem_versao = OrigemVersao(
+        caso=ficha.id,
+        rodada=rodada,
+        numero=exemplo.versao_aprovada,
+        origem="correcao",
+        causa=origem.id,
+        parte=alvo.bloco.parte,
+        trecho_antigo=alvo.bloco.trecho,
+        trecho_novo=exemplo.id,
+        texto_antigo=alvo.bloco.texto,
+        texto_novo=exemplo.texto,
+        justificativa=justificativa,
+        avisos=[],
+        data=servicos.relogio(),
+        quem="local" if exemplo.origem == "ia_local" else "api",
+    )
+    _gravar_versao(servicos.arquivos, origem_versao, trocada.nova)
+    _completar(origem_versao, servicos, elementos.Banco(servicos.arquivos))
+    andamento.trocas.append(origem_versao)
+    andamento.avisos += revisao_trechos.atualizar_pasta(rodada, ficha.id, servicos)
+    numero = origem_versao.numero
+    return registrar_olhado(
+        origem.id, alvo, "atualizado", justificativa, "", numero, servicos, andamento
+    )
 
 
 def _um_trecho(
@@ -1000,8 +1080,12 @@ def _um_trecho(
     contextos: dict[str, object],
     andamento: Andamento,
     normas: Sequence[str] = (),
-) -> AtualizacaoTrecho:
-    """`normas` (brief 056): a seção do pedido com as normas que o trecho novo pode citar."""
+    achar: Callable[[str], list[str]] = lambda texto: [],
+) -> tuple[AtualizacaoTrecho | None, str]:
+    """O caso que o responsável mandou para a API (brief 057): a linha gravada, ou None e o
+    motivo da falha; aí nada muda, e o caso continua entre os difíceis. `normas` (brief 056):
+    a seção do pedido com as normas que o trecho novo pode citar. `achar`: o que mais o
+    programa exige do trecho novo."""
     arquivos = servicos.arquivos
     api = servicos.api_claude
     if api is None:
@@ -1011,15 +1095,7 @@ def _um_trecho(
     banco = elementos.Banco(arquivos)
     rodada, ficha = alvo.rodada, alvo.ficha
 
-    def linha(
-        situacao: str, justificativa: str, motivo: str = "", versao: int | None = None
-    ) -> AtualizacaoTrecho:
-        return registrar_olhado(
-            origem.id, alvo, situacao, justificativa, motivo, versao, servicos, andamento
-        )
-
     versao, lista = blocos_atuais(arquivos, rodada, ficha.id, banco)
-    valem = {b.parte: b for b in lista}  # a troca não muda o elemento nem a variante
     caso = _caso(arquivos, ficha.id)
     # Brief 041: o trecho entra no nome dos pedidos; se o responsável o trocar antes da
     # retomada, a resposta dada sobre o texto antigo não é usada no novo.
@@ -1032,7 +1108,6 @@ def _um_trecho(
         "ficha": caso.model_dump_json(indent=2),
         "conteudo": _conteudo(origem, alvo, versao.marcada, servicos, normas),
     }
-    antes = base.regras_do_programa(versao.marcada, ficha.tipo, servicos, valem)
     motivo = ""
     for pedido_n in range(1, PEDIDOS_AO_AGENTE + 1):
         if motivo:
@@ -1040,75 +1115,39 @@ def _um_trecho(
         caminho = api.gravar_pedido(rodada, peca, pedido_n, TAREFA, partes, RespostaAtualizacao)
         resposta, porque = _pedir(api, arquivos, caminho)
         if resposta is None:
-            return linha("a_revisar", "", porque)
+            return None, porque
         if resposta.decisao == "mantem":
-            return linha("mantido", resposta.justificativa)
-        nova, exemplo = _trocar(
-            servicos, banco, ficha, rodada, versao, alvo.bloco, resposta.trecho_novo, "ia_forte"
-        )
-        if not _mesma_estrutura(versao.marcada, nova):
-            novas = ["o trecho novo mudou as partes da petição (título ## ou marcador)"]
-        else:
-            depois = base.regras_do_programa(nova, ficha.tipo, servicos, valem)
-            novas = _divergencias_novas(antes, depois)
-            # Brief 047: o trecho novo não guarda a norma fora da lista que o antigo tinha.
-            novas += [
-                f"{citacoes.FORA_DA_TABELA}: {trecho}"
-                for trecho in banco.normas.bloqueadas(exemplo.texto)
-                if not any(trecho in n for n in novas)
-            ]
-            # Brief 043: o erro que a correção manda tirar não é "erro antigo".
-            novo = replace(alvo, bloco=replace(alvo.bloco, texto=exemplo.texto))
-            c = origem.correcao
-            if c is not None and c.classificada.tipo == "regra_do_programa" and _violado(c, novo):
-                achado = next(
-                    (d.extraido for d in depois.divergencias if d.regra == f"correção {c.id}"), ""
-                )
-                frase = f"correção {c.id}: {achado} ({c.classificada.texto})"
-                novas += [frase] if frase not in novas else []
+            dita = resposta.justificativa
+            return registrar_olhado(
+                origem.id, alvo, "mantido", dita, "", None, servicos, andamento
+            ), ""
+        trocada = trocar_no_modelo(origem, alvo, resposta.trecho_novo, servicos)
+        novas = [*trocada.achados, *achar(resposta.trecho_novo)]
         if not novas:
             break
         motivo = "O programa achou no trecho novo:\n" + "\n".join(f"- {n}" for n in novas)
         if pedido_n == PEDIDOS_AO_AGENTE:
-            return linha("a_revisar", resposta.justificativa, motivo)
+            return None, motivo
     else:  # pragma: no cover - o laço sempre sai por return ou break
         raise AssertionError("inalcançável")
     ctx = contextos.get(rodada)
     if ctx is None:
         ctx = base.contexto(rodada, servicos)
         contextos[rodada] = ctx
-    programa = base.regras_do_programa(nova, ficha.tipo, servicos, valem)
+    assert trocada.programa is not None  # sem achados, a estrutura é a mesma
     try:
         conferida = base.conferir_peticao(
             ctx,  # type: ignore[arg-type]
             caso,
             peca,
             pedido_n,
-            para_conferir(nova, ficha),
-            programa,
+            para_conferir(trocada.nova, ficha),
+            trocada.programa,
             revisao_trechos.variantes_da_peticao(lista),
         )
     except base.Parada as parada:
         raise revisao_trechos.Parada(parada.situacao) from None
     if not conferida.aprovada:
-        return linha("a_revisar", resposta.justificativa, conferida.motivo.strip())
-    origem_versao = OrigemVersao(
-        caso=ficha.id,
-        rodada=rodada,
-        numero=exemplo.versao_aprovada,
-        origem="correcao",
-        causa=origem.id,
-        parte=alvo.bloco.parte,
-        trecho_antigo=alvo.bloco.trecho,
-        trecho_novo=exemplo.id,
-        texto_antigo=alvo.bloco.texto,
-        texto_novo=exemplo.texto,
-        justificativa=resposta.justificativa,
-        avisos=[],
-        data=servicos.relogio(),
-    )
-    _gravar_versao(arquivos, origem_versao, nova)
-    _completar(origem_versao, servicos, banco)
-    andamento.trocas.append(origem_versao)
-    andamento.avisos += revisao_trechos.atualizar_pasta(rodada, ficha.id, servicos)
-    return linha("atualizado", resposta.justificativa, versao=origem_versao.numero)
+        return None, conferida.motivo.strip()
+    feita = gravar_no_modelo(origem, alvo, trocada, resposta.justificativa, servicos, andamento)
+    return feita, ""

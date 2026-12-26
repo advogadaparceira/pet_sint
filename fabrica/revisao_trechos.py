@@ -53,7 +53,7 @@ from fabrica import (
     revisao_fabrica,
     variantes,
 )
-from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, nome_do_pedido
+from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, ErroApi, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
     AplicacaoRevisao,
@@ -123,6 +123,7 @@ TAREFA = "classificar_correcao"
 APROVADOS_DO_ELEMENTO = "## Trechos do mesmo elemento aprovados pelo revisor"
 RODADA = re.compile(r"^b\d{2}$")
 SEM_ELEMENTO = "Trecho sem elemento do catálogo"
+RECUSADA = "a IA recusou a classificação"
 SEM_MOTIVO = "(o revisor não escreveu motivo; só a versão correta)"  # brief 054
 ITEM = "correcao_{id}"  # nome do item da conferência de uma pergunta ao conferente
 
@@ -163,11 +164,30 @@ class Cancelada(Exception):
 
 
 class Parada(Exception):
-    """A classificação pausou (API) ou o gasto cortou: o comando para, retomável."""
+    """A classificação pausou (API), o gasto cortou ou a LLM local não está livre (brief
+    057): o comando para, retomável. `faltam`: os trechos que a LLM local ainda não leu."""
 
-    def __init__(self, situacao: str) -> None:
+    def __init__(self, situacao: str, faltam: int = 0) -> None:
         super().__init__(situacao)
         self.situacao = situacao
+        self.faltam = faltam
+
+    @property
+    def frase(self) -> str:
+        """Brief 057, seção 3: o que a página diz; vazia nas paradas que não são da local."""
+        inicio = FRASES_DA_LOCAL.get(self.situacao, "")
+        if not inicio:
+            return ""
+        faltam = "Falta 1 trecho. " if self.faltam == 1 else f"Faltam {self.faltam} trechos. "
+        depois = "" if self.situacao == "interrompida" else " mais tarde"
+        return f"{inicio} {faltam if self.faltam else ''}Clique em Continuar{depois}."
+
+
+FRASES_DA_LOCAL = {
+    "local_ocupada": "A LLM local está ocupada com outro projeto.",
+    "local_falhou": "A LLM local não respondeu.",
+    "interrompida": "O trabalho parou antes do fim.",
+}
 
 
 def _sem_marca(marcada: str) -> str:
@@ -1627,7 +1647,7 @@ def _classificar(
         if situacao in ("pausa", "corte"):
             raise Parada(situacao)
         if situacao == "recusa":
-            return None, "a IA recusou a classificação"
+            return None, RECUSADA
         if situacao == "ok":
             nome = PurePosixPath(caminho).stem
             conteudo = arquivos.ler_json(f"{RESPOSTAS}/{nome}.json", Resposta).conteudo
@@ -1678,6 +1698,32 @@ def _reprovacao_lida(
     )
 
 
+def _classificar_pela_local(
+    local: propagacao.LLMLocal,
+    servicos: Servicos,
+    rodada: str,
+    caso: str,
+    reprovado: ExemploElemento,
+    motivo: str,
+    ficha: FichaEscolha,
+    aprovados: Sequence[ExemploElemento],
+    versao: str,
+) -> tuple[CorrecaoClassificada | None, str]:
+    """Brief 057, seção 5: a mesma leitura, com a mesma instrução, quando a API não a faz."""
+    partes = _partes_da_classificacao(reprovado, motivo, ficha, aprovados, versao, servicos)
+    return local.pedir(
+        revisao_fabrica.rodada_do_pedido(rodada),
+        f"{rodada}_{caso}_{reprovado.id}",
+        "local_classificar",
+        partes,
+        CorrecaoClassificada,
+    )
+
+
+class SemApi(ErroRevisao):
+    """Brief 057: a API não leu a correção (sem chave, sem crédito ou com recusa)."""
+
+
 def classificar_reprovacao(
     rodada: str,
     caso: str,
@@ -1686,31 +1732,37 @@ def classificar_reprovacao(
     versao: str,
     servicos: Servicos,
     aprovados: Sequence[ExemploElemento],
+    local: propagacao.LLMLocal | None = None,
 ) -> Reprovacao:
     """Brief 054: toda reprovação é classificada, também a que só tem a versão correta, e
-    uma vez só: a resposta fica guardada, mesmo que a aplicação seja cancelada."""
+    uma vez só: a resposta fica guardada, mesmo que a aplicação seja cancelada. Brief 057:
+    quem lê é a API; se ela não lê (`SemApi`), quem chama passa `local`, com a vez aberta."""
     arquivos = servicos.arquivos
     lida = _reprovacao_lida(arquivos, rodada, caso, reprovado.id, motivo, versao)
     if lida is not None:
         return lida
-    if servicos.api_claude is None:
-        raise ErroRevisao("há trecho reprovado e falta a chave da API (variável ANTHROPIC_API_KEY)")
-    vez = 1 + sum(
-        (c.rodada, c.caso, c.trecho) == (rodada, caso, reprovado.id)
-        for c in ler_correcoes(arquivos)
-    )
-    classificada, porque = _classificar(
-        servicos.api_claude,
-        servicos,
-        rodada,
-        caso,
-        reprovado,
-        motivo or SEM_MOTIVO,
-        _ficha(arquivos, rodada, caso),
-        aprovados,
-        versao,
-        vez,
-    )
+    ficha = _ficha(arquivos, rodada, caso)
+    dito = motivo or SEM_MOTIVO
+    if local is not None:
+        classificada, porque = _classificar_pela_local(
+            local, servicos, rodada, caso, reprovado, dito, ficha, aprovados, versao
+        )
+    else:
+        api = servicos.api_claude
+        if api is None:
+            raise SemApi(propagacao.SEM_CHAVE)
+        vez = 1 + sum(
+            (c.rodada, c.caso, c.trecho) == (rodada, caso, reprovado.id)
+            for c in ler_correcoes(arquivos)
+        )
+        try:
+            classificada, porque = _classificar(
+                api, servicos, rodada, caso, reprovado, dito, ficha, aprovados, versao, vez
+            )
+        except ErroApi as erro:
+            raise SemApi(str(erro)) from None
+        if porque == RECUSADA:
+            raise SemApi(porque)
     nova = Reprovacao(
         rodada=rodada,
         caso=caso,
@@ -1721,6 +1773,7 @@ def classificar_reprovacao(
         classificada=classificada,
         porque=porque,
         quando=servicos.relogio(),
+        quem="api" if local is None else "local",
     )
     arquivos.acrescentar_linha(propagacao.REPROVACOES, nova)
     return nova
@@ -1881,6 +1934,10 @@ class Estimativa:
     alcances: tuple[propagacao.Alcance, ...] = ()  # brief 054
     interrompida: bool = False  # brief 054: a aplicação anterior parou antes do fim
     fora: tuple[str, ...] = ()  # brief 054: o que do banco ficou de fora, com o motivo
+    # Brief 057: as regras que a LLM local leu no lugar da API, para o senhor conferir, e o
+    # aviso da última medição dela.
+    lidas_pela_local: tuple[str, ...] = ()
+    aviso_da_local: str = ""
 
     @property
     def dolares(self) -> float:
@@ -1945,28 +2002,61 @@ def classificar(
     lista: Sequence[AEstimar],
     aprovados: Sequence[ExemploElemento],
     avisar: Callable[[str], None] = lambda linha: None,
+    controle: propagacao.Controle | None = None,
 ) -> None:
     """Brief 054, seção 5: o primeiro passo do "Aplicar revisão". Custa alguns centavos e
-    fica guardado: a correção cancelada não é cobrada de novo."""
+    fica guardado: a correção cancelada não é cobrada de novo. Brief 057: o que a API não lê,
+    por falta de chave, de crédito ou por recusa, a LLM local lê, numa vez só."""
     correcoes = ler_correcoes(servicos.arquivos)
+
+    def ler(a: AEstimar, local: propagacao.LLMLocal | None = None) -> None:
+        d = a.decisao
+        classificar_reprovacao(
+            rodada, a.caso, a.reprovado, d.motivo, d.versao, servicos, aprovados, local
+        )
+        por = " pela LLM local" if local is not None else ""
+        avisar(f"{a.caso}, trecho {d.numero}: correção classificada{por}")
+
+    sem_api: list[AEstimar] = []
     with propagacao.com_limite(servicos):
         for a in lista:
-            d = a.decisao
-            if d.motivo and _ja_tem_correcao(rodada, a, correcoes) is not None:
+            if a.decisao.motivo and _ja_tem_correcao(rodada, a, correcoes) is not None:
                 continue
-            classificar_reprovacao(
-                rodada, a.caso, a.reprovado, d.motivo, d.versao, servicos, aprovados
-            )
-            avisar(f"{a.caso}, trecho {d.numero}: correção classificada")
+            try:
+                ler(a)
+            except SemApi as erro:
+                avisar(f"{a.caso}, trecho {a.decisao.numero}: {erro}; a LLM local vai ler")
+                sem_api.append(a)
+    if not sem_api:
+        return
+    local = propagacao.LLMLocal(servicos, controle)
+
+    def trabalho() -> None:
+        for a in sem_api:
+            ler(a, local)  # a já lida volta do disco
+
+    try:
+        local.com_a_vez(trabalho, lambda: None)
+    except Parada as parada:
+        if parada.situacao == "interrompida":
+            raise
+        raise ErroRevisao(
+            "a correção não foi lida: a API não respondeu e a LLM local está ocupada ou "
+            "desligada. Nada foi aplicado; tente de novo mais tarde"
+        ) from None
 
 
 def classificar_rodada(
-    rodada: str, servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None
+    rodada: str,
+    servicos: Servicos,
+    avisar: Callable[[str], None] = lambda linha: None,
+    controle: propagacao.Controle | None = None,
 ) -> None:
     _rodada(rodada)
     banco = elementos.Banco(servicos.arquivos)
     novas = _novidades(rodada, servicos.arquivos, banco).decisoes
-    classificar(rodada, servicos, _a_estimar(novas, banco), aprovados_para(novas, banco), avisar)
+    lista = _a_estimar(novas, banco)
+    classificar(rodada, servicos, lista, aprovados_para(novas, banco), avisar, controle)
 
 
 def estimar(rodada: str, servicos: Servicos, novidades: Novidades | None = None) -> Estimativa:
@@ -1996,6 +2086,7 @@ def estimar_lista(
     causas = propagacao.causas(servicos)
     textos = [a.texto for a in aprovados]
     trocadas: set[tuple[str, str]] = set()  # a petição e o trecho com versão correta nova
+    da_local: list[str] = []
     for a in lista:
         d = a.decisao
         ja = _ja_tem_correcao(rodada, a, correcoes) if d.motivo else None
@@ -2018,6 +2109,8 @@ def estimar_lista(
                 continue
             if lida.classificada is not None:
                 classificada, _ = segura(lida.classificada, a.reprovado, aprovados)
+                if lida.quem == "local":
+                    da_local.append(f"{a.caso}, trecho {d.numero}: {classificada.texto}")
         elif not a.versao:
             continue  # a correção já existe e está entre as causas
         if not d.motivo and not a.versao:
@@ -2050,6 +2143,10 @@ def estimar_lista(
         alcances=alcances,
         interrompida=interrompida,
         fora=(*do_banco.avisos, *(f"{id_}: {motivo}" for id_, motivo in do_banco.fora)),
+        lidas_pela_local=tuple(da_local),
+        aviso_da_local=(
+            propagacao.aviso_da_medicao(servicos) if any(x.trechos for x in alcances) else ""
+        ),
     )
 
 
@@ -2096,11 +2193,13 @@ def aplicar(
     servicos: Servicos,
     avisar: Callable[[str], None] = lambda linha: None,
     confirmar: Callable[[Estimativa], bool] = lambda estimativa: True,
+    controle: propagacao.Controle | None = None,
 ) -> ResultadoRevisao:
     """Aplica as decisões novas dos formulários da rodada (briefs 035 e 036).
 
     Antes de gastar, `confirmar` recebe a estimativa; sem confirmação, nada é aplicado
-    (`Cancelada`). Depois das decisões, o agente atualiza as petições parecidas.
+    (`Cancelada`). Depois das decisões, o programa e a LLM local atualizam as petições
+    parecidas; nenhum trecho delas vai para a API (brief 057).
     """
     _rodada(rodada)
     arquivos = servicos.arquivos
@@ -2113,7 +2212,7 @@ def aplicar(
     novidades = _novidades(rodada, arquivos, banco)
     novas = novidades.decisoes
     lista, aprovados = _a_estimar(novas, banco), aprovados_para(novas, banco)
-    classificar(rodada, servicos, lista, aprovados, avisar)
+    classificar(rodada, servicos, lista, aprovados, avisar, controle)
     estimativa = estimar_lista(rodada, servicos, novidades, lista, aprovados)
     if estimativa.pede_confirmacao and not confirmar(estimativa):
         raise Cancelada("o responsável não confirmou a estimativa; nada foi aplicado")
@@ -2129,7 +2228,7 @@ def aplicar(
     with propagacao.com_limite(servicos):
         _aplicar_decisoes(rodada, novas, servicos, avisar)
         # Brief 054: o banco inteiro, e não só as petições-modelo.
-        andamento = propagacao.propagar(servicos, avisar)
+        andamento = propagacao.propagar(servicos, avisar, controle=controle)
         avisos += andamento.avisos
         reconferido = _reconferir(rodada, servicos)
     mudadas = reconferido.pastas | {rodada}
@@ -2444,9 +2543,9 @@ def _secoes_036(r: ResultadoRevisao, da_fabrica: bool) -> list[str]:
     nomes = {
         "texto_igual": "texto igual, sem IA",
         "troca_de_forma": "troca de forma, sem IA",
-        "conteudo": "conteúdo, com IA",
+        "conteudo": "conteúdo, pela LLM local ou pela API",
         "mantido": "mantidas",
-        "duvida": "em dúvida",
+        "duvida": "casos difíceis",
     }
     if r.no_banco or r.fora:  # brief 054
         linhas += ["", "## Banco inteiro: petições por correção", ""]

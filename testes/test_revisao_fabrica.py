@@ -23,6 +23,7 @@ from fabrica import (
     atualizacao,
     elementos,
     pendencia,
+    propagacao,
     revisao,
     revisao_fabrica,
     revisao_trechos,
@@ -31,6 +32,7 @@ from fabrica.comum.formatos import Conferencia, ExemploElemento, RespostasCartao
 from fabrica.conferencia import regras
 from fabrica.interface import servidor
 from testes import test_atualizacao
+from testes.apoio_local import NAO_COMBINA
 from testes.test_base import Ambiente, texto
 from testes.test_integracao import (
     EMB,
@@ -381,9 +383,8 @@ def test_motivo_vira_correcao_e_atualiza_as_peticoes_modelo(amb: Ambiente) -> No
     exposicao = next(t for t in trechos(pagina, "e01", alvo) if t["codigo"] == "K27")
     decidir(amb, alvo, exposicao["trecho"], "reprovo", MOTIVO)
     amb.api.classificacoes.append(texto(_classificacao(texto="Diga quando o aviso voltou.")))
-    amb.api.atualizacoes.append(
-        texto({"decisao": "atualiza", "trecho_novo": VERSAO, "justificativa": "Pela regra."})
-    )
+    # A LLM local lê; o responsável manda para a API o que ela não decidiu (brief 057).
+    amb.local.sempre = NAO_COMBINA
     enviados = len(amb.api.enviados)
     status, estimativa = pagina.post("/api/estimar", {"rodada": "e01"})
     assert status == 200 and (estimativa["decisoes"], estimativa["classificacoes"]) == (1, 1)
@@ -395,6 +396,10 @@ def test_motivo_vira_correcao_e_atualiza_as_peticoes_modelo(amb: Ambiente) -> No
     assert status == 200
     andamento = pagina.esperar()
     assert andamento["erro"] is None, andamento
+    amb.api.atualizacoes.append(
+        texto({"decisao": "atualiza", "trecho_novo": VERSAO, "justificativa": "Pela regra."})
+    )
+    propagacao.mandar([d.id for d in propagacao.duvidas(amb.servicos)], amb.servicos)
     [correcao] = revisao_trechos.ler_correcoes(amb.arquivos)
     assert (correcao.rodada, correcao.caso, correcao.codigo) == ("e01", alvo, "K27")
     assert (correcao.trecho, correcao.motivo) == (exposicao["trecho"], MOTIVO)
@@ -769,19 +774,19 @@ def test_efeito_nas_peticoes_da_fabrica(so_fabrica: Ambiente) -> None:
         '.map(([m, v]) => efeito(m, v, {especie: "bloco", fabrica: true}))'
     )
     motivo, versao, dois, nada = rodar_js(html, funcoes, casos)
-    assert motivo == (
-        "• O motivo vira regra fixa (guardrail).\n"
-        "• As próximas petições da fábrica já são escritas com ela.\n"
-        "• O agente revisa as petições-modelo parecidas."
+    # Brief 057: depois do efeito nesta petição, quem faz o quê nas parecidas.
+    da_motivo = (
+        "• O motivo vira regra fixa. As próximas petições da fábrica já são escritas com ela.\n"
     )
-    assert versao == (
-        "• A versão vira modelo para as próximas petições.\n"
-        "• O agente confere se ela serve às petições-modelo parecidas.\n"
-        "• O texto desta petição não muda."
+    da_versao = (
+        "• A versão vira modelo para as próximas petições. O texto desta petição não muda.\n"
     )
-    assert dois == f"{motivo}\n{versao}"
+    parecidas = motivo.removeprefix(da_motivo)
+    assert parecidas.startswith("• A API lê a correção, uma vez só")
+    assert motivo == da_motivo + parecidas and versao == da_versao + parecidas
+    assert dois == da_motivo + da_versao + parecidas
     modelo = rodar_js(html, funcoes, 'efeito("m", "", {fabrica: false})')
-    assert modelo.endswith("atualiza as que violam a regra nova.")
+    assert modelo == "• O motivo vira regra fixa.\n" + parecidas
     assert nada == rodar_js(html, funcoes, 'efeito("", "", {fabrica: false})')
     # Os cartões gerais e os das amostras não prometem regra nem modelo.
     geral = rodar_js(html, funcoes, 'efeito("m", "", {fabrica: true, especie: "geral"})')

@@ -201,6 +201,12 @@ Tarefa = Literal[
     "propor_variantes",  # brief 038
     "triar_trechos",  # brief 054
     "confirmar_troca",  # brief 054
+    # Brief 057: as da LLM local, na propagação das correções.
+    "local_tem_o_problema",
+    "local_ja_atende",
+    "local_reescrever",
+    "local_confirmar",
+    "local_classificar",
 ]
 
 ROTULO_POR_NOME: dict[str, str] = {
@@ -1517,7 +1523,10 @@ class DesfechoBase(Modelo):
 
 CodigoElemento = Annotated[str, Field(pattern=r"^[CDEGHIJK]\d{2}$")]
 PesoElemento = Literal["ALTO", "MEDIO", "BAIXO"]
-OrigemExemplo = Literal["ia_forte", "pessoa"]  # brief 043, G5
+# Brief 043, G5. "ia_local" (brief 057): o trecho que a LLM local reescreveu.
+OrigemExemplo = Literal["ia_forte", "ia_local", "pessoa"]
+# Brief 057: a IA que respondeu. O valor padrão, dos registros antigos, é a API.
+QuemRespondeu = Literal["api", "local"]
 EventoBanco = Literal[
     "criado",
     "usado",
@@ -1691,6 +1700,7 @@ class CorrecaoClassificada(Modelo):
     termos_de_busca: list[str] = []
     busca_completa: bool = False
     falta_de_norma: bool = False  # brief 056: o erro é a ausência de fundamento legal
+    normas_proibidas: list[str] = []  # brief 057: as que o motivo diz para não usar
 
 
 class Correcao(Modelo):
@@ -1804,6 +1814,7 @@ class OrigemVersao(Modelo):
     # Brief 054: no desfazer e no refazer, o trecho que volta; a decisão dele volta junto.
     restaura: str | None = None
     ocorrencias: int = 1  # quantas trocas de forma dentro do trecho
+    quem: QuemRespondeu = "api"  # brief 057: na origem "correcao", quem escreveu o trecho
 
 
 class AtualizacaoTrecho(Modelo):
@@ -1870,6 +1881,7 @@ class Reprovacao(Modelo):
     classificada: CorrecaoClassificada | None  # None: a IA não respondeu no formato
     porque: str  # o que faltou, quando a IA não respondeu
     quando: datetime.datetime
+    quem: QuemRespondeu = "api"  # brief 057: quem leu a correção
 
 
 CamadaDaTroca = Literal["texto_igual", "troca_de_forma", "conteudo", "resposta"]
@@ -1908,6 +1920,7 @@ class Propagacao(Modelo):
     texto: str  # o do trecho, como estava
     proposta: str  # o texto novo recusado, ou vazio
     quando: datetime.datetime
+    quem: QuemRespondeu = "api"  # brief 057: quem leu o trecho, na camada do conteúdo
 
 
 class Triagem(Modelo):
@@ -1916,12 +1929,14 @@ class Triagem(Modelo):
     causa: str
     grupo: str  # a impressão do elemento, da variante e do texto
     contextos: list[str]  # tipo, área e rito das petições que a IA viu
-    resposta: Literal["muda", "mantem", "precisa_da_peticao", "sem_resposta"]
+    # "dificil", do brief 057: a LLM local não decidiu, e o caso é do responsável.
+    resposta: Literal["muda", "mantem", "precisa_da_peticao", "sem_resposta", "dificil"]
     porque: str
     quando: datetime.datetime
     # Brief 055: o texto corrigido é o mesmo em todas as petições do grupo. O valor padrão é
     # o das triagens antigas: um pedido de reescrita por petição.
     vale_para_todas: bool = False
+    quem: QuemRespondeu = "api"  # brief 057
 
 
 class ReescritaUnica(Modelo):
@@ -1937,6 +1952,7 @@ class ReescritaUnica(Modelo):
     texto_novo: str  # vazio se não houve
     motivo: str  # a justificativa da IA ou o porquê da dúvida
     quando: datetime.datetime
+    quem: QuemRespondeu = "api"  # brief 057
 
 
 class ItemTriagem(Modelo):
@@ -1961,6 +1977,62 @@ class RespostaConfirmacao(Modelo):
 
     confirmacao: Literal["serve", "nao_serve"]
     porque: str
+
+
+# Brief 057: as respostas da LLM local. O `porque` vem antes da resposta.
+
+
+class RespostaTemOProblema(Modelo):
+    """A resposta da tarefa `local_tem_o_problema`."""
+
+    porque: str
+    resposta: Literal["tem", "nao_tem", "preciso_ver_mais"]
+
+
+class RespostaJaAtende(Modelo):
+    """A resposta da tarefa `local_ja_atende`."""
+
+    porque: str
+    resposta: Literal["atende", "nao_atende", "preciso_ver_mais"]
+
+
+class RespostaReescrita(Modelo):
+    """A resposta da tarefa `local_reescrever`."""
+
+    justificativa: str
+    trecho_novo: str
+
+
+class RespostaConfirmacaoLocal(Modelo):
+    """A resposta da tarefa `local_confirmar`."""
+
+    porque: str
+    confirmacao: Literal["serve", "nao_serve"]
+
+
+class ItemComparado(Modelo):
+    """Um texto que a API já decidiu, com a decisão da LLM local."""
+
+    grupo: str
+    texto: str
+    api: Literal["muda", "mantem", "precisa_da_peticao"]
+    local: Literal["muda", "mantem", "dificil"]
+    porque: str  # o da LLM local
+    segundos: float
+
+
+class ComparacaoLocal(Modelo):
+    """`saida/medicoes/<quando>_triagem_local_<causa>.json`: a LLM local contra a API."""
+
+    causa: str
+    modelo: str
+    quando: datetime.datetime
+    itens: list[ItemComparado]
+    sem_texto: int  # decisões da API cujo texto não está mais em nenhuma versão
+    ja_separados: int  # a API só os leu depois da LLM local: não servem de medida
+    acerto: float | None  # dos que a API mudou, a parte que a local mudou ou separou
+    minimo: float
+    serve: bool | None  # None: a API não mudou nenhum, e não há o que medir
 
 
 # ---------------------------------------------------------------------------
@@ -2159,6 +2231,10 @@ MODELOS_RESPOSTA: dict[str, type[Modelo]] = {
     "RespostaPropostaVariantes": RespostaPropostaVariantes,  # brief 038
     "RespostaTriagem": RespostaTriagem,  # brief 054
     "RespostaConfirmacao": RespostaConfirmacao,  # brief 054
+    "RespostaTemOProblema": RespostaTemOProblema,  # brief 057
+    "RespostaJaAtende": RespostaJaAtende,  # brief 057
+    "RespostaReescrita": RespostaReescrita,  # brief 057
+    "RespostaConfirmacaoLocal": RespostaConfirmacaoLocal,  # brief 057
 }
 
 
@@ -2376,6 +2452,10 @@ class ConfigAcervo(Modelo):
     limite_por_aplicacao_centavos: Centavos
     trechos_por_triagem: Annotated[int, Field(ge=1)]
     peticoes_por_confirmacao: Annotated[int, Field(ge=1)]  # brief 055
+    # Brief 057: a LLM local.
+    fracao_maxima_removida: Annotated[float, Field(gt=0, le=1)]
+    fracao_minima_de_acerto: Annotated[float, Field(gt=0, le=1)]
+    teto_saida_local_tokens: Annotated[int, Field(ge=1)]
 
 
 class ConfigElementos(Modelo):

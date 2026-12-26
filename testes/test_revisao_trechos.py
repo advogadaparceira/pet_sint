@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import atualizacao, base, elementos, revisao_trechos
+from fabrica import base, elementos, propagacao, revisao_trechos
 from fabrica.comum.formatos import (
     Correcao,
     CorrecaoClassificada,
@@ -23,9 +23,11 @@ from fabrica.comum.formatos import (
     PeticaoRefeita,
     ResultadoProgramaBase,
 )
+from testes.apoio_local import NAO_COMBINA
 from testes.test_api_claude import erro_rede
 from testes.test_base import (
     CLASSIFICACAO_PADRAO,
+    FATOS,
     MARCA,
     PETICAO_AR,
     PETICAO_EMBARGOS,
@@ -36,7 +38,6 @@ from testes.test_base import (
     _parte,
     malformada,
     mensagem,
-    recusa,
     resposta_conferencia,
     resposta_redacao,
     sem_marcas,
@@ -436,9 +437,8 @@ def test_reconferencia_marca_a_refazer_e_retira_exemplos(amb: Ambiente) -> None:
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     enviados = len(amb.api.enviados)
     assert _aplicar(amb) == 0
-    # A classificação, a triagem (brief 054) e o agente olhando o trecho violado de B03
-    # (mantém).
-    assert len(amb.api.enviados) == enviados + 3
+    # Só a classificação: quem olha o trecho violado de B03 é a LLM local (mantém).
+    assert len(amb.api.enviados) == enviados + 1
     lista = amb.arquivos.ler_linhas(revisao_trechos.LISTA_A_REFAZER, PeticaoARefazer)
     assert [(p.rodada, p.caso, p.correcoes) for p in lista] == [
         (RODADA, "B01", ["K0001"]),
@@ -519,11 +519,10 @@ def test_decisao_aplicada_nao_repete(amb: Ambiente) -> None:
 @pytest.mark.parametrize(
     ("respostas", "porque"),
     [
-        ([recusa()], "a IA recusou a classificação"),
         ([malformada(), malformada()], "a resposta da IA veio fora do formato duas vezes"),
     ],
 )
-def test_recusa_na_classificacao_vira_orientacao(
+def test_classificacao_fora_do_formato_vira_orientacao(
     amb: Ambiente, respostas: list[Any], porque: str
 ) -> None:
     amb.rodar(["B01"])
@@ -584,9 +583,7 @@ def test_bloco_com_erro_continua_no_formulario_regravado(amb: Ambiente) -> None:
     base.rodar("b02", ["B03"], amb.servicos)
     c12 = "C12_b02_B03_5"
     _escrever(amb, "B03", c12, "reprovado", "O fundamento\nestá raso.", "Outro texto.", "b02")
-    amb.api.atualizacoes.append(
-        texto({"decisao": "atualiza", "trecho_novo": "Fatos novos.", "justificativa": "j"})
-    )
+    amb.local.sempre_muda(f"{FATOS} Fatos novos.")
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.")})
     assert _aplicar(amb) == 0
     formulario = (_pasta(amb, "b02") / "B03_revisao.md").read_text("utf-8")
@@ -1004,22 +1001,22 @@ def test_envios_ficam_ate_o_numero_estimado(amb: Ambiente, alcance: str) -> None
     amb.api.atualizacoes += [malformada(), ruim, malformada(), boa] * 30
     amb.api.conferencias += [malformada(), _conferencia_com({})] * 30
     amb.api.triagens += [malformada(), triagem()] * 5
+    amb.local.sempre = NAO_COMBINA
     enviados = len(amb.api.enviados)
     assert revisao_trechos.estimar(RODADA, amb.servicos).chamadas == 2
     revisao_trechos.classificar_rodada(RODADA, amb.servicos)  # brief 054
     assert len(amb.api.enviados) == enviados + 2
     estimativa = revisao_trechos.estimar(RODADA, amb.servicos)
-    enviados = len(amb.api.enviados)
+    assert (estimativa.chamadas, estimativa.custo_milionesimos) == (0, 0)  # brief 057
     revisao_trechos.aplicar(RODADA, amb.servicos)
-    feitos = len(amb.api.enviados) - enviados
-    assert feitos <= estimativa.chamadas
-    if alcance == "todas":
-        # O pior caso, contado inteiro, menos a conferência (com o segundo pedido) dos dois
-        # endereçamentos: fora da fórmula, a troca nem chega a ela (brief 043, parte g).
-        assert feitos == estimativa.chamadas - 2 * atualizacao.TENTATIVAS
+    assert len(amb.api.enviados) == enviados + 2
+    # A API só entra pelo clique nos casos difíceis, e o gasto não passa do máximo mostrado.
+    ids = [d.id for d in propagacao.duvidas(amb.servicos)]
+    maximo = propagacao.estimar_envio(ids, amb.servicos).maximo
+    propagacao.mandar(ids, amb.servicos)
     gasto = sum(
         c.custo_milionesimos
         for c in amb.servicos.registro.chamadas()
-        if c.tarefa in ("classificar_correcao", "atualizar_trecho")
+        if c.tarefa in ("triar_trechos", "atualizar_trecho", "confirmar_troca")
     )
-    assert 0 < gasto <= estimativa.custo_milionesimos
+    assert 0 < gasto <= maximo

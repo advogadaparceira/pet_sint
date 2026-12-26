@@ -882,10 +882,13 @@ def _aprovados(servicos: Servicos) -> list[ExemploElemento]:
 
 
 def classificar_rodada(
-    rodada: str, servicos: Servicos, avisar: Callable[[str], None] = lambda linha: None
+    rodada: str,
+    servicos: Servicos,
+    avisar: Callable[[str], None] = lambda linha: None,
+    controle: propagacao.Controle | None = None,
 ) -> None:
     lista = _a_estimar(novidades_da_rodada(rodada, servicos.arquivos).decisoes, servicos)
-    revisao_trechos.classificar(rodada, servicos, lista, _aprovados(servicos), avisar)
+    revisao_trechos.classificar(rodada, servicos, lista, _aprovados(servicos), avisar, controle)
 
 
 def estimar(
@@ -1083,6 +1086,7 @@ def aplicar(
     servicos: Servicos,
     avisar: Callable[[str], None] = lambda linha: None,
     confirmar: Callable[[revisao_trechos.Estimativa], bool] = lambda estimativa: True,
+    controle: propagacao.Controle | None = None,
 ) -> revisao_trechos.ResultadoRevisao:
     """O "Aplicar revisão" numa rodada da fábrica: os mesmos passos de
     `revisao_trechos.aplicar`, sem versão nova da petição e com a resposta do cartão."""
@@ -1092,7 +1096,7 @@ def aplicar(
     acertos = revisao_trechos.acertar_pastas(servicos)
     novidades = novidades_da_rodada(rodada, arquivos)
     lista = _a_estimar(novidades.decisoes, servicos)
-    revisao_trechos.classificar(rodada, servicos, lista, _aprovados(servicos), avisar)
+    revisao_trechos.classificar(rodada, servicos, lista, _aprovados(servicos), avisar, controle)
     estimativa = estimar(rodada, servicos, novidades)
     if estimativa.pede_confirmacao and not confirmar(estimativa):
         raise revisao_trechos.Cancelada(
@@ -1110,7 +1114,8 @@ def aplicar(
     with propagacao.com_limite(servicos):
         _aplicar_decisoes(rodada, novidades.decisoes, servicos, avisar)
         _responder(rodada, servicos, avisar)
-        andamento = propagacao.propagar(servicos, avisar)  # brief 054: o banco inteiro
+        # Brief 054: o banco inteiro; brief 057: sem a API.
+        andamento = propagacao.propagar(servicos, avisar, controle=controle)
         reconferido = revisao_trechos._reconferir(rodada, servicos)
     abertas = revisao_trechos.a_refazer_abertas(arquivos)
     revisao_trechos._refazer_leia_mes(arquivos, reconferido.pastas, abertas)

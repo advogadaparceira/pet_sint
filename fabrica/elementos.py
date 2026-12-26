@@ -700,7 +700,9 @@ class Banco:
         """Grava uma vez; se já existe, não grava de novo (retomada). Brief 047: com norma
         fora da lista, não grava; brief 056: salvo o texto do responsável."""
         if exemplo.origem is None:  # brief 043, G5
-            raise ErroArquivo(f"{exemplo.id}: exemplo novo sem origem (ia_forte ou pessoa)")
+            raise ErroArquivo(
+                f"{exemplo.id}: exemplo novo sem origem (ia_forte, ia_local ou pessoa)"
+            )
         caminho = self.caminho(exemplo.id)
         if self.arquivos.existe(caminho):
             return False

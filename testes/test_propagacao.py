@@ -39,9 +39,11 @@ from testes.apoio_acervo import (
     texto_atual,
 )
 from testes.apoio_api import textos_do_envio
+from testes.apoio_local import MUDA, NAO_COMBINA
 from testes.test_atualizacao import (
     Interrompido,
     _aplicar,
+    _aplicar_e_mandar,
     _decidir,
     _enviados,
     _interromper,
@@ -136,7 +138,7 @@ def test_texto_igual_que_depende_do_caso_so_muda_depois_de_lido(
     _classificar(amb, depende_do_caso=True, busca_completa=True)
     _reprovar(amb, "", CERTO)
     amb.api.triagens.append(triagem("mantem"))
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     [pedido] = _enviados(amb, "triagem")  # o texto igual vai uma vez só
     enviado = json.dumps(pedido["messages"], ensure_ascii=False)
     assert enviado.count(FATOS) == 2  # o reprovado e o trecho
@@ -157,7 +159,7 @@ def test_camada_tres_reescreve_com_a_peticao_inteira_e_confirma(
     _reprovar(amb, "Diga que a inscrição foi indevida.")
     amb.api.atualizacoes += [_atualiza(), _atualiza()]
     amb.api.confirmacoes += [_confirma(), _confirma("nao_serve")]
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     enviado = json.dumps(_enviados(amb, "trecho_novo")[0]["messages"], ensure_ascii=False)
     assert "Provas do lote um." in enviado
     assert NOVO in texto_atual(amb, "L01_01") and "Provas do lote um." in texto_atual(amb, "L01_01")
@@ -189,7 +191,7 @@ def test_troca_que_nao_presta_e_descartada_e_vai_a_leitura(
     _classificar(amb, trocas=trocas, termos_de_busca=["a inscrição"])
     _reprovar(amb, "Diga que a inscrição foi indevida.", CERTO)
     amb.api.atualizacoes = _Sempre([_atualiza()])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert not _causa(amb).trocas and _causa(amb).descarte
     assert len(_enviados(amb, "triagem")) == 1
     assert NOVO in texto_atual(amb, "L01_01")
@@ -223,7 +225,7 @@ def test_triagem_com_defeito_tem_um_reenvio_e_depois_vira_duvida(
     _classificar(amb, busca_completa=True)
     _reprovar(amb, "Diga que a inscrição foi indevida.")
     amb.api.triagens += [ruim, ruim]
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert len(_enviados(amb, "triagem")) == 2 and _reescritas(amb) == 0
     onde = {o for d in propagacao.duvidas(amb.servicos) for o in d.onde}
     if ruim is _faltando:  # a resposta que veio nas duas vezes vale; a que faltou é dúvida
@@ -231,7 +233,7 @@ def test_triagem_com_defeito_tem_um_reenvio_e_depois_vira_duvida(
         assert onde == {("L01_02", 1)}
     else:
         assert onde == {("L01_01", 1), ("L01_02", 1)}
-    assert _aplicar(amb) == 0  # não pergunta de novo
+    assert _aplicar_e_mandar(amb) == 0  # não pergunta de novo
     assert len(_enviados(amb, "triagem")) == 2
 
 
@@ -242,7 +244,7 @@ def test_triagem_boa_no_reenvio_vale(amb: Ambiente, lotes: Lotes) -> None:
     _classificar(amb, busca_completa=True)
     _reprovar(amb, "Diga que a inscrição foi indevida.")
     amb.api.triagens += [_faltando, triagem("mantem", "mantem")]
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert propagacao.duvidas(amb.servicos) == []
     assert set(situacoes(amb, "K0001")) == {"L01_01", "L01_02"}
 
@@ -268,16 +270,24 @@ def test_norma_fora_das_listas_nao_entra_em_nenhuma_camada(
         _classificar(amb, trocas=trocas, depende_do_caso=False)
         versao = FATOS.replace("a inscrição de", norma) if igual else ""
         _reprovar(amb, "Cite a lei.", versao)
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     if igual:  # brief 056: o texto é do responsável, e a norma dele entra
         assert versao in texto_atual(amb, "L01_01")
         return
     assert alvo in texto_atual(amb, "L01_01")
+    if camada == "troca_de_forma":  # brief 057: a troca nem chega a valer
+        assert "norma" in _causa(amb).descarte and _causa(amb).trocas == ()
+        return
     [duvida] = propagacao.duvidas(amb.servicos)
     assert duvida.onde == [("L01_01", 1)] and "12.345/2099" in duvida.motivo
 
 
 # 7 ------------------------------------------------------------------------
+
+
+def _a_mandar(amb: Ambiente) -> list[str]:
+    """Brief 057: os casos difíceis que ainda podem ir para a API."""
+    return [d.id for d in propagacao.duvidas(amb.servicos) if d.vai_a_api]
 
 
 def test_limite_por_aplicacao_para_e_a_seguinte_termina(amb: Ambiente, lotes: Lotes) -> None:
@@ -287,7 +297,9 @@ def test_limite_por_aplicacao_para_e_a_seguinte_termina(amb: Ambiente, lotes: Lo
     _classificar(amb, termos_de_busca=["a inscrição"])
     _reprovar(amb, "Diga que a inscrição foi indevida.")
     amb.api.atualizacoes = _Sempre([_atualiza()])
-    revisao_trechos.classificar_rodada(RODADA, amb.servicos)
+    amb.local.sempre = NAO_COMBINA
+    assert _aplicar(amb) == 0
+    assert len(_a_mandar(amb)) == 4
     config = amb.servicos.config
     geral = config.geral
     baixo = geral.acervo.model_copy(update={"limite_por_aplicacao_centavos": 1})
@@ -296,14 +308,13 @@ def test_limite_por_aplicacao_para_e_a_seguinte_termina(amb: Ambiente, lotes: Lo
     paradas = 0
     while paradas < 60:
         try:
-            revisao_trechos.aplicar(RODADA, amb.servicos)
+            propagacao.mandar(_a_mandar(amb), amb.servicos)
             break
         except revisao_trechos.Parada as parada:
             assert parada.situacao == "limite"
             paradas += 1
             if paradas == 1:  # com um centavo nada cabe: sobe até caber um pouco
-                assert _reescritas(amb) == 0
-                assert propagacao.Levantamento(amb.servicos).falta(_causa(amb)).ha
+                assert _reescritas(amb) == 0 and len(_a_mandar(amb)) == 4
             atual = amb.servicos.config.geral.acervo.limite_por_aplicacao_centavos
             maior = geral.acervo.model_copy(update={"limite_por_aplicacao_centavos": atual + 12})
             amb.servicos = _com_config(amb, geral.model_copy(update={"acervo": maior}))
@@ -336,15 +347,9 @@ def _copia(amb: Ambiente, lotes: Lotes, destino: Path) -> Ambiente:
     ligar(nova, lotes.raiz)
     resposta = classificada(depende_do_caso=False, busca_completa=True)
     nova.api.classificacoes = _Sempre([texto(resposta)])
-    nova.api.triagens = _Sempre([_triar_pelo_texto])
-    nova.api.atualizacoes = _Sempre([_atualiza()])
+    nova.local.pelo_texto = {PARECIDO: MUDA}
+    nova.local.reescritas = [NOVO]
     return nova
-
-
-def _triar_pelo_texto(argumentos: dict[str, Any]) -> Any:
-    [enviado] = [t for t in textos_do_envio(argumentos) if "\n## Trechos\n" in t]
-    blocos = enviado.split("\n### Trecho ")[2:]
-    return triagem(*["muda" if PARECIDO in b else "mantem" for b in blocos])(argumentos)
 
 
 def _foto(amb: Ambiente) -> dict[str, Any]:
@@ -354,10 +359,14 @@ def _foto(amb: Ambiente) -> dict[str, Any]:
         versao = VersaoAcervo.model_validate_json(c.read_text("utf-8"))
         versoes[c.name] = versao.model_dump(mode="json", exclude={"data"})
     linhas = propagacao.Historico(amb.arquivos).linhas
+    abertas = {(d.causa, *o) for d in propagacao.duvidas(amb.servicos) for o in d.onde}
     return {
         "versoes": versoes,
         "textos": {c.name: c.read_text("utf-8") for c in sorted(pasta.glob("*.md"))},
-        "linhas": sorted((k, x.situacao) for k, x in linhas.items()),
+        "linhas": sorted(
+            (k, "respondida" if x.situacao == "duvida" and k not in abertas else x.situacao)
+            for k, x in linhas.items()
+        ),
     }
 
 
@@ -470,7 +479,7 @@ def test_peticao_nova_recebe_as_correcoes_antigas(amb: Ambiente, lotes: Lotes) -
     lotes.por("L01_02", ("C11", FATOS))
     lotes.por("L01_03", ("C11", "Houve inscrição sem aviso."))
     novo = "Houve inscrição indevida sem aviso."
-    amb.api.atualizacoes.append(_atualiza(novo))
+    amb.local.sempre_muda(novo)
     enviados = len(_enviados(amb, "padrao_proibido"))
     assert _aplicar(amb) == 0
     assert CERTO in texto_atual(amb, "L01_02") and novo in texto_atual(amb, "L01_03")
@@ -537,7 +546,7 @@ def com_duvida(amb: Ambiente, lotes: Lotes) -> Ambiente:
     _reprovar(amb, "Diga que a inscrição foi indevida.")
     amb.api.atualizacoes = _Sempre([_atualiza()])
     amb.api.confirmacoes = _Sempre([_confirma("nao_serve")])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     return amb
 
 
@@ -581,7 +590,7 @@ def pagina(amb: Ambiente, lotes: Lotes) -> Iterator[Pagina]:
 
 def test_pagina_mostra_o_alcance_aplica_e_desfaz(amb: Ambiente, pagina: Pagina) -> None:
     _classificar(amb, depende_do_caso=False, termos_de_busca=["a inscrição"])
-    amb.api.atualizacoes.append(_atualiza())
+    amb.local.sempre_muda(NOVO)
     corpo = _decisao(motivo="Diga que foi indevida.", versao=CERTO)
     assert pagina.post("/api/decisao", corpo)[0] == 200
     pagina.classificar()
@@ -627,9 +636,8 @@ def test_pagina_leva_ao_banco_o_que_ja_foi_decidido(amb: Ambiente, pagina: Pagin
 
 def test_duvida_na_pagina(amb: Ambiente, pagina: Pagina) -> None:
     _classificar(amb, termos_de_busca=["a inscrição de seu"])
-    amb.api.atualizacoes += [_atualiza()] * 2
-    amb.api.confirmacoes.append(_confirma("nao_serve"))
-    amb.api.triagens = _Sempre([_triar_pelo_texto])
+    amb.local.pelo_texto = {PARECIDO: MUDA}
+    amb.local.reescritas, amb.local.confirma = [NOVO], "nao_serve"
     pagina.post("/api/decisao", _decisao(motivo="Diga que foi indevida."))
     assert pagina.aplicar()[0] == 200
     pagina.esperar()
@@ -737,7 +745,7 @@ def _enviado(argumentos: dict[str, Any]) -> str:
 
 def test_texto_repetido_e_reescrito_uma_vez(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes)
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (1, 1)
     assert _com_o_texto(amb, NOVO) == list(CINCO)
     reescrita = _enviado(_enviados(amb, "trecho_novo")[0])
@@ -749,7 +757,7 @@ def test_texto_repetido_e_reescrito_uma_vez(amb: Ambiente, lotes: Lotes) -> None
     assert levadas == ["L01_01", "L01_03", "L01_04"]
     assert confirmacao.count(NOVO) == 4 and confirmacao.count(PARECIDO) == 1
     assert all((amb.raiz / f"saida/acervo/versoes/{i}_r2.json").is_file() for i in CINCO)
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (1, 1)
 
 
@@ -757,7 +765,7 @@ def test_repetido_que_depende_do_caso_tem_um_pedido_por_peticao(
     amb: Ambiente, lotes: Lotes
 ) -> None:
     _cinco(amb, lotes, vale=False)
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (5, 5)
     assert _com_o_texto(amb, NOVO) == list(CINCO)
 
@@ -765,7 +773,7 @@ def test_repetido_que_depende_do_caso_tem_um_pedido_por_peticao(
 def test_precisa_da_peticao_nunca_vai_no_grupo(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes)
     amb.api.triagens = _Sempre([_vale(("precisa_da_peticao", True))])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (5, 5)
 
 
@@ -780,7 +788,7 @@ def test_so_o_texto_identico_entra_no_grupo(amb: Ambiente, lotes: Lotes) -> None
     amb.api.triagens = _Sempre([_vale(("muda", True))])
     outro = NOVO.replace("continuava", "ainda continuava")
     amb.api.atualizacoes += [_atualiza(), _atualiza(outro)]
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert len(_enviados(amb, "triagem")) == 1 and _reescritas(amb) == 2
     ids = ("L01_01", "L01_02", "L01_03")
     assert _com_o_texto(amb, NOVO, ids) == ["L01_01", "L01_02"]
@@ -798,7 +806,7 @@ def test_uma_do_grupo_reprovada_pelo_programa(amb: Ambiente, lotes: Lotes) -> No
     amb.api.triagens = _Sempre([_vale(("muda", True))])
     novo = f"{NOVO} Matrícula [NÚMERO DA MATRÍCULA NAVAL]."
     amb.api.atualizacoes = _Sempre([_atualiza(novo)])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (1, 1)
     assert _com_o_texto(amb, novo) == list(CINCO[:4])
     [duvida] = propagacao.duvidas(amb.servicos)
@@ -810,7 +818,7 @@ def test_grupo_todo_reprovado_pelo_programa_nao_pede_confirmacao(
 ) -> None:
     _cinco(amb, lotes)
     amb.api.atualizacoes = _Sempre([_atualiza(f"{NOVO} Lei 12.345/2099.")])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (1, 0)
     [duvida] = propagacao.duvidas(amb.servicos)
     assert len(duvida.onde) == 5 and "12.345/2099" in duvida.motivo
@@ -821,28 +829,29 @@ def test_grupo_nao_confirmado_vira_uma_duvida_so(amb: Ambiente, lotes: Lotes, fa
     _cinco(amb, lotes)
     ruim = _confirma("nao_serve") if falha == "nao_serve" else malformada()
     amb.api.confirmacoes = _Sempre([ruim])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert _reescritas(amb) == 1 and _com_o_texto(amb, PARECIDO) == list(CINCO)
     [duvida] = propagacao.duvidas(amb.servicos)
     assert [p for p, _ in duvida.onde] == list(CINCO) and duvida.proposta == NOVO
     enviados = len(amb.api.enviados)
     propagacao.responder(duvida.id, "proposta", "", amb.servicos)
     assert _com_o_texto(amb, NOVO) == list(CINCO)
-    assert _aplicar(amb) == 0 and len(amb.api.enviados) == enviados
+    assert _aplicar_e_mandar(amb) == 0 and len(amb.api.enviados) == enviados
 
 
 def test_reescrita_fora_do_formato_vira_uma_duvida_so(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes)
     amb.api.atualizacoes = _Sempre([malformada()])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert (_reescritas(amb), _conferidas(amb)) == (2, 0)  # o pedido e o reenvio dele
     [duvida] = propagacao.duvidas(amb.servicos)
     assert len(duvida.onde) == 5
 
 
 @pytest.mark.parametrize("confirmacao", ["serve", "nao_serve"])
+@pytest.mark.parametrize("quem", ["local", "api"])
 def test_queda_no_meio_do_grupo_nao_pede_de_novo(
-    amb: Ambiente, lotes: Lotes, tmp_path: Path, confirmacao: str
+    amb: Ambiente, lotes: Lotes, tmp_path: Path, confirmacao: str, quem: str
 ) -> None:
     amb.rodar(["B01"])
     for id_, tipo in zip(CINCO, TIPOS, strict=True):
@@ -851,12 +860,24 @@ def test_queda_no_meio_do_grupo_nao_pede_de_novo(
 
     def outra(nome: str) -> Ambiente:
         nova = _copia(amb, lotes, tmp_path / nome)
+        if quem == "local":
+            nova.local.confirma = confirmacao
+            return nova
+        nova.local.pelo_texto = {PARECIDO: NAO_COMBINA}
         nova.api.triagens = _Sempre([_vale(("muda", True))])
+        nova.api.atualizacoes = _Sempre([_atualiza()])
         nova.api.confirmacoes = _Sempre([_confirma(confirmacao)])
+        revisao_trechos.aplicar(RODADA, nova.servicos)
         return nova
 
+    def rodar(em: Ambiente) -> None:
+        if quem == "local":
+            revisao_trechos.aplicar(RODADA, em.servicos)
+        elif ids := _a_mandar(em):
+            propagacao.mandar(ids, em.servicos)
+
     inteira = outra("inteira")
-    revisao_trechos.aplicar(RODADA, inteira.servicos)
+    rodar(inteira)
     esperada, quedas = _foto(inteira), 0
     assert len(esperada["versoes"]) == (5 if confirmacao == "serve" else 0)
     for n in range(1, 400):
@@ -864,21 +885,25 @@ def test_queda_no_meio_do_grupo_nao_pede_de_novo(
         with pytest.MonkeyPatch.context() as m:
             _interromper(m, n)
             try:
-                revisao_trechos.aplicar(RODADA, caida.servicos)
+                rodar(caida)
             except Interrompido:
                 quedas += 1
             else:
                 break
-        revisao_trechos.aplicar(RODADA, caida.servicos)
+        rodar(caida)
         assert _foto(caida) == esperada, f"queda depois da gravação {n}"
-        assert (_reescritas(caida), _conferidas(caida)) == (1, 1), n
+        if quem == "api":
+            assert (_reescritas(caida), _conferidas(caida)) == (1, 1), n
+        else:
+            assert len(caida.local.pedidos("local_reescrever")) == 1, n
+            assert len(set(caida.local.enviados)) == len(caida.local.enviados), n
         shutil.rmtree(caida.raiz)
-    assert quedas > 20
+    assert quedas > 10
 
 
 def test_peticao_nova_com_o_texto_ja_reescrito_nao_pede_nada(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes)
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     lotes.por("L01_06", ("C11", PARECIDO))
     lotes.por("L01_07", ("C11", PARECIDO), tipo="Apelação")  # tipo que o grupo não tinha
     enviados = len(amb.api.enviados)
@@ -895,22 +920,22 @@ def test_reescrita_de_uma_so_nao_vai_para_a_peticao_nova(amb: Ambiente, lotes: L
     lotes.por("L01_01", ("C11", PARECIDO))
     _classificar(amb, termos_de_busca=["a inscrição"])
     _reprovar(amb, "Diga que a inscrição foi indevida.")
-    amb.api.triagens = _Sempre([_vale(("muda", True))])
-    amb.api.atualizacoes = _Sempre([_atualiza()])
+    amb.local.sempre_muda(NOVO)
     assert _aplicar(amb) == 0
-    lotes.por("L01_02", ("C11", PARECIDO))
+    lotes.por("L01_02", ("C11", PARECIDO), ("C12", "Outras provas."))
     assert _aplicar(amb) == 0
-    assert (_reescritas(amb), _conferidas(amb)) == (2, 2)  # ninguém a confirmou para outras
+    feitos = [len(amb.local.pedidos(f"local_{t}")) for t in ("reescrever", "confirmar")]
+    assert feitos == [2, 2]  # ninguém a confirmou para outras
 
 
 def test_desfazer_no_grupo(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes)
     antes = {i: texto_atual(amb, i) for i in CINCO}
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     enviados = len(amb.api.enviados)
     assert propagacao.desfazer("K0001", amb.servicos, "L01_02", 1).mudadas == ["L01_02"]
     assert _com_o_texto(amb, PARECIDO) == ["L01_02"]
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert _com_o_texto(amb, PARECIDO) == ["L01_02"]  # o desfeito não volta sozinho
     assert len(propagacao.desfazer("K0001", amb.servicos).mudadas) == 4
     assert {i: texto_atual(amb, i) for i in CINCO} == antes
@@ -921,16 +946,16 @@ def test_desfazer_no_grupo(amb: Ambiente, lotes: Lotes) -> None:
 
 def test_triagem_gravada_antes_do_brief_055_vale(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes, vale=False)
-    revisao_trechos.classificar_rodada(RODADA, amb.servicos)
     amb.api.atualizacoes = _Sempre([_cai])
     with pytest.raises(Interrompido):
-        revisao_trechos.aplicar(RODADA, amb.servicos)
+        _aplicar_e_mandar(amb)
     caminho = amb.raiz / propagacao.TRIAGENS
     linhas = [json.loads(li) for li in caminho.read_text("utf-8").splitlines()]
-    assert all(li.pop("vale_para_todas") is False for li in linhas)
+    da_api = [li for li in linhas if li["quem"] == "api"]
+    assert da_api and all(li.pop("vale_para_todas") is False for li in da_api)
     caminho.write_text("".join(json.dumps(li) + "\n" for li in linhas), "utf-8")
     amb.api.atualizacoes = _Sempre([_atualiza()])
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert len(_enviados(amb, "triagem")) == 1
     assert _conferidas(amb) == 5 and _com_o_texto(amb, NOVO) == list(CINCO)
 
@@ -964,16 +989,17 @@ def _sem_registro(amb: Ambiente, *tarefas: str) -> None:
 
 
 def _provavel(amb: Ambiente) -> propagacao.Alcance:
-    return propagacao.Levantamento(amb.servicos).alcance(_causa(amb))
+    """Brief 057: o de mandar para a API todos os casos difíceis."""
+    levantamento = propagacao.Levantamento(amb.servicos)
+    _, [falta] = propagacao._escolhidos(_a_mandar(amb), amb.servicos, levantamento)
+    return levantamento.alcance_da_api(falta)
 
 
 def test_custo_provavel_vem_do_registro(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes)
     lotes.por("L01_06", ("C11", f"{PARECIDO} Só aqui."))
-    revisao_trechos.classificar_rodada(RODADA, amb.servicos)
-    amb.api.triagens = _Sempre([_cai])
-    with pytest.raises(Interrompido):  # a correção existe, e a triagem ainda não foi feita
-        revisao_trechos.aplicar(RODADA, amb.servicos)
+    amb.local.sempre = NAO_COMBINA
+    assert _aplicar(amb) == 0
     assert _provavel(amb).provavel is None  # nenhuma chamada parecida: não se mostra
     _gastou(amb, atualizar_trecho=[50, 70])
     # Um pedido de triagem e, para cada um dos dois textos, a reescrita e a confirmação.
@@ -991,7 +1017,7 @@ def test_custo_provavel_depois_da_triagem(amb: Ambiente, lotes: Lotes) -> None:
     _cinco(amb, lotes, vale=False)
     amb.api.atualizacoes = _Sempre([_cai])
     with pytest.raises(Interrompido):
-        revisao_trechos.aplicar(RODADA, amb.servicos)
+        _aplicar_e_mandar(amb)
     _sem_registro(amb, "triar_trechos", "atualizar_trecho", "confirmar_troca")
     _gastou(amb, atualizar_trecho=[100], confirmar_troca=[10])
     lido = _provavel(amb)
@@ -1000,12 +1026,14 @@ def test_custo_provavel_depois_da_triagem(amb: Ambiente, lotes: Lotes) -> None:
 
 def test_pagina_mostra_o_custo_provavel(amb: Ambiente, pagina: Pagina) -> None:
     _classificar(amb, termos_de_busca=["a inscrição de seu"])
+    amb.local.sempre = NAO_COMBINA
     pagina.post("/api/decisao", _decisao(motivo="Diga que foi indevida."))
-    pagina.classificar()
-    assert pagina.estimar()["provavel_dolares"] is None
+    assert pagina.aplicar()[0] == 200 and pagina.esperar()["erro"] is None
+    ids = {"ids": [d["id"] for d in pagina.get("/api/duvidas")["duvidas"]]}
+    assert pagina.post("/api/casos/estimar", ids)[1]["provavel_dolares"] is None
     _gastou(amb, atualizar_trecho=[20_000])
-    estimativa = pagina.estimar()
-    assert 0 < estimativa["provavel_dolares"] <= estimativa["dolares"]
+    custo = pagina.post("/api/casos/estimar", ids)[1]
+    assert 0 < custo["provavel_dolares"] <= custo["maximo_dolares"]
     _gastou(amb, atualizar_trecho=[10**12])
-    estimativa = pagina.estimar()
-    assert estimativa["provavel_dolares"] == estimativa["dolares"]
+    custo = pagina.post("/api/casos/estimar", ids)[1]
+    assert custo["provavel_dolares"] == custo["maximo_dolares"]

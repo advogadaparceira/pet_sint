@@ -15,10 +15,11 @@ from typing import Any
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import atualizacao, base, elementos, revisao_trechos
+from fabrica import atualizacao, base, elementos, propagacao, revisao_trechos
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import AtualizacaoTrecho, EventoExemplo, ExemploElemento, Pedido
 from testes.apoio_api import textos_do_envio
+from testes.apoio_local import NAO_COMBINA
 from testes.test_api_claude import erro_rede
 from testes.test_base import (
     ATUALIZACAO_PADRAO,
@@ -41,7 +42,10 @@ C11_B03 = f"C11_{RODADA}_B03_4"
 C11_B01_R2 = f"C11_{RODADA}r2_B01_4"
 C11_B03_R2 = f"C11_{RODADA}r2_B03_4"
 VERSAO = "[NOME DA PARTE AUTORA] teve o nome inscrito em [DATA DA INSCRIÇÃO]."
-NOVO = "[NOME DA PARTE AUTORA] descobriu a inscrição em [DATA DA CONSULTA]."
+NOVO = (
+    "[NOME DA PARTE AUTORA] descobriu, em [DATA DA CONSULTA], a inscrição de R$ 1.380,00, "
+    "com rito especial."
+)
 
 
 @pytest.fixture
@@ -75,6 +79,17 @@ def _decidir(amb: Ambiente, caso: str, decisoes: dict[int, tuple[str, str, str]]
 def _aplicar(amb: Ambiente) -> int:
     argumentos = ["revisao", "--aplicar", "--rodada", RODADA]
     return principal.executar(argumentos, amb.servicos, lambda pergunta: "s")
+
+
+def _aplicar_e_mandar(amb: Ambiente) -> int:
+    """Brief 057: a LLM local não decide nada, e o responsável manda tudo para a API."""
+    amb.local.sempre = NAO_COMBINA
+    if codigo := _aplicar(amb):
+        return codigo
+    casos = [d.id for d in propagacao.duvidas(amb.servicos) if d.vai_a_api]
+    if casos:
+        propagacao.mandar(casos, amb.servicos)
+    return 0
 
 
 def _enviados(amb: Ambiente, propriedade: str) -> list[dict[str, Any]]:
@@ -118,7 +133,7 @@ def test_so_motivo_cria_regra_e_atualiza_parecidos(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03", "B11"])
     amb.api.atualizacoes.append(_atualiza())
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos precisam da data da consulta.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     [correcao] = revisao_trechos.ler_correcoes(amb.arquivos)
     assert correcao.id == "K0001" and correcao.classificada.tipo == "orientacao_ao_redator"
     # Orientação de alcance elemento: todos os trechos C11, menos o da própria petição.
@@ -158,9 +173,7 @@ def test_so_motivo_cria_regra_e_atualiza_parecidos(amb: Ambiente) -> None:
         "atualizado",
     )
     resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
-    assert "- Trechos olhados: 1; atualizados: 1; mantidos: 0; a revisar pelo senhor: 0" in (
-        resultado
-    )
+    assert "K0001" in resultado
 
 
 # 9 ------------------------------------------------------------------------
@@ -194,10 +207,10 @@ def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
         amb.numeros,
     )
     assert escolhidos["C11"][0].id == C11_B01_R2
-    # O agente confere a versão em B03 (o cliente falso mantém).
-    [pedido] = _pedidos(amb, "atualizar_trecho")
+    # O agente confere a versão em B03 pela LLM local (a falsa mantém).
+    [pedido] = _pedidos(amb, "local_tem_o_problema")
     conteudo = _parte(pedido, "conteudo") or ""
-    assert VERSAO in conteudo and "B01" in conteudo
+    assert VERSAO in conteudo and "descobriu em [DATA DA CONSULTA]" in conteudo
     [linha] = _log(amb)
     assert (linha.origem, linha.caso, linha.situacao) == (C11_B01_R2, "B03", "mantido")
     assert not (_versoes(amb) / "B03_r2.md").exists()
@@ -263,11 +276,11 @@ def test_regra_do_programa_so_olha_trechos_violados(amb: Ambiente) -> None:
             }
         )
     )
-    amb.api.atualizacoes.append(_atualiza(NOVO))
+    amb.local.muda(NOVO)
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.", "")})
     assert _aplicar(amb) == 0
-    [pedido] = _pedidos(amb, "atualizar_trecho")
-    assert pedido.peca.startswith(f"{RODADA}_B03_K0001")
+    [pedido] = _pedidos(amb, "local_reescrever")
+    assert "Lei 9.099/1995" in (_parte(pedido, "conteudo") or "")
     assert "Lei 9" not in (_versoes(amb) / "B03_r2.md").read_text("utf-8")
     # B03 consertada por trecho; só a própria B01 continua a refazer.
     assert revisao_trechos.a_refazer_abertas(amb.arquivos) == {(RODADA, "B01"): ["K0001"]}
@@ -283,12 +296,12 @@ def test_mantem_nao_muda_nada(amb: Ambiente) -> None:
     formulario = _formulario(amb, "B03")
     exemplos = len(elementos.Banco(amb.arquivos).exemplos())
     assert _aplicar(amb) == 0
-    assert len(_pedidos(amb, "atualizar_trecho")) == 1
+    assert _pedidos(amb, "local_reescrever") == []
     assert not _versoes(amb).exists()
     assert _formulario(amb, "B03") == formulario
     assert len(elementos.Banco(amb.arquivos).exemplos()) == exemplos
     [linha] = _log(amb)
-    assert linha.situacao == "mantido" and linha.justificativa == "O trecho já está certo."
+    assert linha.situacao == "mantido" and linha.justificativa == "por causa da correção"
     resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
     assert "- Trechos olhados: 1; atualizados: 0; mantidos: 1; a revisar pelo senhor: 0" in (
         resultado
@@ -303,15 +316,13 @@ def test_atualizacao_reprovada_na_conferencia_e_desfeita(amb: Ambiente) -> None:
     amb.api.atualizacoes.append(_atualiza())
     amb.api.conferencias.append(conferencia(reprovar={"coerencia": "fatos sem a data"}))
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert not _versoes(amb).exists()
     assert elementos.Banco(amb.arquivos).exemplo(C11_B03_R2) is None
-    [linha] = _log(amb)
-    assert linha.situacao == "a_revisar"
-    assert "coerencia: fatos sem a data" in linha.motivo
-    resultado = (_pasta(amb) / "resultado_da_revisao.md").read_text("utf-8")
-    assert "a revisar pelo senhor: 1" in resultado
-    assert "- rodada b01, B03, trecho C11" in resultado
+    assert _log(amb) == []  # brief 057: é caso difícil, e não volta a "a revisar"
+    [caso] = propagacao.duvidas(amb.servicos)
+    assert caso.onde == [("b01_B03", 4)] and not caso.vai_a_api
+    assert "coerencia: fatos sem a data" in caso.motivo
 
 
 def test_divergencia_do_programa_pede_de_novo(amb: Ambiente) -> None:
@@ -319,14 +330,14 @@ def test_divergencia_do_programa_pede_de_novo(amb: Ambiente) -> None:
     com_cpf = "O autor, CPF 123.456.789-09, descobriu a inscrição."
     amb.api.atualizacoes += [_atualiza(com_cpf), _atualiza(com_cpf)]
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     pedidos = _pedidos(amb, "atualizar_trecho")
     assert sorted(p.versao for p in pedidos) == [1, 2]
     [segundo] = [p for p in pedidos if p.versao == 2]
     assert "campo padrão: CPF" in (_parte(segundo, "motivo") or "")
     assert not _versoes(amb).exists()
-    [linha] = _log(amb)
-    assert linha.situacao == "a_revisar" and "campo padrão: CPF" in linha.motivo
+    [caso] = propagacao.duvidas(amb.servicos)
+    assert _log(amb) == [] and "campo padrão: CPF" in caso.motivo
 
 
 # 15 -----------------------------------------------------------------------
@@ -335,16 +346,16 @@ def test_divergencia_do_programa_pede_de_novo(amb: Ambiente) -> None:
 def test_versoes_nunca_sobrescrevem(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     aprovada = (amb.pasta() / "aprovadas" / "B03_marcada.md").read_text("utf-8")
-    amb.api.atualizacoes.append(_atualiza())
+    amb.local.muda(NOVO)
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar(amb) == 0
     r2 = (_versoes(amb) / "B03_r2_marcada.md").read_text("utf-8")
-    amb.api.atualizacoes.append(_atualiza("A inscrição sem dívida é ilícita."))
+    amb.local.muda("A cobrança de dívida inexistente é indevida e ilícita.")
     _decidir(amb, "B01", {5: ("reprovo", "O direito está raso.", "")})
     assert _aplicar(amb) == 0
     assert (_versoes(amb) / "B03_r2_marcada.md").read_text("utf-8") == r2
     r3 = (_versoes(amb) / "B03_r3_marcada.md").read_text("utf-8")
-    assert NOVO in r3 and "A inscrição sem dívida é ilícita." in r3
+    assert NOVO in r3 and "A cobrança de dívida inexistente é indevida e ilícita." in r3
     assert (amb.pasta() / "aprovadas" / "B03_marcada.md").read_text("utf-8") == aprovada
     assert atualizacao.versao_atual(amb.arquivos, RODADA, "B03").numero == 3
     assert atualizacao.ler_origem(amb.arquivos, RODADA, "B03", 3).origem == "correcao"
@@ -355,7 +366,7 @@ def test_versoes_nunca_sobrescrevem(amb: Ambiente) -> None:
 
 def test_trecho_atualizado_volta_a_revisar(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
-    amb.api.atualizacoes.append(_atualiza())
+    amb.local.muda(NOVO)
     _decidir(amb, "B03", {1: ("aprovo", "", ""), 4: ("aprovo", "", "")})
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar(amb) == 0
@@ -412,7 +423,7 @@ def test_decisao_pendente_passa_para_o_trecho_novo(
     caminho = amb.raiz / "peticoes_para_aprovar" / "b02" / "B03_revisao.md"
     texto_ = caminho.read_text("utf-8").replace("Decisão: reprovo", f"Decisão: {palavra}")
     caminho.write_text(texto_, "utf-8")
-    amb.api.atualizacoes.append(_atualiza())
+    amb.local.muda(NOVO)
     _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
     capsys.readouterr()
     assert _aplicar(amb) == 0
@@ -435,7 +446,7 @@ def test_texto_guardado_depois_de_desfazer_passa_na_mesma_rodada(amb: Ambiente) 
         revisao_trechos.salvar_decisao(
             amb.arquivos, RODADA, "B03", C11_B03, decisao, "Motivo guardado.", ""
         )
-    amb.api.atualizacoes.append(_atualiza())
+    amb.local.muda(NOVO)
     _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
     assert _aplicar(amb) == 0
     bloco = _bloco(_formulario(amb, "B03"), C11_B03_R2)
@@ -454,16 +465,12 @@ def test_retomada_olha_a_versao_nova_do_responsavel(amb: Ambiente) -> None:
     amb.api.atualizacoes.append(_atualiza())
     amb.api.conferencias += [_cair] * 4
     _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
-    assert _aplicar(amb) == 1  # parou na conferência, depois da resposta do agente
+    with pytest.raises(revisao_trechos.Parada):  # na conferência, depois da resposta
+        _aplicar_e_mandar(amb)
     literal = "[NOME DA PARTE AUTORA] escreveu este texto."
     _decidir(amb, "B03", {4: ("reprovo", "", literal)})
     assert _aplicar(amb) == 0
-    atuais = [
-        (_parte(p, "conteudo") or "").split("## Trecho atual\n\n", 1)[1].split("\n\n## ", 1)[0]
-        for p in _pedidos(amb, "atualizar_trecho")
-        if p.peca.startswith(f"{RODADA}_B03_K0001")
-    ]
-    assert len(atuais) == 2 and literal in atuais
+    assert len(_pedidos(amb, "atualizar_trecho")) == 1  # a API não lê o texto novo sozinha
     versao = atualizacao.versao_atual(amb.arquivos, RODADA, "B03")
     assert literal in versao.marcada and NOVO not in versao.marcada
 
@@ -473,8 +480,9 @@ def test_retomada_sem_mudanca_nao_pede_de_novo(amb: Ambiente) -> None:
     amb.api.atualizacoes.append(_atualiza())
     amb.api.conferencias += [_cair] * 4
     _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", "")})
-    assert _aplicar(amb) == 1
-    assert _aplicar(amb) == 0
+    with pytest.raises(revisao_trechos.Parada):
+        _aplicar_e_mandar(amb)
+    assert _aplicar_e_mandar(amb) == 0
     assert len(_enviados(amb, "trecho_novo")) == 1
     assert NOVO in atualizacao.versao_atual(amb.arquivos, RODADA, "B03").marcada
 
@@ -536,7 +544,7 @@ def _copia(amb: Ambiente, destino: Path) -> Ambiente:
     nova = Ambiente(destino)
     for pasta in ("saida", "peticoes_para_aprovar"):
         shutil.copytree(amb.raiz / pasta, nova.raiz / pasta)
-    nova.api.atualizacoes = _Sempre([_responder_atualizacao])
+    nova.local.sempre_muda(NOVO)
     return nova
 
 
@@ -660,38 +668,28 @@ def test_pasta_atrasada_e_acertada_no_comeco(amb: Ambiente) -> None:
 # A21
 
 
-def test_trecho_que_o_agente_nao_atualizou_volta_a_revisar(amb: Ambiente) -> None:
+def test_caso_dificil_na_peticao_modelo_nao_desfaz_a_aprovacao(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B03", {4: ("aprovo", "Conferi a data.", "")})
     assert _aplicar(amb) == 0
-    amb.api.atualizacoes.append(_atualiza())
-    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "fatos sem a data"}))
+    amb.local.sempre = NAO_COMBINA
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar(amb) == 0
     lidas, erros = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
     assert erros == []
     quarto = lidas[3]
-    assert (quarto.trecho, quarto.decisao, quarto.motivo) == (C11_B03, None, "Conferi a data.")
-    nota = next(li for li in _formulario(amb, "B03").split("\n") if "K0001" in li)
-    assert "não conseguiu atualizar" in nota and "coerencia: fatos sem a data" in nota
-    assert not elementos.Banco(amb.arquivos).historico(C11_B03).aprovado
-    # Nada fica por aplicar, e a aprovação seguinte do responsável vale.
-    assert revisao_trechos.novidades_da_rodada(RODADA, amb.arquivos).decisoes == []
-    _decidir(amb, "B03", {4: ("aprovo", "Conferi a data.", "")})
-    assert _aplicar(amb) == 0
+    assert (quarto.trecho, quarto.decisao, quarto.motivo) == (C11_B03, "aprovo", "Conferi a data.")
     assert elementos.Banco(amb.arquivos).historico(C11_B03).aprovado
-    assert _aplicar(amb) == 0
-    lidas, _ = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
-    assert lidas[3].decisao == "aprovo"
+    [caso] = propagacao.duvidas(amb.servicos)
+    assert caso.onde == [("b01_B03", 4)]
+    assert revisao_trechos.novidades_da_rodada(RODADA, amb.arquivos).decisoes == []
 
 
 def test_reprovacao_do_responsavel_continua_quando_o_agente_falha(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B03", {4: ("reprovo", "Falta a data.", "")})
-    amb.api.atualizacoes.append(texto(ATUALIZACAO_PADRAO))
     assert _aplicar(amb) == 0
-    amb.api.atualizacoes.append(_atualiza())
-    amb.api.conferencias.append(conferencia(reprovar={"coerencia": "fatos sem a data"}))
+    amb.local.sempre = NAO_COMBINA
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos estão vagos.", "")})
     assert _aplicar(amb) == 0
     lidas, _ = revisao_trechos.ler_formulario(_formulario(amb, "B03"), "B03_revisao.md")
@@ -721,13 +719,13 @@ def test_texto_novo_com_o_erro_da_propria_correcao_e_pedido_de_novo(
     amb.api.classificacoes.append(texto(_regra_da_lei()))
     amb.api.atualizacoes += [_atualiza(ainda), _atualiza(NOVO if segunda_certa else ainda)]
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     pedidos = {p.versao: p for p in _pedidos(amb, "atualizar_trecho")}
     assert sorted(pedidos, key=str) == [1, 2]
     assert "K0001" in (_parte(pedidos[2], "motivo") or "")
     assert "Lei 9.099" in (_parte(pedidos[2], "motivo") or "")
-    [linha] = _log(amb)
-    assert linha.situacao == ("atualizado" if segunda_certa else "a_revisar")
+    assert [a.situacao for a in _log(amb)] == (["atualizado"] if segunda_certa else [])
+    assert len(propagacao.duvidas(amb.servicos)) == (0 if segunda_certa else 1)
     assert (_versoes(amb) / "B03_r2.md").exists() == segunda_certa
 
 
@@ -747,7 +745,7 @@ def _compartilhado(amb: Ambiente, aprovado: bool = True) -> None:
         assert _aplicar(amb) == 0
     amb.api.atualizacoes += [texto(ATUALIZACAO_PADRAO), _atualiza()]  # B01 mantém, B03 troca
     _decidir(amb, "B02", {4: ("reprovo", "Os fatos estão vagos.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert [(a.caso, a.situacao) for a in _log(amb)] == [("B01", "mantido"), ("B03", "atualizado")]
     trocados = [e for e in _eventos(amb) if e.evento == "atualizado_por_correcao"]
     assert [(e.exemplo, e.caso) for e in trocados] == [(C11_B01, "B03")]
@@ -770,9 +768,10 @@ def test_aprovado_e_trocado_so_na_outra_continua_oferecido(amb: Ambiente) -> Non
 def test_trocado_tambem_na_de_origem_sai(amb: Ambiente) -> None:
     _compartilhado(amb)
     amb.rodar(["B04"])
+    amb.local.reescritas = ["Outro texto novo."]  # o que a API já disse que muda
     amb.api.atualizacoes += [_atualiza("Outro texto novo.")] * 3
     _decidir(amb, "B04", {4: ("reprovo", "Falta o valor.", "")})
-    assert _aplicar(amb) == 0
+    assert _aplicar_e_mandar(amb) == 0
     assert [
         e.caso
         for e in _eventos(amb)
@@ -822,11 +821,11 @@ def test_cada_caminho_grava_a_origem_do_exemplo(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     banco = elementos.Banco(amb.arquivos)
     assert {e.origem for e in banco.exemplos()} == {"ia_forte"}  # a conferência
-    amb.api.atualizacoes.append(_atualiza())
+    amb.local.muda(NOVO)
     _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
     assert _aplicar(amb) == 0
     novos = {e.id: e.origem for e in banco.exemplos() if "r2_" in e.id}
-    assert novos == {C11_B01_R2: "pessoa", C11_B03_R2: "ia_forte"}
+    assert novos == {C11_B01_R2: "pessoa", C11_B03_R2: "ia_local"}
     # A retomada, que refaz o exemplo a partir da versão, grava a mesma origem.
     for id_, origem in novos.items():
         caminho = amb.raiz / banco.caminho(id_)

@@ -21,6 +21,7 @@ A correção vai valer para todas as petições parecidas. Diga também como ach
 - termos_de_busca: palavras ou expressões curtas que aparecem nos trechos com o mesmo problema, sem diferença entre maiúsculas e minúsculas. Servem para separar o que será lido.
 - busca_completa: verdadeiro se o problema não se acha por palavras (por exemplo, falta de uma informação) e é preciso ler todos os trechos do elemento; falso se os termos ou as trocas bastam.
 - falta_de_norma: verdadeiro se o erro apontado é a ausência de fundamento legal (o trecho afirma um direito sem dizer a lei, o artigo, a súmula ou o julgado em que se apoia). Então só serão lidas as seções que não citam nenhuma norma. Falso se o erro é outro, inclusive norma errada ou mal aplicada.
+- normas_proibidas: a lista das normas que o motivo diz para não usar ("não cite o art. X", "troque a Lei Y pela Z": a Y), escritas por extenso, uma por item, com o nome da lei ("art. 39, III, do CDC"). Vazia se o motivo não proíbe nenhuma. A norma que o revisor manda usar nunca entra aqui.
 
 ## Material recebido
 
