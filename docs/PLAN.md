@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 056 · O responsável não fica preso à lista de normas, e a correção que pede fundamento só lê as seções sem norma · concluído · ver o relatório do 056 · 2026-12-26
 - 055 · Trecho repetido é reescrito e confirmado uma vez só, e a página mostra o custo provável · concluído · ver o relatório do 055 · 2026-12-26
 - 054 · Propagação das correções para o banco inteiro: petições-modelo, lotes e rodadas aprovadas, pela página, com desfazer e dúvidas; espera o responsável trazer a entrega e clicar em "Levar ao banco o que já foi decidido" · concluído · ver o relatório do 054 · 2026-12-26
 - 049, versão 2 · Art. 18 do CDC corrigido na tabela de normas ("com as indicações", link da Câmara), no lugar da decisão do 028 · concluído · ver o relatório do 049 · 2026-12-25
