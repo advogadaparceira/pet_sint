@@ -218,7 +218,11 @@ class Programa:
     def _guardar_mapas(self, mapas: Sequence[Mapa]) -> None:
         """Cada versão de petição entra uma vez, mesmo recolhida de novo depois de uma queda."""
         ja = self._consulta.mapas
-        novos = [m for m in mapas if all(x.sha256 != m.sha256 for x in ja.get(m.id, []))]
+        novos = [
+            m
+            for m in mapas
+            if all((x.sha256, x.regra) != (m.sha256, m.regra) for x in ja.get(m.id, []))
+        ]
         self._consulta.registro.acrescentar("mapas.jsonl", novos)
         for m in novos:
             ja.setdefault(m.id, []).append(m)

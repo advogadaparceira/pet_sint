@@ -986,6 +986,7 @@ function desenharBanco() {
   document.getElementById("sub-peticao").textContent = "O que cada correção fez nas petições-modelo, nos lotes e nas rodadas aprovadas";
   if (!b) { abrirFiltro("banco"); return; }
   document.getElementById("trechos").replaceChildren(
+    ...(b.citacoes_a_completar ? [el("div", { class: "alerta" }, "Citações sem o número da lei, ou sem a lei, que o programa não completou: " + b.citacoes_a_completar + ". A lista, com as frases, está em " + b.lista_das_citacoes + ". Não precisa responder.")] : []),  // brief 061
     ...(b.fora.length ? [el("div", { class: "alerta" }, "Fora do alcance:\n" + b.fora.map((f) => "• " + f).join("\n"))] : []),
     ...(b.causas.length ? b.causas.map(cartaoDaCausa) : [el("div", { class: "vazio" }, "Nenhuma correção chegou ao banco ainda.")]));
 }

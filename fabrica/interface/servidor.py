@@ -1069,6 +1069,9 @@ def _api_propagacao(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
         "causas": lista,
         "fora": [*lido.avisos, *(f"{id_}: {motivo}" for id_, motivo in lido.fora)],
         "duvidas": len(propagacao.duvidas(estado.servicos)),
+        # Brief 061: o que a regra das citações não completou, da última vez que passou.
+        "citacoes_a_completar": propagacao.citacoes_a_completar(estado.servicos.arquivos),
+        "lista_das_citacoes": propagacao.CITACOES_A_COMPLETAR,
     }
 
 

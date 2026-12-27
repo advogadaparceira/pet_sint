@@ -289,7 +289,25 @@ def _tokens(texto: str, diplomas: Sequence[Diploma]) -> list[_Token]:
             tipo = "PALAVRA"
         tokens.append(_Token(tipo, texto[m.start() : m.end()], m.start(), m.end(), valor))
     tokens.append(_Token("FIM", "", len(texto), len(texto)))
-    return tokens
+    return _com_o_numero(texto, tokens)
+
+
+def _com_o_numero(texto: str, tokens: Sequence[_Token]) -> list[_Token]:
+    """Brief 061: "CDC – Lei 8.078/90" é uma lei só; o número não vale para o artigo que vem
+    depois."""
+    juntos: list[_Token] = []
+    for t in tokens:
+        if (
+            t.tipo == "DIPLOMA"
+            and len(juntos) > 1
+            and juntos[-1].texto == "–"
+            and (juntos[-2].tipo, juntos[-2].valor) == ("DIPLOMA", t.valor)
+        ):
+            juntos.pop()
+            nome = juntos.pop()
+            t = _Token("DIPLOMA", texto[nome.inicio : t.fim], nome.inicio, t.fim, t.valor)
+        juntos.append(t)
+    return juntos
 
 
 def _int_romano(r: str) -> int:

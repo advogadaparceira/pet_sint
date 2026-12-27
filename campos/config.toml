@@ -31,7 +31,8 @@ saida_provavel_por_peticao = 600
 saida_provavel_por_candidato = 40
 saida_provavel_por_nome = 40
 
-# A unidade vem depois do número, com até uma palavra no meio (seção 2).
+# Só para "um" e "uma": são número antes de uma destas palavras, com até uma palavra no meio. Os
+# outros números vão todos (brief 061, seção 5).
 unidades = [
     "dia", "dias", "mês", "meses", "ano", "anos", "hora", "horas", "minuto", "minutos",
     "semana", "semanas", "parcela", "parcelas", "fatura", "faturas", "prestação", "prestações",

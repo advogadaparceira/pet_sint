@@ -120,7 +120,7 @@ def _reescritas(amb: Ambiente) -> int:
 
 
 def _causa(amb: Ambiente) -> propagacao.Causa:
-    [causa] = [c for c in propagacao.causas(amb.servicos) if c.id != "F0001"]
+    [causa] = [c for c in propagacao.causas(amb.servicos) if c.regra is None]
     return causa
 
 

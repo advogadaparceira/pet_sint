@@ -67,6 +67,7 @@ from fabrica.comum.formatos import (
     ItemConferenciaBase,
     MapaTipo,
     MapaTipos,
+    MarcaDaRodadaBase,
     OferecidosBase,
     Pedido,
     Perfil,
@@ -81,7 +82,7 @@ from fabrica.comum.formatos import (
     VariantePedida,
     VariantesDoCaso,
 )
-from fabrica.conferencia import citacoes, regras
+from fabrica.conferencia import citacao_completa, citacoes, regras
 from fabrica.estado import Servicos
 
 __all__ = [
@@ -191,6 +192,8 @@ class _Contexto:
     mapa: MapaTipos
     banco: elementos.Banco
     correcoes: list[Correcao]  # brief 035: as do revisor, lidas no começo do comando
+    # Brief 061: None na rodada aberta antes da regra das citações, que não muda.
+    completador: citacao_completa.Completador | None = None
 
     @property
     def api(self) -> ApiClaude:
@@ -308,6 +311,8 @@ def _programa(
         ctx.mapa_do_tipo(caso.tipo),
         ctx.correcoes,
     )
+    if ctx.completador is not None:  # brief 061
+        divergencias += regras.incompletas(ctx.completador.faltas(peticao))
     return ResultadoProgramaBase(
         divergencias=divergencias + regras_.divergencias, perguntas=regras_.perguntas
     )
@@ -782,6 +787,16 @@ def _partes_da_redacao(
     }
 
 
+def _com_as_citacoes(redigida: RespostaBase, ctx: _Contexto) -> RespostaBase:
+    """Brief 061: o programa põe a lei e o número antes da conferência; a resposta da IA fica
+    guardada como chegou."""
+    if ctx.completador is None:
+        return redigida
+    texto = redigida.peticao
+    completa = ctx.completador.completar(texto, peticao=texto).texto
+    return redigida.model_copy(update={"peticao": completa})
+
+
 def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> DesfechoBase:
     """`motivo`: brief 035, as correções violadas, no primeiro pedido da petição refeita."""
     arquivos = ctx.servicos.arquivos
@@ -796,6 +811,7 @@ def _caso(caso: CasoBase, ctx: _Contexto, motivo: str | None = None) -> Desfecho
         redigida, oferecidos = _redigir(caso, versao, ctx, pedidas, partes)
         if isinstance(redigida, _Descarte):
             return _descarte(caso, versao, redigida)
+        redigida = _com_as_citacoes(redigida, ctx)
 
         caminho_programa = f"{ctx.pasta}/{caso.id}_v{versao}_programa.json"
         if arquivos.existe(caminho_programa):
@@ -1286,7 +1302,31 @@ def _contexto(rodada: str, servicos: Servicos, estimativa: bool = False) -> _Con
         mapa=elementos.ler_mapa(arquivos),
         banco=elementos.Banco(arquivos),
         correcoes=guardrails.guardrails_vigentes(arquivos),
+        completador=citacao_completa.ler(arquivos) if _com_a_regra(rodada, arquivos) else None,
     )
+
+
+def _caminho_da_marca(rodada: str) -> str:
+    return f"{PASTA}/{rodada}/marca_da_rodada.json"
+
+
+def _com_a_regra(rodada: str, arquivos: Arquivos) -> bool:
+    """Brief 061: a rodada aberta com a regra das citações, ou que ainda não pediu nada."""
+    caminho = _caminho_da_marca(rodada)
+    if arquivos.existe(caminho):
+        return arquivos.ler_json(caminho, MarcaDaRodadaBase).citacao_completa
+    return not arquivos.listar(PEDIDOS, f"{rodada}_*.json")
+
+
+def _marcar(ctx: _Contexto) -> None:
+    """Antes do primeiro pedido da rodada."""
+    arquivos, caminho = ctx.servicos.arquivos, _caminho_da_marca(ctx.rodada)
+    if ctx.completador is not None and not arquivos.existe(caminho):
+        quando = ctx.servicos.relogio()
+        arquivos.gravar_json(
+            caminho,
+            MarcaDaRodadaBase(rodada=ctx.rodada, citacao_completa=True, quando=quando),
+        )
 
 
 def _rodar_casos(
@@ -1297,6 +1337,7 @@ def _rodar_casos(
     no_relatorio: Sequence[CasoBase],
 ) -> Execucao:
     arquivos = ctx.servicos.arquivos
+    _marcar(ctx)
     execucao = Execucao()
     for caso in casos:
         caminho = f"{ctx.pasta}/{caso.id}_desfecho.json"

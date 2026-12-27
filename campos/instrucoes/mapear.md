@@ -10,16 +10,20 @@ Trate cada petição sozinha. Leia o texto inteiro antes de decidir.
 
 Todo número da lista vai para um lugar só: campos ou ficam. Nenhum fica de fora e nenhum se repete.
 
-**campos** são os dados do caso: o que mudaria se a petição fosse de outra pessoa, com outros fatos. Valores cobrados e pagos, quantidade de parcelas, duração dos fatos, idade, prazo e multa que a parte pede ao juiz, valor da causa.
+**campos** são os dados do caso: o que mudaria se a petição fosse de outra pessoa, com outros fatos. Valores cobrados e pagos, quantidade de parcelas, duração dos fatos, idade, prazo e multa que a parte pede ao juiz, valor da causa. Também o que se conta e quando aconteceu: "78 empregados", "em 2024", "13 testemunhas", "das 8h às 18h".
 
 **ficam** são os números que continuam iguais em qualquer caso daquele tipo:
 - lei: vem de lei, de súmula ou de regra do processo. Exemplos: 15 dias para contestar, multa de 10% do Código de Processo Civil, quarenta salários mínimos do Juizado, o 2 de uma restituição em dobro;
 - praxe: é costume, e não muda com o caso;
-- outro: não é dado, como "uma pessoa" ou "de uma vez".
+- outro: não é dado, como "dois requisitos", "as duas partes", "três fundamentos" ou "de uma vez": conta o que o próprio texto diz, e continua igual com outros fatos.
 
 Na dúvida entre lei e caso, é dado do caso. Um número da lei que virar campo faz o agente perguntar o que já se sabe. Um dado do caso que ficar no texto entra como regra na petição de outra pessoa.
 
 O número igual ao da lei pode ser dado do caso: em "está preso há 90 dias", os 90 dias são deste caso, mesmo que a lei fale em 90 dias.
+
+Nos dois lados de um intervalo, cada número é um dado: em "de 9⟨1⟩ e 13⟨2⟩ anos", são dois campos, como [IDADE DO FILHO MAIS NOVO] e [IDADE DO FILHO MAIS VELHO].
+
+O número que está em tabela vem na lista com a coluna, que é o título dela, e a linha inteira. Use as duas para saber o que ele é.
 
 ## 2. O nome do campo
 
@@ -30,7 +34,7 @@ O número igual ao da lei pode ser dado do caso: em "está preso há 90 dias", o
 - Se a ficha descreve o dado em fatos_a_substituir, use as palavras dela.
 - O nome não traz o dado: [PRAZO PARA PAGAR], e não [PRAZO DE 15 DIAS]. Algarismo, só para distinguir dados do mesmo papel: [VALOR DA PARCELA 2].
 - O nome não pode ser igual a um campo que já está no texto entre colchetes.
-- A unidade continua no texto: em "8⟨3⟩ faturas", o campo é a quantidade. No valor em reais, o R$ entra no campo. No percentual, o sinal % continua no texto.
+- A unidade continua no texto: em "8⟨3⟩ faturas", o campo é a quantidade. No valor em reais, o R$ entra no campo. No percentual, o sinal % continua no texto. Na hora, o h continua: em "às 22⟨4⟩h15⟨5⟩", a hora e os minutos são dois campos.
 
 ## 3. A conta
 

@@ -135,7 +135,7 @@ def test_original_que_mudou_depois_da_versao_sai_do_alcance(amb: Ambiente, lotes
 )
 def test_regra_do_numero_do_juizo(amb: Ambiente, texto: str, esperado: str) -> None:
     """Aceite 4."""
-    [regra] = propagacao.ler_regras(amb.arquivos)
+    [regra] = [r for r in propagacao.ler_regras(amb.arquivos) if r.id == "F0001"]
     novo, trocas = propagacao.aplicar_regra(regra, texto)
     assert novo == esperado
     assert trocas == texto.count("___") - esperado.count("___")

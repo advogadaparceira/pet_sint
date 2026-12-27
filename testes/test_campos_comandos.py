@@ -14,6 +14,7 @@ import pytest
 import campos
 from campos import __main__ as comando
 from campos.api import ApiDosCampos, Registro
+from campos.candidatos import Buscador
 from campos.formatos import Config, Mapa, SemMapa, ler_config
 from fabrica import acervo
 from testes.apoio_acervo import Lotes, com_lotes, impressoes
@@ -28,7 +29,9 @@ RESUMO = {
     "provas": ["contrato"],
 }
 _PETICAO = re.compile(r"^# Petição (\S+)$", re.M)
-_NUMERO = re.compile(r"^(\d+) = (.+) \((.+)\)$", re.M)
+_NUMERO = re.compile(
+    r"^(\d+) = (.+?) \(((?:valor em reais|percentual|data|ano|quantidade)[^;)]*)[;)]", re.M
+)
 
 Editar = Callable[[str, dict[str, Any], str], dict[str, Any] | None]
 
@@ -145,6 +148,7 @@ def mesa(amb: Ambiente) -> Mesa:
 
 
 def _tres(mesa: Mesa) -> None:
+    """O número 1 de cada petição é o do título, "Bloco 1" (brief 061: vai todo algarismo)."""
     mesa.lotes.por("L01_01", ("C11", "Deve R$ 500,00 em 5 (cinco) parcelas a [NOME DO AUTOR]."))
     mesa.lotes.por("L01_02", ("C11", "Pagou R$ 80,00 em 12/05/2024."))
     mesa.lotes.por("L01_03", ("C11", "Não há número aqui, [NOME DO REQUERIDO]."))
@@ -165,7 +169,7 @@ def test_tudo_grava_o_mapa_e_quem_consome_le(mesa: Mesa, amb: Ambiente) -> None:
     assert lido.resumo.problema == RESUMO["problema"]
     texto = campos.texto_para_o_agente("L01_01", amb.servicos)
     assert isinstance(texto, str)
-    assert "Deve [DADO 1] em [DADO 2] ([DADO 3 POR EXTENSO]) parcelas a [NOME DO AUTOR]." in texto
+    assert "Deve [DADO 2] em [DADO 3] ([DADO 4 POR EXTENSO]) parcelas a [NOME DO AUTOR]." in texto
     assert "<!-- elemento" not in texto
     # O papel que depende da petição vem no pedido dela.
     [requerido] = [m for m in mesa.mapas() if m.id == "L01_03"]
@@ -181,9 +185,9 @@ def test_a_ficha_o_texto_e_os_numeros_vao_no_pedido(mesa: Mesa) -> None:
     mesa.tudo()
     [pedido] = [t for t in mesa.ia.textos if "# Petição L01_01" in t]
     assert "Situação inventada." in _bloco(pedido, "Ficha")
-    assert "Deve R$ 500,00⟨1⟩ em 5⟨2⟩ (cinco⟨3⟩) parcelas" in _bloco(pedido, "Texto")
-    assert "1 = R$ 500,00 (valor em reais)" in _bloco(pedido, "Números")
-    assert "3 = cinco (quantidade, por extenso)" in _bloco(pedido, "Números")
+    assert "Deve R$ 500,00⟨2⟩ em 5⟨3⟩ (cinco⟨4⟩) parcelas" in _bloco(pedido, "Texto")
+    assert "2 = R$ 500,00 (valor em reais)" in _bloco(pedido, "Números")
+    assert "4 = cinco (quantidade, por extenso)" in _bloco(pedido, "Números")
 
 
 def test_dez_por_pedido_e_nada_pago_de_novo(mesa: Mesa) -> None:
@@ -294,7 +298,7 @@ def test_peticao_corrigida(mesa: Mesa, amb: Ambiente) -> None:
     _corrigir(mesa, "L01_04", "Antes de tudo, é preciso dizer. Deve R$ 7,00. Nada mais disse.")
     # Quem consome já recebe as posições novas, mesmo antes do comando, e nada é gravado.
     texto = campos.texto_para_o_agente("L01_04", amb.servicos)
-    assert isinstance(texto, str) and "Deve [DADO 1]. Nada" in texto
+    assert isinstance(texto, str) and "Deve [DADO 2]. Nada" in texto
     assert len(mesa.mapas()) == 4
     assert mesa.tudo() == 0
     assert len(mesa.servidor.enviados()) == enviados and len(mesa.perguntas) == 1
@@ -303,6 +307,26 @@ def test_peticao_corrigida(mesa: Mesa, amb: Ambiente) -> None:
     assert isinstance(campos.mapa_atual("L01_04", amb.servicos), SemMapa)
     mesa.tudo()
     assert mesa.peticoes_pedidas()[-1] == ["L01_04"]
+
+
+def test_mapa_de_versao_antiga_da_regra_volta_para_a_fila(
+    mesa: Mesa, amb: Ambiente, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brief 061: a mesma petição, com outra regra dos candidatos, precisa de mapa novo."""
+    _tres(mesa)
+    mesa.tudo()
+    assert {m.regra for m in mesa.mapas()} == {Buscador.regra}
+    enviados = len(mesa.peticoes_pedidas())
+    monkeypatch.setattr(Buscador, "regra", Buscador.regra + 1)
+    velho = campos.mapa_atual("L01_01", amb.servicos)
+    assert isinstance(velho, SemMapa) and "novo" in velho.motivo
+    assert mesa.tudo() == 0
+    # Vai com as outras, num pedido só, e não como reenvio.
+    assert mesa.peticoes_pedidas()[enviados:] == [["L01_01", "L01_02", "L01_03"]]
+    assert isinstance(campos.mapa_atual("L01_01", amb.servicos), Mapa)
+    assert len(mesa.mapas()) == 6
+    mesa.tudo()
+    assert len(mesa.peticoes_pedidas()) == enviados + 1
 
 
 def test_nome_conhecido_nao_e_perguntado_de_novo(mesa: Mesa) -> None:
@@ -495,8 +519,8 @@ def test_amostra_com_os_dois_modelos_lado_a_lado(mesa: Mesa) -> None:
     texto = arquivo.read_text("utf-8")
     assert "|  | haiku | sonnet |" in texto
     assert "Aprovadas de primeira" in texto and "Com reenvio" in texto
-    linha = next(li for li in texto.splitlines() if li.startswith("| Deve [DADO 1] em"))
-    assert linha.count("Deve [DADO 1] em [DADO 2]") == 2
+    linha = next(li for li in texto.splitlines() if li.startswith("| Deve [DADO 2] em"))
+    assert linha.count("Deve [DADO 2] em [DADO 3]") == 2
     assert RESUMO["problema"] in texto
     assert mesa.mapas() == [] and not (mesa.saida / "mapas.jsonl").exists()
     assert Registro(mesa.amb.raiz).equivalencias() == []

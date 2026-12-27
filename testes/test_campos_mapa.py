@@ -1,9 +1,10 @@
-"""Teste de aceite do brief 060: a resposta da IA conferida, a conta, o texto para o agente e o
-resumo. A B07 é a petição-modelo inteira, como estava em 27/12/2026."""
+"""Teste de aceite dos briefs 060 e 061: a resposta da IA conferida, a conta, o texto para o
+agente e o resumo. A B07 é a petição-modelo inteira, como estava em 27/12/2026."""
 
 from __future__ import annotations
 
 import datetime
+import json
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from campos import contas, mapa
 from campos.candidatos import Buscador
 from campos.formatos import ItemDoPedido, Mapa, MapaRespondido, ler_config
 from fabrica.comum.arquivos import Arquivos
-from fabrica.conferencia import citacoes
+from fabrica.conferencia import citacao_completa, citacoes
 from testes.test_campos_candidatos import RAIZ
 
 AGORA = datetime.datetime(2026, 12, 27, 12, 0, tzinfo=datetime.UTC)
@@ -204,7 +205,7 @@ def _da_b07(item: ItemDoPedido) -> MapaRespondido:
     juntos: dict[str, list[int]] = {}
     ficam = []
     for c in item.candidatos:
-        if c.texto in ("quarenta", "2"):
+        if c.texto in ("quarenta", "2", "três", "dois"):
             ficam.append(c.numero)
         else:
             juntos.setdefault(c.texto, []).append(c.numero)
@@ -230,6 +231,52 @@ def test_a_b07_inteira(buscador: Buscador) -> None:
     assert "limite de quarenta salários mínimos do art. 3º, I, da Lei 9.099/1995" in novo
     assert f"(2 × {TOTAL})" in novo
     assert mapa.com_os_exemplos(novo, lido) == B07
+
+
+def test_a_b07_com_as_citacoes_completas_volta_identica(buscador: Buscador) -> None:
+    """Brief 061: o número da lei acrescentado é citação, e não vira candidato."""
+    completa = citacao_completa.ler(Arquivos(RAIZ)).completar(B07, peticao=B07).texto
+    assert "(art. 2º do CDC – Lei 8.078/90)" in completa
+    item = _item(buscador, completa)
+    assert [c.texto for c in item.candidatos] == [c.texto for c in buscador.achar(B07)]
+    lido = _conferir(buscador, item, _da_b07(item))
+    novo = mapa.texto_com_campos(completa, lido)
+    assert "(art. 2º do CDC – Lei 8.078/90)" in novo
+    assert mapa.com_os_exemplos(novo, lido) == completa
+
+
+# Brief 061, a tabela e a versão da regra -----------------------------------------------------
+
+
+def test_a_ia_recebe_a_linha_e_o_titulo_da_coluna(buscador: Buscador) -> None:
+    texto = (
+        "Foram 3 cargos.\n\n| Cargo | Vagas | Salário |\n|---|---|---|\n"
+        "| Professora | 20 | R$ 10,00 |"
+    )
+    pedido = mapa.texto_do_pedido(_item(buscador, texto), "{}")
+    assert "1 = 3 (quantidade)\n" in pedido
+    linha = "linha: | Professora | 20 | R$ 10,00 |"
+    assert f"2 = 20 (quantidade; coluna: Vagas; {linha})" in pedido
+    assert f"3 = R$ 10,00 (valor em reais; coluna: Salário; {linha})" in pedido
+
+
+def test_o_ano_vai_com_o_nome_dele_e_entra_em_conta(buscador: Buscador) -> None:
+    texto = "Entrou em 2019 e saiu em 2024, depois de 5 anos."
+    item = _item(buscador, texto)
+    assert "1 = 2019 (ano)" in mapa.texto_do_pedido(item, "{}")
+    entrada, saida = "[ANO DA ADMISSÃO]", "[ANO DA DEMISSÃO]"
+    campos = [(entrada, [1], ""), (saida, [2], ""), ("[ANOS]", [3], f"{saida} − {entrada}")]
+    lido = _conferir(buscador, item, _resposta(campos))
+    assert lido.contas_fora == [] and lido.campos[0].tipo == "ano"
+
+
+def test_o_mapa_guarda_a_versao_da_regra(buscador: Buscador) -> None:
+    lido = _conferir(buscador, _item(buscador, "Sem número."), _resposta([]))
+    assert lido.regra == Buscador.regra
+    # O mapa gravado antes do brief 061 não diz a regra: é a primeira.
+    antigo = json.loads(lido.model_dump_json())
+    del antigo["regra"]
+    assert Mapa.model_validate_json(json.dumps(antigo)).regra == 1 < Buscador.regra
 
 
 # 3 e 4 --------------------------------------------------------------------------------------

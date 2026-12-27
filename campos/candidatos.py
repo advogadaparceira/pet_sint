@@ -1,7 +1,9 @@
-"""Os números do texto que podem ser dado do caso (brief 060, seção 2).
+"""Os números do texto que podem ser dado do caso (brief 060, seção 2; brief 061, seção 5).
 
-O programa acha e numera; a IA diz o que cada um é. O que está entre colchetes, em citação de
-norma ou de julgado, em "doc. 3" ou na numeração de itens não chega à IA.
+O programa acha e numera; a IA diz o que cada um é. Vai todo número em algarismo, e o escrito
+por extenso, de "dois" em diante, antes de uma palavra. O que está entre colchetes, em citação de
+norma ou de julgado, em "doc. 3" ou na numeração de itens não chega à IA, nem o ordinal. O
+algarismo grudado depois de letra ("m2") é parte do nome, e também não.
 """
 
 from __future__ import annotations
@@ -68,11 +70,14 @@ _DATA_ISO = re.compile(r"(?<![\d/.-])(?P<a>\d{4})-(?P<m>\d{2})-(?P<d>\d{2})(?![\
 _DATA_EXTENSO = re.compile(
     rf"(?i)(?<!\d)(?P<d>\d{{1,2}})[º°]?\s+de\s+(?P<mes>{_uma(_MESES)})\s+de\s+(?P<a>\d{{4}})\b"
 )
-# "8 × R$ 49,90": a quantidade de uma conta escrita no texto.
-_VEZES = re.compile(
-    rf"(?i){_ANTES}(?P<n>{ALGARISMOS})(?=\s*[×x]\s*(?:R\$|\d))"
-    rf"|(?<=[×])\s?(?P<d>{ALGARISMOS})(?![\d%])"
+# Os minutos vêm grudados na hora: "22h15", "0min12s".
+_NUMERO = re.compile(
+    rf"(?i)(?:(?<![\da-z])|(?<=\dh)|(?<=\dmin))(?P<n>(?>{ALGARISMOS}))(?!\s?(?:[ºª]|°(?!\s?C)))"
+    rf"{_GRANDE}?"
 )
+_ANO = re.compile(r"(?:19|20)\d\d")
+_DEPOIS_DO_EXTENSO = r"(?:\s*\(\d[^()\n]*\))?[*_]*[^\S\n]+[*_\"“]*[^\W\d_]"
+_EXTENSO = re.compile(rf"(?i)(?<!\w)(?P<e>(?>{EXTENSO}))(?={_DEPOIS_DO_EXTENSO})")
 _ENTRE_PARENTESES = re.compile(rf"(?i)\s?%?\s*\((?P<e>{EXTENSO})\)")
 
 _COLCHETES = re.compile(r"\[[^\[\]\n]*\]")
@@ -81,6 +86,22 @@ _DOCUMENTO = re.compile(
     r"\d+(?:\s*(?:,|e|a|-|–)\s*\d+)*(?!\w|,\d|\.\d)"
 )
 _NUMERACAO = re.compile(r"(?m)^[ \t]*(?:[#>*_-]+[ \t]*)*\d+(?:\.\d+)*(?:[.)]|\s?[-–—])(?=[\s*_])")
+# O que o leitor de citações não junta (brief 061): a segunda súmula da lista, o parágrafo sem o
+# artigo e o que vem depois da alínea ("art. 77, § 2º, V, "c", 6, da Lei 8.213/1991").
+# Em "Súmula 43 e 15 dias", o 15 não é da lista: vem antes de outra palavra.
+_LISTA = r"\d+(?!\w)(?:\s*,\s*\d+(?!\w))*(?:\s+[ea]\s+\d+(?![\w%]|\s+(?!d[aeo]s?\b)[a-z]))?"
+_DE_NORMA = re.compile(
+    rf"(?i)\b(?:sumulas?|enunciados?|temas?)\s+(?:vinculantes?\s+)?(?:n[.º°]*s?\s*)?{_LISTA}"
+    rf"|§\s*{_LISTA}"
+    r"|[\"“”][a-z][\"“”],\s*(?:e\s+)?\d+(?=\s*(?:[,);]|d[aeo]\s+(?:lei|codigo|decreto|C[A-Z]+\b)))"
+)
+# O ano que faz parte do nome da lei: "Constituição Federal de 1988", "CF/1988", "a lei de 2026".
+_LEI_COM_ANO = re.compile(
+    r"(?i)\b(?:constituicao(?:\s+(?:federal|da\s+republica(?:\s+federativa\s+do\s+brasil)?))?"
+    r"|codigo\s+(?:de\s+(?:processo|defesa|transito)\s+)?[a-z]+(?:\s+(?:nacional|brasileiro))?"
+    r"|leis?|decretos?|resoluc(?:ao|oes)|portarias?|medidas?\s+provisorias?|emendas?)"
+    r"\s+de\s+(?:19|20)\d\d\b|\b(?:CF|CPC|CC|CP|CPP|CLT|CDC|CTN)\s?/\s?(?:\d{4}|\d\d)\b"
+)
 _UMA_VEZ_QUE = re.compile(r"(?i)\buma\s+vez\s+que\b")
 _JULGADO_EM = re.compile(
     r"(?i)(?:julgad[oa]s?|publicad[oa]s?|j\.|DJe?|DJU)\s*(?:em|de|no)?\s*(?:DJe?\s+de\s+)?"
@@ -121,13 +142,13 @@ Achado = tuple[int, int, TipoDoNumero, str, bool]  # início, fim, tipo, valor e
 
 
 class Buscador:
+    regra = 2  # muda quando muda o que é candidato: o mapa de outra regra volta para a fila
+
     def __init__(self, unidades: Sequence[str], normas: citacoes.Normas) -> None:
         unidade = _uma([re.escape(citacoes.dobrar(u).lower()) for u in unidades])
-        # Entre o número e a unidade cabem o valor por extenso e uma palavra, que não seja
-        # outro número: em "em 2024 duas vezes", o número da unidade é "duas".
-        depois = rf"(?:\s*\({EXTENSO}\))?(?:\s+(?!{EXTENSO})[^\W\d]+)?\s+{unidade}\b"
-        self._quantidade = re.compile(rf"(?i){_ANTES}(?P<n>{ALGARISMOS})(?={depois})")
-        self._quantidade_extenso = re.compile(rf"(?i)(?<![\w(])(?P<e>{EXTENSO})(?={depois})")
+        # "Um mês" é quantidade, e "um acordo" não: entre os dois cabe uma palavra.
+        self._com_unidade = re.compile(rf"(?i)(?:\s+(?!{EXTENSO})[^\W\d]+)?\s+{unidade}\b")
+        self._unidade = re.compile(rf"(?i)(?:\s*\({EXTENSO}\))?\s+{unidade}\b")
         self._normas = normas
 
     def achar(self, texto: str) -> list[Candidato]:
@@ -177,14 +198,15 @@ class Buscador:
             yield from self._entre_parenteses(lido, m.end(), "percentual")
         for m in _PERCENTUAL_EXTENSO.finditer(lido):
             yield m.start(), m.end(), "percentual", _escrito(_por_extenso(m["e"])), True
-        for m in _VEZES.finditer(lido):
-            grupo = "n" if m["n"] else "d"
-            yield (*m.span(grupo), "quantidade", _escrito(_decimal(m[grupo])), False)
-        for m in self._quantidade.finditer(lido):
-            yield m.start(), m.end(), "quantidade", _escrito(_decimal(m["n"])), False
-            yield from self._entre_parenteses(lido, m.end(), "quantidade")
-        for m in self._quantidade_extenso.finditer(lido):
-            yield m.start(), m.end(), "quantidade", _escrito(_por_extenso(m["e"])), True
+        for m in _NUMERO.finditer(lido):
+            ano = _ANO.fullmatch(m["n"]) and not self._unidade.match(lido, m.end())
+            tipo: TipoDoNumero = "ano" if ano else "quantidade"
+            yield m.start(), m.end(), tipo, _escrito(_decimal(m["n"], m["escala"])), False
+            yield from self._entre_parenteses(lido, m.end(), tipo)
+        for m in _EXTENSO.finditer(lido):
+            lidas = _por_extenso(m["e"])
+            if lidas > 1 or self._com_unidade.match(lido, m.end()):
+                yield m.start(), m.end(), "quantidade", _escrito(lidas), True
 
     @staticmethod
     def _entre_parenteses(lido: str, fim: int, tipo: TipoDoNumero) -> Iterator[Achado]:
@@ -193,7 +215,7 @@ class Buscador:
             yield (*m.span("e"), tipo, _escrito(_por_extenso(m["e"])), True)
 
     def _fora(self, texto: str, lido: str) -> Iterator[tuple[int, int]]:
-        for padrao in (_COLCHETES, _DOCUMENTO, _NUMERACAO, _UMA_VEZ_QUE):
+        for padrao in (_COLCHETES, _DOCUMENTO, _NUMERACAO, _DE_NORMA, _LEI_COM_ANO, _UMA_VEZ_QUE):
             for m in padrao.finditer(lido):
                 yield m.span()
         for m in _JULGADO_EM.finditer(lido):

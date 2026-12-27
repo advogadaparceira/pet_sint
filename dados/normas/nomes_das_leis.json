@@ -1,0 +1,26 @@
+{
+  "versao": "2026-12-27",
+  "leis": [
+    {"nomes": ["CDC", "Código de Defesa do Consumidor"], "lei": "Lei 8.078/90", "citar": "do CDC"},
+    {"nomes": ["CPC", "Código de Processo Civil"], "lei": "Lei 13.105/2015", "citar": "do CPC"},
+    {"nomes": ["CC", "Código Civil"], "lei": "Lei 10.406/2002", "citar": "do Código Civil"},
+    {"nomes": ["CLT", "Consolidação das Leis do Trabalho"], "lei": "Decreto-Lei 5.452/43", "citar": "da CLT"},
+    {"nomes": ["CPP", "Código de Processo Penal"], "lei": "Decreto-Lei 3.689/41", "citar": "do CPP"},
+    {"nomes": ["CP", "Código Penal"], "lei": "Decreto-Lei 2.848/40", "citar": "do Código Penal"},
+    {"nomes": ["CTN", "Código Tributário Nacional"], "lei": "Lei 5.172/66", "citar": "do Código Tributário Nacional"},
+    {"nomes": ["LEP", "Lei de Execução Penal"], "lei": "Lei 7.210/84", "citar": "da Lei de Execução Penal"},
+    {"nomes": ["CTB", "Código de Trânsito Brasileiro", "Código de Trânsito"], "lei": "Lei 9.503/97", "citar": "do Código de Trânsito Brasileiro"},
+    {"nomes": ["ECA", "Estatuto da Criança e do Adolescente"], "lei": "Lei 8.069/90", "citar": "do Estatuto da Criança e do Adolescente"},
+    {"nomes": ["Código Eleitoral"], "lei": "Lei 4.737/65", "citar": "do Código Eleitoral"},
+    {"nomes": ["Código Florestal"], "lei": "Lei 12.651/2012", "citar": "do Código Florestal"},
+    {"nomes": ["LINDB", "Lei de Introdução às Normas do Direito Brasileiro"], "lei": "Decreto-Lei 4.657/42", "citar": "da LINDB"},
+    {"nomes": ["Lei das Contravenções Penais"], "lei": "Decreto-Lei 3.688/41"},
+    {"nomes": ["Estatuto da Pessoa Idosa", "Estatuto do Idoso"], "lei": "Lei 10.741/2003"},
+    {"nomes": ["Estatuto da Advocacia"], "lei": "Lei 8.906/94"},
+    {"nomes": ["Lei do Inquilinato"], "lei": "Lei 8.245/91"},
+    {"nomes": ["Lei Maria da Penha"], "lei": "Lei 11.340/2006"},
+    {"nomes": ["Lei dos Juizados Especiais"], "lei": "Lei 9.099/95"},
+    {"nomes": ["Constituição Federal", "Constituição da República Federativa do Brasil", "Constituição da República", "Constituição"], "lei": "Constituição Federal de 1988", "fica": "Constituição Federal de 1988", "citar": "da Constituição Federal de 1988"},
+    {"nomes": ["CF"], "lei": "Constituição Federal de 1988", "fica": "CF/1988"}
+  ]
+}

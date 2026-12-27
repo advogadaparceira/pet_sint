@@ -466,7 +466,8 @@ L09_27 = (
     "O município pode propor esta ação, porque foi ele o prejudicado.",
     "O município pode propor esta ação, porque foi ele o prejudicado: o réu usou em proveito "
     "próprio máquina e servidor municipais (art. 9º, IV, da Lei 8.429/1992), e o município está "
-    "em juízo representado por seu procurador (art. 75 do Código de Processo Civil).",
+    "em juízo representado por seu procurador (art. 75 do Código de Processo Civil – Lei "
+    "13.105/2015).",
 )
 L09_50 = (
     "O município foi o prejudicado. Por isso, pode propor a ação e também o acordo.",

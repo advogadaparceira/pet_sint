@@ -8,6 +8,12 @@
       "lacunas": ["___", "___ª", "___º"],
       "antes_de": ["Vara", "Juizado", "Região", "Turma", "Câmara", "Zona", "Junta", "Seção"],
       "para": "[Nº]"
+    },
+    {
+      "id": "F0002",
+      "nome": "Lei com o número em toda citação",
+      "decisao": "Decisão do responsável de 27/12/2026 (brief 061): \"Citar somente CDC está errado, eu quero CDC e o número da lei para gerar segurança para o trabalho com agentes de IA.\" O nome ganha o número de dados/normas/nomes_das_leis.json, e o artigo sem a lei ganha a lei quando só há uma resposta.",
+      "especie": "citacao_completa"
     }
   ]
 }

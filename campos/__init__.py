@@ -56,8 +56,8 @@ class Consulta:
 
     def da_versao(self, p: Peticao) -> Mapa | None:
         """O mapa gravado para este texto ou, se os números não mudaram, o de antes da
-        correção com as posições novas."""
-        feitos = self.mapas.get(p.id, [])
+        correção com as posições novas. Mapa de outra regra dos candidatos não serve."""
+        feitos = [m for m in self.mapas.get(p.id, []) if m.regra == self.buscador.regra]
         for m in reversed(feitos):
             if m.sha256 == p.sha256:
                 return m

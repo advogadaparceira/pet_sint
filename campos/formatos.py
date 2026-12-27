@@ -13,7 +13,7 @@ ARQUIVO_CONFIG = Path(__file__).with_name("config.toml")
 
 NomeDoModelo = Literal["haiku", "sonnet"]
 MODELOS: tuple[NomeDoModelo, ...] = ("haiku", "sonnet")
-TipoDoNumero = Literal["reais", "percentual", "data", "quantidade"]
+TipoDoNumero = Literal["reais", "percentual", "data", "ano", "quantidade"]
 Motivo = Literal["lei", "praxe", "outro"]
 Dado = Literal[
     "nome",
@@ -165,6 +165,7 @@ class Mapa(Modelo):
 
     id: str
     versao: int
+    regra: int = 1  # a versão da regra dos candidatos; o brief 061 é a 2
     sha256: str
     frases_sha256: str  # as frases com número, na ordem: iguais, só as posições mudam
     campos: list[Campo]
@@ -204,6 +205,7 @@ class ItemDoPedido(Modelo):
 
     id: str
     versao: int = 0
+    regra: int = 1
     sha256: str = ""
     texto: str = ""
     candidatos: list[Candidato] = []

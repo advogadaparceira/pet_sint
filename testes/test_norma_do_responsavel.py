@@ -315,6 +315,8 @@ def test_a_ia_que_leva_a_correcao_as_outras(
     novo = f"A cobrança de dívida inexistente é indevida, conforme o {norma}."
     amb.local.sempre_muda(novo)
     assert _aplicar(amb) == 0
+    if passa:  # brief 061: a troca sai com o número da lei
+        novo = novo.replace(" do CDC", " do CDC – Lei 8.078/90")
     assert (novo in texto_atual(amb, onde)) is passa
     assert [s for s, _ in situacoes(amb, "K0001")[onde]] == ["mudou" if passa else "duvida"]
 
@@ -384,7 +386,8 @@ def test_aprovar_trecho_da_ia_nao_acrescenta_norma(amb: Ambiente, lotes: Lotes) 
     lotes.por("L01_01", ("C12", "O pacote não foi pedido."))
     _classificar(amb, termos_de_busca=["o pacote não foi pedido"])
     _reprovar(amb, "Diga quem pediu.")
-    dela = "Ninguém pediu, conforme o art. 41 do CPP."  # está na lista dos lotes
+    # Está na lista dos lotes.
+    dela = "Ninguém pediu, conforme o art. 41 do CPP – Decreto-Lei 3.689/41."
     nova = texto({"decisao": "atualiza", "trecho_novo": dela, "justificativa": "x"})
     amb.api.atualizacoes.append(nova)
     amb.api.trocas.append(trocas_conferidas("nao_serve"))

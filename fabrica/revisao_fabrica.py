@@ -58,7 +58,7 @@ from fabrica.comum.formatos import (
     ValidacoesRodada,
     ValidacoesTipo,
 )
-from fabrica.conferencia import citacoes
+from fabrica.conferencia import citacao_completa, citacoes
 from fabrica.estado import RefPeca, Servicos
 
 __all__ = [
@@ -135,8 +135,18 @@ def congelar_validacoes(rodada: str, tipos: Sequence[str], servicos: Servicos) -
             quando=servicos.relogio(),
             normas=list(citacoes.normas(arquivos).do_responsavel),
             guardrails=correcoes,
+            citacao_completa=True,
         ),
     )
+
+
+def completador_da_rodada(rodada: str, arquivos: Arquivos) -> citacao_completa.Completador | None:
+    """Brief 061: None na rodada aberta antes da regra das citações, que não muda."""
+    caminho = caminho_validacoes(rodada)
+    if not arquivos.existe(caminho):
+        return None
+    vale = arquivos.ler_json(caminho, ValidacoesRodada).citacao_completa
+    return citacao_completa.ler(arquivos) if vale else None
 
 
 def normas_da_rodada(rodada: str, arquivos: Arquivos) -> citacoes.Normas:

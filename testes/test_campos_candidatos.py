@@ -1,4 +1,4 @@
-"""Teste de aceite do brief 060: os números que o programa separa para virar campo."""
+"""Teste de aceite dos briefs 060 e 061: os números que o programa separa para virar campo."""
 
 from __future__ import annotations
 
@@ -65,6 +65,28 @@ def _achados(buscador: Buscador, texto: str) -> list[tuple[str, str, bool]]:
         ("em 1.200 parcelas", [("1.200", "1200", False)]),
         ("(8 × R$ 49,90)", [("8", "8", False), ("R$ 49,90", "49.9", False)]),
         ("12 x R$ 10,00", [("12", "12", False), ("R$ 10,00", "10", False)]),
+        # Brief 061: todo número em algarismo, com unidade ou sem ela.
+        ("tinha 78 empregados", [("78", "78", False)]),
+        ("ouviu 13 testemunhas.", [("13", "13", False)]),
+        ("em 2024, foi demitido", [("2024", "2024", False)]),
+        ("de 9 e 13 anos", [("9", "9", False), ("13", "13", False)]),
+        ("entre 10 e 15 dias", [("10", "10", False), ("15", "15", False)]),
+        ("das 8h às 18h", [("8", "8", False), ("18", "18", False)]),
+        ("às 22h15, na praça", [("22", "22", False), ("15", "15", False)]),
+        ("aos 0min12s", [("0", "0", False), ("12", "12", False)]),
+        ("férias de 8/12", [("8", "8", False), ("12", "12", False)]),
+        ("de 0,6 hectare", [("0,6", "0.6", False)]),
+        ("a 1.700 quilômetros", [("1.700", "1700", False)]),
+        ("o lote 14-A", [("14", "14", False)]),
+        ("guardado a 5 °C", [("5", "5", False)]),
+        ("no total de 11.", [("11", "11", False)]),
+        ("tem 19 mil habitantes", [("19 mil", "19000", False)]),
+        ("são 2 milhões de votos", [("2 milhões", "2000000", False)]),
+        ("com treze testemunhas", [("treze", "13", True)]),
+        ("os dois requisitos", [("dois", "2", True)]),
+        ("(oito meses)", [("oito", "8", True)]),
+        ("em três (3) vias", [("três", "3", True), ("3", "3", False)]),
+        ("as **duas** partes", [("duas", "2", True)]),
     ],
 )
 def test_cada_forma_e_candidata(
@@ -106,13 +128,45 @@ def test_o_mesmo_valor_em_duas_formas(buscador: Buscador) -> None:
         "a Lei nº 7.210, de 11 de julho de 1984, diz",
         "o REsp 1.234.567/SP, julgado em 10/10/2019, decidiu",
         "em [PRAZO DE 15 DIAS], pagar [VALOR DE R$ 10,00]",
-        "o processo tramita na 3ª Vara, sala 12",
+        "o processo tramita na 3ª Vara",
         "na oitava fatura",
         "uma vez que a ré confessou",
+        # Brief 061
+        "art. 42",
+        "Lei 8.078/90",
+        "doc. 3",
+        "1. Os fatos",
+        "na primeira audiência",
+        "o art. 39, III, do CDC – Lei 8.078/90",
+        "nos termos do Código Civil – Lei 10.406/2002",
+        "a Constituição Federal de 1988 e a CF/1988",
+        "o art. 5º, II, da Constituição Federal de 1988",
+        "a Constituição de 1988 e o Código Civil de 1916",
+        "o Código de Processo Civil de 2015",
+        "a lei de 2026 e os decretos de 2025",
+        "as Súmulas 43 e 54 do STJ",
+        "as Súmulas 227, 362 e 475",
+        "os Enunciados 11, 12 e 13 do CRPS",
+        'a pensão é vitalícia (art. 77, § 2º, V, "c", 6, da Lei 8.213/1991)',
+        '(arts. 33, § 2º, "c", e 44 do Código Penal – Decreto-Lei 2.848/40)',
+        "as contas vêm depois (§ 11), com a ressalva dos §§ 13 e 14",
+        "o 13º salário e a 44ª semanal",
+        "uma testemunha e um acordo",
+        "eram vinte e cinco.",
+        "medida em m2",
     ],
 )
 def test_fica_fora(buscador: Buscador, texto: str) -> None:
     assert _achados(buscador, texto) == []
+
+
+def test_a_exclusao_nao_leva_o_numero_do_caso_que_vem_perto(buscador: Buscador) -> None:
+    """Brief 061."""
+    texto = (
+        'Pela Súmula 43 e em 15 dias, na lista "a", 12 garrafas; a mudança da lei em 2024 '
+        "alcança os 3 contratos (§ 2º) e 5 casas."
+    )
+    assert [c.texto for c in buscador.achar(texto)] == ["15", "12", "2024", "3", "5"]
 
 
 def test_a_exclusao_so_tira_o_que_e_dela(buscador: Buscador) -> None:
@@ -124,5 +178,29 @@ def test_a_exclusao_so_tira_o_que_e_dela(buscador: Buscador) -> None:
 
 
 def test_candidato_diz_o_tipo(buscador: Buscador) -> None:
-    lidos: list[Candidato] = buscador.achar("R$ 5,00, 10%, 12/05/2024 e 3 dias")
-    assert [c.tipo for c in lidos] == ["reais", "percentual", "data", "quantidade"]
+    lidos: list[Candidato] = buscador.achar("R$ 5,00, 10%, 12/05/2024, 3 dias e 2019")
+    assert [c.tipo for c in lidos] == ["reais", "percentual", "data", "quantidade", "ano"]
+
+
+# Brief 061 ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("texto", "tipo"),
+    [
+        ("em 1900", "ano"),
+        ("desde 2099", "ano"),
+        ("em 1899", "quantidade"),
+        ("em 2100", "quantidade"),
+        ("há 2000 dias", "quantidade"),
+        ("são 2.024 nomes", "quantidade"),
+    ],
+)
+def test_ano_solto_tem_tipo_proprio(buscador: Buscador, texto: str, tipo: str) -> None:
+    [achado] = buscador.achar(texto)
+    assert achado.tipo == tipo
+
+
+def test_numero_em_celula_de_tabela(buscador: Buscador) -> None:
+    texto = "| Cargo | Vagas |\n|---|---|\n| Professora | 20 |\n| **Total** | **34** |"
+    assert [c.texto for c in buscador.achar(texto)] == ["20", "34"]

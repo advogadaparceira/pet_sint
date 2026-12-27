@@ -8,6 +8,8 @@ espera resposta. O texto enviado ao redator é lido de `instrucoes/redacao.md`.
 
 Brief 046: depois da estrutura vão as correções e os modelos aprovados pelo responsável
 que valem na rodada, e o conteúdo do bloco Endereçamento é escrito pelo programa.
+
+Brief 061: o programa completa as citações (a lei, com o número) antes da conferência.
 """
 
 from __future__ import annotations
@@ -148,6 +150,9 @@ class EtapaRedacao:
         rito = arquivos.ler_json(caminho_ficha(peca), Ficha).root.processo.rito
         formula = enderecamento.formula_do_rito(rito, enderecamento.ler(arquivos))
         peticao = com_enderecamento(resposta.conteudo, formula, estrutura_da_peca(peca, servicos))
+        completador = revisao_fabrica.completador_da_rodada(peca.rodada, arquivos)
+        if completador is not None:  # brief 061: a resposta fica guardada como chegou
+            peticao = completador.completar(peticao, peticao=peticao).texto
         arquivos.gravar_texto(caminho_rascunho(peca), f"{MARCA}\n\n{peticao}")
         arquivos.gravar_json(
             caminho_metadados(peca),

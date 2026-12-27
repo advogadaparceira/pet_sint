@@ -48,6 +48,7 @@ _O_QUE_E = {
     "reais": "valor em reais",
     "percentual": "percentual",
     "data": "data",
+    "ano": "ano",
     "quantidade": "quantidade",
 }
 # O que a ficha traz para o controle da fábrica, e não sobre o caso.
@@ -91,6 +92,7 @@ def montar_item(
     return ItemDoPedido(
         id=id_,
         versao=versao,
+        regra=Buscador.regra,
         sha256=impressao(texto),
         texto=texto,
         candidatos=list(candidatos),
@@ -106,8 +108,26 @@ def _com_as_marcas(texto: str, candidatos: Sequence[Candidato]) -> str:
     return "".join([*partes, texto[onde:]])
 
 
-def _em_linha(c: Candidato) -> str:
-    return f"{c.numero} = {c.texto} ({_O_QUE_E[c.tipo]}{', por extenso' if c.extenso else ''})"
+def _na_tabela(texto: str, c: Candidato) -> str:
+    """Brief 061: o número em célula de tabela vai com o título da coluna e a linha."""
+    comeco = texto.rfind("\n", 0, c.inicio) + 1
+    linha = texto[comeco:].partition("\n")[0]
+    if not linha.lstrip().startswith("|"):
+        return ""
+    titulos = linha
+    for anterior in reversed(texto[:comeco].splitlines()):
+        if not anterior.lstrip().startswith("|"):
+            break
+        titulos = anterior
+    colunas = titulos.split("|")
+    qual = texto[comeco : c.inicio].count("|")
+    titulo = colunas[qual].strip() if qual < len(colunas) else ""
+    return f"; coluna: {titulo or 'sem título'}; linha: {linha.strip()}"
+
+
+def _em_linha(texto: str, c: Candidato) -> str:
+    por_extenso = ", por extenso" if c.extenso else ""
+    return f"{c.numero} = {c.texto} ({_O_QUE_E[c.tipo]}{por_extenso}{_na_tabela(texto, c)})"
 
 
 def texto_do_pedido(item: ItemDoPedido, ficha: str, motivo: str = "") -> str:
@@ -117,7 +137,7 @@ def texto_do_pedido(item: ItemDoPedido, ficha: str, motivo: str = "") -> str:
         cercada = ParteDoPedido.model_validate({"nome": nome, "texto": texto})
         return f"{titulo}:\n{cerca.texto_da_parte(cercada)}"
 
-    numeros = "\n".join(_em_linha(c) for c in item.candidatos) or "(nenhum)"
+    numeros = "\n".join(_em_linha(item.texto, c) for c in item.candidatos) or "(nenhum)"
     partes = [
         f"# Petição {item.id}",
         parte("Ficha", "ficha", ficha),
@@ -300,6 +320,7 @@ def conferir(
     mapa = Mapa(
         id=item.id,
         versao=item.versao,
+        regra=item.regra,
         sha256=item.sha256,
         frases_sha256=frases_com_numero(item.texto, item.candidatos),
         campos=campos,

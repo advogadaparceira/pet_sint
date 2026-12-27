@@ -702,6 +702,22 @@ class FormasDeNorma(Modelo):
     tribunais: list[str]
 
 
+class LeiPeloNome(Modelo):
+    """Brief 061: o que se acrescenta ao nome de uma lei."""
+
+    nomes: list[str]
+    lei: str  # "Lei 8.078/90": vai depois do nome
+    fica: str | None = None  # só a Constituição: o que entra no lugar do nome
+    citar: str | None = None  # "do CDC": como o artigo sem lei a cita; vazio, pelo número
+
+
+class NomesDasLeis(Modelo):
+    """`dados/normas/nomes_das_leis.json` (brief 061)."""
+
+    versao: str
+    leis: list[LeiPeloNome]
+
+
 class CitacaoResolvida(Modelo):
     diploma: str
     artigo: str
@@ -1419,6 +1435,15 @@ class CasoBase(Modelo):
     peca_anterior: str | None
 
 
+class MarcaDaRodadaBase(Modelo):
+    """`saida/base/<rodada>/marca_da_rodada.json` (brief 061), gravado quando a rodada começa:
+    as petições dela saem com o número da lei em toda citação. Rodada sem ele é de antes."""
+
+    rodada: str
+    citacao_completa: bool
+    quando: datetime.datetime
+
+
 class CasosBase(Modelo):
     versao: str
     casos: list[CasoBase]
@@ -1755,6 +1780,9 @@ class ValidacoesRodada(Modelo):
     # Brief 059: os guardrails que valiam na abertura, com o texto aprovado. Nas rodadas
     # abertas antes, vale o texto original das correções.
     guardrails: list[Correcao] | None = None
+    # Brief 061: as peças saem com o número da lei em toda citação; nas rodadas abertas antes,
+    # não.
+    citacao_completa: bool = False
 
 
 class DecisaoGuardrail(Modelo):
@@ -1936,9 +1964,18 @@ class RegraDeForma(Modelo):
     id: Annotated[str, Field(pattern=r"^F\d{4}$")]
     nome: str
     decisao: str  # o que o responsável decidiu e quando
-    lacunas: list[str]  # os textos exatos que saem
-    antes_de: list[str]  # só quando a palavra seguinte é uma destas
-    para: str
+    # Brief 061: a regra que completa as citações não tem lacuna; o que ela escreve sai de
+    # `dados/normas/nomes_das_leis.json` e das normas da petição.
+    especie: Literal["lacuna", "citacao_completa"] = "lacuna"
+    lacunas: list[str] = []  # os textos exatos que saem
+    antes_de: list[str] = []  # só quando a palavra seguinte é uma destas
+    para: str = ""
+
+    @model_validator(mode="after")
+    def _da_especie(self) -> RegraDeForma:
+        if (self.especie == "lacuna") != bool(self.lacunas and self.antes_de and self.para):
+            raise ValueError("a regra de lacuna traz lacunas, antes_de e para; a outra, nenhum")
+        return self
 
 
 class RegrasDeForma(Modelo):

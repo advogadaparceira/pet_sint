@@ -40,6 +40,7 @@ from fabrica.comum.formatos import (
     TermosInequivocos,
     ValorExtraido,
 )
+from fabrica.conferencia import citacao_completa
 from fabrica.conferencia.dados_reais import Detector
 from fabrica.conferencia.extracao import (
     caminho_etapa,
@@ -64,6 +65,7 @@ FORMULAS_DO_RITO = {
     "juizado_especial_civel": "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
     "procedimento_comum": "AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
 }
+CITACAO_INCOMPLETA = "citação incompleta"  # brief 061
 BLOCO_ENDERECAMENTO = "enderecamento"
 BLOCO_FECHO = "fecho"
 _LOCAL = r"[A-ZÀ-Ý][\w'’.\- ]*(?:\s*[/–—(-]\s*[A-Z]{2}\)?)?"
@@ -578,6 +580,33 @@ def dado_real(
     return _resultado("dado_real", divergencias, "nenhum dado real")
 
 
+def incompletas(faltas: Sequence[citacao_completa.Falta]) -> list[Divergencia]:
+    """Brief 061: a citação que o programa não completou, com o que falta nela."""
+    return [
+        Divergencia(
+            regra=CITACAO_INCOMPLETA,
+            extraido=f"{f.trecho} (em: {f.frase})",
+            ficha=f"{f.motivo}; escreva a lei com o número todas as vezes",
+        )
+        for f in faltas
+    ]
+
+
+def com_as_incompletas(
+    item: ResultadoItem, faltas: Sequence[citacao_completa.Falta]
+) -> ResultadoItem:
+    if not faltas:
+        return item
+    divergencias = [*item.divergencias, *incompletas(faltas)]
+    return item.model_copy(
+        update={
+            "resposta": "nao_passa",
+            "trecho": item.trecho or faltas[0].trecho,
+            "divergencias": divergencias,
+        }
+    )
+
+
 class EtapaProgramas:
     """Aplica `regras.py`, `citacoes.py` e `dados_reais.py` ao rascunho e grava
     `saida/conferencias/<peça>_v<k>_programas.json`. Não chama modelo."""
@@ -621,7 +650,10 @@ class EtapaProgramas:
         )
         por_item = {r.item: r for r in de_regras}
         cit = normas.conferir(rascunho)
-        por_item["citacao_fora_da_tabela"] = cit.item
+        completador = revisao_fabrica.completador_da_rodada(peca.rodada, arquivos)
+        # Brief 061: na cópia com erro plantado, só conta o erro que se plantou.
+        faltas = completador.faltas(rascunho) if completador and peca.copia is None else []
+        por_item["citacao_fora_da_tabela"] = com_as_incompletas(cit.item, faltas)
         if "dado_real" in catalogo.itens_conferencia:
             por_item["dado_real"] = dado_real(rascunho, ficha, montada, arquivos, config)
         itens = [por_item[i] for i in catalogo.itens_conferencia if i in por_item]

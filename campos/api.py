@@ -22,6 +22,7 @@ from typing import Any
 import anthropic
 from pydantic import BaseModel, ValidationError
 
+from campos.candidatos import Buscador
 from campos.formatos import (
     Config,
     Desfecho,
@@ -92,6 +93,8 @@ class Montador:
         """Muda quando muda o que se pede: aí o que ficou pendente pode ir de novo."""
         instrucao, esquema = self._fixos[tarefa == "equivalencias"]
         fixo = [instrucao, esquema, self._modelos[modelo].id, self._config.esforco[modelo]]
+        if tarefa != "equivalencias":
+            fixo.append(str(Buscador.regra))  # brief 061
         return impressao(json.dumps(fixo, ensure_ascii=False, sort_keys=True))[:16]
 
     def _teto(self, tarefa: Tarefa, itens: Sequence[ItemDoPedido]) -> int:

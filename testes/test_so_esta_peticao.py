@@ -105,7 +105,7 @@ def test_so_esta_peticao_muda_e_nada_e_chamado(amb: Ambiente, pagina: Pagina, mo
     # Nem de exemplo ela serve para as próximas.
     assert not elementos.Banco(amb.arquivos).historico(origem.trecho_novo).oferecido(99)
     # As aplicações seguintes também não a levam a lugar nenhum.
-    assert all(c.id == "F0001" for c in propagacao.causas(amb.servicos))
+    assert all(c.regra is not None for c in propagacao.causas(amb.servicos))
     trecho = next(
         t["trecho"]
         for t in pagina.get(f"/api/peticao?rodada={RODADA}&id=B03")["trechos"]

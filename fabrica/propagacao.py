@@ -93,7 +93,7 @@ from fabrica.comum.formatos import (
     esquema_resposta,
 )
 from fabrica.comum.gasto import LimiteDaAplicacao
-from fabrica.conferencia import citacoes
+from fabrica.conferencia import citacao_completa, citacoes
 from fabrica.estado import Servicos
 
 REGRAS = "dados/acervo/regras_de_forma.json"
@@ -105,6 +105,7 @@ INSTRUCAO_TRIAGEM = "instrucoes/triar_trechos.md"
 INSTRUCAO_CONFERENCIA = "instrucoes/conferir_trocas.md"
 CONFERENCIAS = "saida/acervo/conferencias.jsonl"  # brief 058
 TRIAGEM, CONFERENCIA = "triar_trechos", "conferir_trocas"
+CITACOES_A_COMPLETAR = "saida/acervo/citacoes_a_completar.md"  # brief 061
 MEDICOES = "saida/medicoes"
 # Brief 057: as tarefas da LLM local. As duas perguntas só servem à medição (brief 058).
 LOCAL_TEM, LOCAL_ATENDE = "local_tem_o_problema", "local_ja_atende"
@@ -161,6 +162,11 @@ class Causa:
     # nele. A triagem continua com o original, para não refazer leitura já paga.
     aprovado: str = ""
     normas_do_aprovado: tuple[str, ...] = ()
+
+    @property
+    def das_citacoes(self) -> bool:
+        """Brief 061: a regra que põe a lei e o número em toda citação."""
+        return self.regra is not None and self.regra.especie == "citacao_completa"
 
     @property
     def com_o_aprovado(self) -> Causa:
@@ -239,10 +245,32 @@ def aplicar_regra(regra: RegraDeForma, texto: str) -> tuple[str, int]:
     return padrao.subn(lambda _: regra.para, texto)
 
 
-def _com_as_regras(texto: str, regras: Iterable[RegraDeForma]) -> str:
-    for regra in regras:
-        texto, _ = aplicar_regra(regra, texto)
+def _com_as_regras(texto: str, arquivos: Arquivos) -> str:
+    for regra in ler_regras(arquivos):
+        if regra.especie == "citacao_completa":
+            texto = citacao_completa.ler(arquivos).completar(texto, peticao=texto).texto
+        else:
+            texto, _ = aplicar_regra(regra, texto)
     return texto
+
+
+@functools.lru_cache(maxsize=4096)
+def _completar(
+    completador: citacao_completa.Completador,
+    trechos: tuple[str, ...],
+    normas: tuple[str, ...],
+    texto: str,
+) -> tuple[citacao_completa.Completa, ...]:
+    return tuple(completador.completar_partes(trechos, normas, texto))
+
+
+def completas(
+    p: acervo.Peticao, completador: citacao_completa.Completador
+) -> dict[int, citacao_completa.Completa]:
+    """Brief 061: cada trecho da petição, por parte, com as citações completas. É a petição
+    inteira de uma vez: o que se completa num trecho diz a lei do artigo de outro."""
+    feitas = _completar(completador, tuple(t.texto for t in p.trechos), p.normas, p.texto)
+    return {t.parte: f for t, f in zip(p.trechos, feitas, strict=True)}
 
 
 def _inteiro(texto: str) -> str:
@@ -252,9 +280,14 @@ def _inteiro(texto: str) -> str:
     return f"{antes}{re.escape(texto)}{depois}"
 
 
-def trocar(texto: str, trocas: Sequence[TrocaDeTexto]) -> tuple[str, int]:
+def trocar(
+    texto: str,
+    trocas: Sequence[TrocaDeTexto],
+    completador: citacao_completa.Completador | None = None,
+) -> tuple[str, int]:
     """Uma passada só: o que uma troca escreveu não é trocado por outra, e onde o texto
-    novo já está (`CEP` → `CEP nº`) nada muda."""
+    novo já está (`CEP` → `CEP nº`) nada muda. Brief 061: com o `completador`, a troca acha
+    também o texto a que a regra das citações já deu o número da lei."""
     if not trocas:
         return texto, 0
     para = {t.de: t.para for t in trocas}
@@ -264,12 +297,16 @@ def trocar(texto: str, trocas: Sequence[TrocaDeTexto]) -> tuple[str, int]:
 
     def novo(m: re.Match[str]) -> str:
         nonlocal feitas
-        if m.group() in prontos:
+        achado = ordem[(m.lastindex or 1) - 1]
+        if achado in prontos:
             return m.group()
         feitas += 1
-        return para[m.group()]
+        return para[achado]
 
-    return re.sub("|".join(_inteiro(x) for x in ordem), novo, texto), feitas
+    padroes = [_inteiro(x) for x in ordem]
+    if completador is not None:
+        padroes = [completador.com_numero_opcional(x) for x in padroes]
+    return re.sub("|".join(f"({x})" for x in padroes), novo, texto), feitas
 
 
 def trocas_que_valem(
@@ -305,7 +342,7 @@ def montar(
 ) -> Causa:
     """`modelo`: a versão correta com o subtítulo reposto (brief 058); as trocas propostas
     foram lidas contra o texto sem ele."""
-    versao_texto = _com_as_regras(modelo or texto_da_versao, ler_regras(servicos.arquivos))
+    versao_texto = _com_as_regras(modelo or texto_da_versao, servicos.arquivos)
     propostas = classificada.trocas if classificada is not None else []
     trocas, descarte = trocas_que_valem(propostas, texto_reprovado, texto_da_versao, aprovados)
     if trocas and not texto_da_versao:  # com a versão correta, as trocas levam só a ela
@@ -493,7 +530,8 @@ def causas(servicos: Servicos) -> list[Causa]:
 
 @functools.lru_cache(maxsize=60_000)
 def _igualar(texto: str) -> str:
-    return pendencia.igualar(texto)
+    """Brief 061: o número da lei não conta; um dos textos pode ser de antes da regra."""
+    return pendencia.igualar(citacao_completa.sem_complementos(texto))
 
 
 def _do_mesmo_elemento(causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> bool:
@@ -536,8 +574,19 @@ class SemIA:
     ocorrencias: int
 
 
-def sem_ia(causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> SemIA | None:
-    """O texto novo do trecho pelas camadas 1 e 2, ou None."""
+def sem_ia(
+    causa: Causa,
+    p: acervo.Peticao,
+    t: acervo.Trecho,
+    completador: citacao_completa.Completador,
+    prontas: Mapping[int, citacao_completa.Completa],
+) -> SemIA | None:
+    """O texto novo do trecho pelas camadas 1 e 2, ou None. `prontas`: para a regra das
+    citações, os trechos da petição já completos (`completas`)."""
+    if causa.das_citacoes:
+        feita = prontas[t.parte]
+        quantas = feita.nomes + len(feita.artigos)
+        return SemIA(feita.texto, "troca_de_forma", quantas) if feita.texto != t.texto else None
     if causa.regra is not None:
         novo, quantas = aplicar_regra(causa.regra, t.texto)
         return SemIA(novo, "troca_de_forma", quantas) if quantas else None
@@ -553,7 +602,7 @@ def sem_ia(causa: Causa, p: acervo.Peticao, t: acervo.Trecho) -> SemIA | None:
         and t.texto != causa.versao_texto.strip("\n")
     ):
         return SemIA(causa.versao_texto.strip("\n"), "texto_igual", 1)
-    novo, quantas = trocar(t.texto, causa.trocas)
+    novo, quantas = trocar(t.texto, causa.trocas, completador)
     return SemIA(novo, "troca_de_forma", quantas) if quantas else None
 
 
@@ -583,9 +632,10 @@ def _candidato(causa: Causa, p: acervo.Peticao, t: acervo.Trecho, sem_norma: Sem
             return False
     if c.busca_completa:
         return do_elemento
-    termos = [x for x in map(_igualar, c.termos_de_busca) if x]
+    termos = [x for x in map(pendencia.igualar, c.termos_de_busca) if x]
     if termos:
-        return _no_alcance(causa, p, t) and any(x in igual for x in termos)
+        inteiro = pendencia.igualar(t.texto)  # brief 061: o termo pode ser o número da lei
+        return _no_alcance(causa, p, t) and any(x in igual or x in inteiro for x in termos)
     return do_elemento and not causa.trocas
 
 
@@ -648,6 +698,7 @@ class Historico:
 
     def __init__(self, arquivos: Arquivos) -> None:
         self.arquivos = arquivos
+        self._das_citacoes = {r.id for r in ler_regras(arquivos) if r.especie == "citacao_completa"}
         self.feitas: dict[Onde, list[Feita]] = {}
         self._parte_de: dict[tuple[str, str], int] = {}
         origens = sorted(atualizacao.todas_as_origens(arquivos), key=lambda o: o.numero)
@@ -731,10 +782,22 @@ class Historico:
         pilha: list[Feita] = []
         for f in self.feitas.get(onde, []):
             if f.acao == "desfazer":
-                pilha.pop()
+                # Brief 061: a correção é desfeita também com a regra das citações por cima.
+                n = len(pilha) - 1
+                while n > 0 and pilha[n].causa in self._das_citacoes - {f.causa}:
+                    n -= 1
+                del pilha[max(n, 0) :]
             else:
                 pilha.append(f)
         return pilha
+
+    def antes_das_citacoes(self, onde: Onde, texto: str) -> str:
+        """Brief 061: o texto que o trecho tinha antes de a regra completar as citações."""
+        pilha = self.por_cima(onde)
+        ultima = pilha[-1] if pilha else None
+        if ultima is None or ultima.causa not in self._das_citacoes or ultima.novo != texto:
+            return texto
+        return ultima.antigo
 
     def ultima_da(self, causa: Causa, onde: Onde) -> Feita | None:
         dela = [f for f in self.feitas.get(onde, []) if f.causa and f.causa in causa.ids]
@@ -897,14 +960,30 @@ class Conferente:
             if any(_proibe(x, n) for x in proibidas)
         ]
 
+    @functools.cached_property
+    def completador(self) -> citacao_completa.Completador:
+        return citacao_completa.ler(self.servicos.arquivos)
+
+    def incompletas(self, antigo: str, novo: str) -> list[str]:
+        """Brief 061: a citação do texto novo sem o número da lei, ou sem a lei. A que o
+        trecho antigo já tinha está na lista das citações a completar."""
+        ja = {citacoes.igualar(f.trecho) for f in self.completador.faltas(antigo)}
+        return [
+            f"citação incompleta: {f.trecho} ({f.motivo})"
+            for f in self.completador.faltas(novo)
+            if citacoes.igualar(f.trecho) not in ja
+        ]
+
     def alem_do_pedido(self, causa: Causa, p: acervo.Peticao, antigo: str, novo: str) -> list[str]:
         """Brief 057: o que só se exige da LLM local. A norma, mesmo confirmada nas listas,
         tem de estar na correção, na petição ou na ficha dela; e a reescrita não pode tirar
         palavras demais."""
         fora: list[str] = []
-        novas = self._normas.lidas(novo)
+        # Brief 061: o número que o programa pôs depois do nome não é outra norma.
+        novas = self._normas.lidas(self.completador.sem_numeros(novo))
         if novas:
             textos = [p.texto, *causa.escritos, *p.normas]
+            textos.append(self.completador.sem_numeros(p.texto))
             ja = [n for texto in textos for n in self._normas.lidas(texto)]
             fora += [
                 f"norma que não está na correção nem na petição: {n.trecho}"
@@ -964,10 +1043,15 @@ class Falta:
         t: acervo.Trecho,
         triagens: Mapping[tuple[str, str, str], Triagem],
         reescritas: Mapping[tuple[str, Exato], ReescritaUnica],
+        antes: str,
     ) -> None:
-        """Um trecho para a camada 3, com o que a IA já respondeu sobre o texto dele."""
+        """Um trecho para a camada 3, com o que a IA já respondeu sobre o texto dele.
+        `antes`: o texto sem as citações completas (brief 061); a resposta já paga vale."""
+        anterior = replace(t, texto=antes)
         pronta = reescritas.get((self.causa.id, _exato(t)))
+        pronta = pronta or reescritas.get((self.causa.id, _exato(anterior)))
         lida = triagens.get((self.causa.id, _chave(t), p.contexto))
+        lida = lida or triagens.get((self.causa.id, _chave(anterior), p.contexto))
         if pronta is not None and p.origem != acervo.BASE:
             self.prontos.append((p, t, pronta))
         elif lida is not None:
@@ -985,7 +1069,7 @@ def _impressao(texto: str, tamanho: int = 12) -> str:
 
 
 def _chave(t: acervo.Trecho) -> str:
-    return _impressao(f"{t.codigo}|{t.variante}|{_igualar(t.texto)}")
+    return _impressao(f"{t.codigo}|{t.variante}|{pendencia.igualar(t.texto)}")
 
 
 def _exato(t: acervo.Trecho) -> Exato:
@@ -1040,10 +1124,12 @@ def _falta(
     triagens: Mapping[tuple[str, str, str], Triagem],
     reescritas: Mapping[tuple[str, Exato], ReescritaUnica],
     sem_norma: SemNorma,
+    completador: citacao_completa.Completador,
 ) -> Falta:
     falta = Falta(causa)
     do_reprovado = historico.parte_do_reprovado(causa)
     for p in banco.peticoes.values():
+        prontas = completas(p, completador) if causa.das_citacoes else {}
         for t in p.trechos:
             onde = (p.id, t.parte)
             if historico.visto(causa, onde):
@@ -1052,11 +1138,11 @@ def _falta(
                 continue
             if p.id == causa.peticao and (t.exemplo == causa.trecho or t.parte == do_reprovado):
                 continue
-            novo = sem_ia(causa, p, t)
+            novo = sem_ia(causa, p, t, completador, prontas)
             if novo is not None:
                 (falta.iguais if novo.camada == "texto_igual" else falta.formas).add(p.id)
             elif _candidato(causa, p, t, sem_norma):
-                falta.somar(p, t, triagens, reescritas)
+                falta.somar(p, t, triagens, reescritas, historico.antes_das_citacoes(onde, t.texto))
     return falta
 
 
@@ -1127,7 +1213,13 @@ class Levantamento:
 
     def falta(self, causa: Causa) -> Falta:
         return _falta(
-            causa, self.banco, self.historico, self.triagens, self.reescritas, self._sem_norma
+            causa,
+            self.banco,
+            self.historico,
+            self.triagens,
+            self.reescritas,
+            self._sem_norma,
+            citacao_completa.ler(self.servicos.arquivos),
         )
 
     @functools.cached_property
@@ -1195,11 +1287,13 @@ class Levantamento:
                 continue
             x = self.historico.linha(causa, (peticao, parte))
             da_api = x is not None and (x.camada, x.quem) == ("conteudo", "api")
-            decidida = (causa.id, _exato(t)) in reescritas
+            antes = self.historico.antes_das_citacoes((peticao, parte), t.texto)
+            anterior = replace(t, texto=antes)
+            decidida = any((causa.id, _exato(y)) in reescritas for y in (t, anterior))
             if x is not None and da_api and x.proposta and not decidida:
                 falta.propostas.append((p, t, x.proposta))
             else:
-                falta.somar(p, t, triagens, reescritas)
+                falta.somar(p, t, triagens, reescritas, antes)
         return falta
 
     def alcance_da_api(self, falta: Falta) -> Alcance:
@@ -1386,6 +1480,7 @@ class NormasDoPedido:
         self._lotes = acervo.NormasDosLotes(servicos)
         self._dos_textos: dict[str, dict[str, citacoes.NormaLida]] = {}
         self._dos_artigos: dict[tuple[str | None, str], list[str]] = {}  # brief 059
+        self._completador = citacao_completa.ler(servicos.arquivos)
 
     def _do_texto(self, texto: str) -> dict[str, citacoes.NormaLida]:
         """A linha do pedido → a norma dela."""
@@ -1446,8 +1541,9 @@ class NormasDoPedido:
     def acrescentadas(self, antigo: str, novo: str) -> list[citacoes.NormaLida]:
         """Brief 059: as que o texto novo cita e o antigo não, uma vez cada. O nome da lei
         sozinho só conta se nenhum artigo dela está nos dois textos."""
-        antes = list(self._do_texto(antigo).values())
-        depois = list(self._do_texto(novo).values())
+        # Brief 061: o número da lei que o programa pôs depois do nome não é norma nova.
+        antes = list(self._do_texto(self._completador.sem_numeros(antigo)).values())
+        depois = list(self._do_texto(self._completador.sem_numeros(novo)).values())
         ja = {citacoes.chave_da_norma(n) for n in antes}
         leis = {n.diploma for n in [*antes, *depois] if n.artigo is not None}
         novas = {
@@ -1927,6 +2023,10 @@ class _Aplicacao:
         self.conferente = Conferente(servicos)
         self._ditos: set[str] = set()
         self._feitos = self._total = 0
+        regras = ler_regras(servicos.arquivos)
+        self._das_citacoes = next(
+            (Causa(id=r.id, nome=r.nome, regra=r) for r in regras if r.especie != "lacuna"), None
+        )
         self._ler_banco()
 
     def _ler_banco(self) -> None:
@@ -1966,8 +2066,64 @@ class _Aplicacao:
 
     # --- camadas 1 e 2 --------------------------------------------------------
 
+    def completo(self, p: acervo.Peticao, t: acervo.Trecho, novo: str) -> str:
+        """Brief 061: o texto novo com as citações completas, como se escreve nesta petição;
+        igual, onde o responsável desfez a regra."""
+        regra = self._das_citacoes
+        if regra is None or self.historico.visto(regra, (p.id, t.parte)):
+            return novo
+        return self.conferente.completador.completar(novo, p.normas, p.texto).texto
+
+    def _completo_para(self, pares: Sequence[Par], novo: str) -> str:
+        """Num grupo de petições, só o que vale em todas: o nome com o número, e a lei que o
+        próprio texto ou a tabela diz. O resto se completa em cada uma."""
+        if len(pares) == 1:
+            return self.completo(*pares[0], novo)
+        if self._das_citacoes is None:
+            return novo
+        return self.conferente.completador.completar(novo, peticao=novo).texto
+
+    def _completar_as_citacoes(self, causa: Causa) -> int:
+        """Brief 061: a regra das citações no banco inteiro. O que o programa não completou
+        vai para a lista, e não vira caso difícil."""
+        mudadas: set[str] = set()
+        faltam: list[tuple[str, acervo.Trecho, citacao_completa.Falta]] = []
+        conhecidas = {i for c in causas(self.servicos) for i in c.ids}
+        for id_ in list(self.banco.peticoes):
+            prontas = completas(self.banco.peticoes[id_], self.conferente.completador)
+            for parte, feita in prontas.items():
+                p = self.banco.peticoes[id_]
+                t = p.trecho(parte)
+                if t is None or self.historico.visto(causa, (id_, parte)):
+                    continue
+                faltam += [(id_, t, f) for f in feita.faltam]
+                novo = sem_ia(causa, p, t, self.conferente.completador, prontas)
+                if novo is None:
+                    continue
+                if motivo := self._nao_cabe(p, t, novo.texto):
+                    faltam.append((id_, t, citacao_completa.Falta("trecho inteiro", "", motivo)))
+                    continue
+                self.trocar(causa, p, t, novo.texto, novo.camada, novo.ocorrencias, causa.nome)
+                _levar_os_casos(self.historico, p, t, novo.texto, conhecidas, self.completo)
+                mudadas.add(id_)
+        _gravar_citacoes_a_completar(faltam, self.servicos)
+        return len(mudadas)
+
+    def _nao_cabe(self, p: acervo.Peticao, t: acervo.Trecho, novo: str) -> str:
+        """O trecho completo que estragaria a petição, ou que o banco da base não aceitaria."""
+        if quebra := self.conferente.quebra(t, novo):
+            return quebra
+        if p.origem != acervo.BASE:
+            return ""
+        bloqueadas = self.conferente._banco.normas.bloqueadas
+        ja = len(bloqueadas(t.texto))
+        fora = bloqueadas(novo)
+        return f"norma fora da tabela: {'; '.join(fora)}" if len(fora) > ja else ""
+
     def sem_ia(self, causa: Causa) -> int:
         """As trocas de graça da causa; devolve em quantas petições."""
+        if causa.das_citacoes:
+            return self._completar_as_citacoes(causa)
         mudadas: set[str] = set()
         do_reprovado = self.historico.parte_do_reprovado(causa)
         for id_ in list(self.banco.peticoes):
@@ -1978,8 +2134,11 @@ class _Aplicacao:
                     continue
                 if id_ == causa.peticao and (t.exemplo == causa.trecho or parte == do_reprovado):
                     continue
-                novo = sem_ia(causa, p, t)
+                novo = sem_ia(causa, p, t, self.conferente.completador, {})
                 if novo is None:
+                    continue
+                novo = replace(novo, texto=self.completo(p, t, novo.texto))
+                if novo.texto == t.texto:
                     continue
                 achados = self.conferente.achados(causa, p, t, novo.texto)
                 if novo.camada == "texto_igual":  # brief 056: o texto é do responsável
@@ -2185,7 +2344,7 @@ class _Aplicacao:
             if resposta is None:
                 self._deixar(causa, pares, porque, "", "local")
                 continue
-            novo = resposta.trecho_novo.strip("\n")
+            novo = self._completo_para(pares, resposta.trecho_novo.strip("\n"))
             if novo == pares[0][1].texto:
                 porque = f"a LLM local não achou o que mudar no trecho: {resposta.justificativa}"
                 self._deixar(causa, pares, porque, "", "local")
@@ -2487,9 +2646,12 @@ class _Aplicacao:
         self, causa: Causa, p: acervo.Peticao, t: acervo.Trecho, novo: str, quem: QuemRespondeu
     ) -> list[str]:
         """O que o programa acha no trecho que a IA escreveu. O da API para uma petição-modelo
-        segue só as regras dos modelos, que aceitam campo novo entre colchetes."""
+        segue só as regras dos modelos, que aceitam campo novo entre colchetes. Brief 061: as
+        citações são completadas antes; a que ainda faltar recusa o texto."""
+        novo = self.completo(p, t, novo)
         do_modelo = p.origem == acervo.BASE and quem == "api"
         achados = [] if do_modelo else self.conferente.achados(causa, p, t, novo)
+        achados += self.conferente.incompletas(t.texto, novo)
         classificada = causa.classificada
         if (
             classificada is not None
@@ -2522,6 +2684,7 @@ class _Aplicacao:
         motivo: str,
         quem: QuemRespondeu,
     ) -> None:
+        novo = self.completo(p, t, novo)
         if p.origem == acervo.BASE:
             self._trocar_no_modelo(causa, p, t, novo, motivo, quem)
             return
@@ -2599,7 +2762,8 @@ class _PelaApi(_Aplicacao):
             grupos.setdefault(chave, (proposta, []))[1].append((p, t))
         de_novo, escritas = [], []
         for proposta, pares in grupos.values():
-            e = Escrita(pares, proposta.strip("\n"), PROPOSTA_CONFERIDA, "api")
+            novo = self._completo_para(pares, proposta.strip("\n"))
+            e = Escrita(pares, novo, PROPOSTA_CONFERIDA, "api")
             passam, motivo, _ = self._passam(causa, e)
             if passam:
                 escritas.append(replace(e, passam=passam))
@@ -2631,7 +2795,7 @@ class _PelaApi(_Aplicacao):
             if resposta is None:
                 self._deixar(causa, pares, porque, "", "api", True)
                 return None
-            novo = resposta.trecho_novo.strip("\n")
+            novo = self._completo_para(pares, resposta.trecho_novo.strip("\n"))
             if resposta.decisao == "mantem" or novo == pares[0][1].texto:
                 self._fica(causa, pares, resposta.justificativa)
                 return None
@@ -2710,11 +2874,28 @@ def _escritos_do_responsavel(servicos: Servicos) -> list[tuple[str, str]]:
     arquivos = servicos.arquivos
     banco = elementos.Banco(arquivos)
     ultimas = banco.ultimas_decisoes()
+    todas = atualizacao.todas_as_origens(arquivos)
     versoes = {
-        (o.trecho_antigo, o.rodada, o.caso): o
-        for o in atualizacao.todas_as_origens(arquivos)
-        if o.origem == "versao_correta"
+        (o.trecho_antigo, o.rodada, o.caso): o for o in todas if o.origem == "versao_correta"
     }
+    # Brief 061: a regra de forma por cima dá outro nome ao trecho, e a decisão desfeita depois
+    # é a desse nome.
+    formas = {
+        (o.trecho_antigo, o.rodada, o.caso): o.trecho_novo
+        for o in todas
+        if o.origem == "troca_de_forma"
+    }
+
+    def vale(trecho: str, rodada: str, caso: str) -> bool:
+        vistos: set[str] = set()
+        while trecho and trecho not in vistos:
+            ultima = ultimas.get((trecho, rodada, caso))
+            if ultima is None or ultima.evento != "aprovado_pelo_responsavel":
+                return False  # a versão correta foi desfeita ou trocada por outra
+            vistos.add(trecho)
+            trecho = formas.get((trecho, rodada, caso), "")
+        return True
+
     lista: list[tuple[str, str]] = []
     for onde, e in ultimas.items():
         # Com versão, o evento é o da petição inteira; os da fábrica vêm a seguir.
@@ -2724,9 +2905,8 @@ def _escritos_do_responsavel(servicos: Servicos) -> list[tuple[str, str]]:
             continue
         v = versoes.get(onde)
         if v is not None:
-            depois = ultimas.get((v.trecho_novo, *onde[1:]))
-            if depois is None or depois.evento != "aprovado_pelo_responsavel":
-                continue  # a versão correta foi desfeita ou trocada por outra
+            if not vale(v.trecho_novo, *onde[1:]):
+                continue
             lista.append((e.item or v.causa, v.texto_novo))
         lista.append((e.item or e.exemplo, e.motivo))
     for trecho, e in revisao_fabrica._ultimas(arquivos).items():
@@ -2887,6 +3067,9 @@ def _voltar(
 ) -> Volta:
     causa = _causa(id_, servicos)
     banco, historico = acervo.ler(servicos), Historico(servicos.arquivos)
+    completador = citacao_completa.ler(servicos.arquivos)
+    if causa.das_citacoes:
+        historico.situar(banco.peticoes.values())
     fora = dict(banco.fora)
     mudadas: dict[str, None] = {}
     nao: list[tuple[str, str]] = []
@@ -2903,14 +3086,22 @@ def _voltar(
             continue
         pilha = historico.por_cima(onde)
         # Em `ultima` de um desfazer, o texto antigo é o da correção, e o novo, o anterior.
+        volta = ultima.antigo
         por_cima = pilha[-1:] != [ultima] if acao == "desfazer" else t.texto != ultima.novo
-        if por_cima or t.texto != ultima.novo:
+        antes = historico.antes_das_citacoes(onde, t.texto)
+        if acao == "desfazer" and pilha[-2:-1] == [ultima] and antes == ultima.novo != t.texto:
+            # Brief 061: por cima só está a regra das citações; ela continua valendo.
+            por_cima = False
+            volta = completador.completar(volta, p.normas, p.texto).texto
+        elif t.texto != ultima.novo:
+            por_cima = True
+        if por_cima:
             nao.append((p.id, OUTRA_DEPOIS))
             continue
         banco.trocar(
             p,
             t,
-            ultima.antigo,
+            volta,
             causa.id,
             _camada(historico, causa, onde),
             acao=acao,
@@ -2918,9 +3109,64 @@ def _voltar(
             justificativa=f"{acao} {causa.id}, a pedido do responsável",
             restaura=ultima.trecho_antigo or None,
         )
+        if causa.das_citacoes:
+            _levar_os_casos(historico, p, t, volta, None, lambda _p, _t, proposta: proposta)
         mudadas[p.id] = None
     acertar_normas(servicos)  # brief 056: a resposta desfeita leva as normas dela
     return Volta(list(mudadas), nao)
+
+
+def _levar_os_casos(
+    historico: Historico,
+    p: acervo.Peticao,
+    t: acervo.Trecho,
+    novo: str,
+    conhecidas: Collection[str] | None,
+    completo: Callable[[acervo.Peticao, acervo.Trecho, str], str],
+) -> None:
+    """Brief 061: o caso difícil do trecho em que só as citações mudaram continua aberto, com
+    o texto novo. Sem isto, a resposta do responsável diria que outra correção mexeu nele."""
+    for (causa, id_, parte), x in list(historico.linhas.items()):
+        aberta = x.situacao == "duvida" and x.texto == t.texto and not historico.resolvida(x)
+        if (id_, parte) != (p.id, t.parte) or not aberta:
+            continue
+        if conhecidas is not None and causa not in conhecidas:
+            continue
+        proposta = completo(p, t, x.proposta) if x.proposta else ""
+        linha = x.model_copy(update={"texto": novo, "proposta": proposta})
+        historico.arquivos.acrescentar_linha(PROPAGACAO, linha)
+        historico.linhas[causa, id_, parte] = linha
+
+
+def _gravar_citacoes_a_completar(
+    faltam: Sequence[tuple[str, acervo.Trecho, citacao_completa.Falta]], servicos: Servicos
+) -> None:
+    """A lista do que a regra não completou, refeita a cada vez que ela passa; a anterior fica
+    em `.historico/`."""
+    linhas = [
+        "# Citações a completar",
+        "",
+        f"{len(faltam)} citação(ões) sem o número da lei, ou sem a lei, que o programa não "
+        "completou porque não há uma resposta só. Nada aqui precisa ser respondido.",
+        "",
+    ]
+    for id_, dela in itertools.groupby(faltam, key=lambda x: x[0]):
+        linhas += [f"## {id_}", ""]
+        for _, t, f in dela:
+            linhas.append(f"- trecho {t.parte} ({t.codigo}), “{f.trecho}”: {f.motivo}")
+            linhas += [f"  - Frase: {f.frase}"] if f.frase else []
+        linhas.append("")
+    texto = "\n".join(linhas)
+    if faltam or servicos.arquivos.existe(CITACOES_A_COMPLETAR):
+        revisao._regravar(servicos.arquivos.raiz / CITACOES_A_COMPLETAR, texto, servicos.relogio())
+
+
+def citacoes_a_completar(arquivos: Arquivos) -> int:
+    """Quantas a regra deixou na lista, da última vez que passou."""
+    if not arquivos.existe(CITACOES_A_COMPLETAR):
+        return 0
+    texto = arquivos.ler_texto(CITACOES_A_COMPLETAR)
+    return sum(linha.startswith("- trecho ") for linha in texto.split("\n"))
 
 
 def _camada(historico: Historico, causa: Causa, onde: Onde) -> CamadaDaTroca:
@@ -3082,7 +3328,8 @@ def responder(
         if not novo.strip():
             raise revisao.ErroRevisao("escreva o texto do trecho")
         for p, t, _ in pares:
-            achados = aplicacao.conferente.achados(causa, p, t, novo)
+            completo = aplicacao.completo(p, t, novo)  # brief 061
+            achados = aplicacao.conferente.achados(causa, p, t, completo)
             if resposta == "texto":
                 quebra = aplicacao.conferente.quebra(t, novo)
                 avisos += [a for a in achados if a != quebra and a not in avisos]
@@ -3091,9 +3338,10 @@ def responder(
                 raise revisao.ErroRevisao(f"nada mudou. {p.id}: {'; '.join(achados)}")
     mudadas = []
     for p, t, linha in pares:
-        if resposta != "fica" and novo != t.texto:
+        completo = aplicacao.completo(p, t, novo)
+        if resposta != "fica" and completo != t.texto:
             atual = aplicacao.banco.peticoes[p.id]
-            aplicacao.trocar(causa, atual, t, novo, "resposta", 1, "resposta do responsável")
+            aplicacao.trocar(causa, atual, t, completo, "resposta", 1, "resposta do responsável")
             mudadas.append(p.id)
         aplicacao._linha(causa, p, t, "respondida", linha.camada, resposta, novo, linha.quem)
     for peticao, _ in nao:

@@ -24,6 +24,7 @@ Só estes defeitos levam a nao_serve:
 - uma norma citada no texto novo não sustenta a frase em que está.
 
 Não é defeito:
+- o número da lei acrescentado depois do nome dela ("do CDC" que passa a "do CDC – Lei 8.078/90"), ou a lei escrita depois de um artigo que não dizia de qual lei era: o programa completa as citações, e isso não é defeito nem norma nova;
 - norma nova que está na correção, na lista recebida ou no resto da petição, mesmo que o texto antigo não a citasse;
 - norma que se repete em outra parte da petição, quando a correção pede fundamento;
 - problema antigo da petição que está fora do trecho trocado.
