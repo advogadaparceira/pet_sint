@@ -1,0 +1,530 @@
+"""Teste de aceite do brief 060: os três comandos, com a API falsa e pasta temporária."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import campos
+from campos import __main__ as comando
+from campos.api import ApiDosCampos, Registro
+from campos.formatos import Config, Mapa, SemMapa, ler_config
+from fabrica import acervo
+from testes.apoio_acervo import Lotes, com_lotes, impressoes
+from testes.test_base import Ambiente
+from testes.test_revisao_lotes import Queda, Resultado, Servidor, _mensagem, _sem_credito, _sem_rede
+
+MILHAO = 1_000_000
+RESUMO = {
+    "problema": "Pessoa foi cobrada pelo que não devia e quer parar de pagar.",
+    "resumo": "Pessoa foi cobrada pelo que não devia. Quer que a cobrança pare.",
+    "momento": "ainda não há processo",
+    "provas": ["contrato"],
+}
+_PETICAO = re.compile(r"^# Petição (\S+)$", re.M)
+_NUMERO = re.compile(r"^(\d+) = (.+) \((.+)\)$", re.M)
+
+Editar = Callable[[str, dict[str, Any], str], dict[str, Any] | None]
+
+
+def _bloco(texto: str, titulo: str) -> str:
+    achado = re.search(rf"^{titulo}:\n<<<MATERIAL [^\n]*\n(.*?)\n<<<FIM", texto, re.M | re.S)
+    return achado[1] if achado else ""
+
+
+class IaFalsa:
+    """Cada número vira um campo só dele; `editar` estraga a resposta de uma petição."""
+
+    def __init__(self) -> None:
+        self.editar: Editar = lambda id_, resposta, texto: resposta
+        self.papeis: dict[str, str] = {}
+        self.pedidos: list[tuple[str, list[str]]] = []  # (o que pede, petições ou nomes)
+        self.textos: list[str] = []
+        self.saida = 2000
+
+    def __call__(self, custom_id: str, parametros: dict[str, Any]) -> Resultado:
+        textos = [b["text"] for b in parametros["messages"][0]["content"]]
+        self.textos.append("\n".join(textos))
+        peticoes = [(m[1], t) for t in textos if (m := _PETICAO.search(t))]
+        if not peticoes:
+            nomes = re.findall(r"^\d+ = (\[.+\])$", "\n".join(textos), re.M)
+            self.pedidos.append(("nomes", nomes))
+            itens = [
+                {"numero": n, "dado": "nome", "papel": self.papeis.get(x, "juizo"), "ordem": 1}
+                for n, x in enumerate(nomes, 1)
+            ]
+            return "succeeded", _mensagem({"campos": itens}, 1000, self.saida)
+        self.pedidos.append(("peticoes", [id_ for id_, _ in peticoes]))
+        respostas = [
+            feita
+            for id_, t in peticoes
+            if (feita := self.editar(id_, self._uma(id_, t), t)) is not None
+        ]
+        return "succeeded", _mensagem({"peticoes": respostas}, 9000, self.saida)
+
+    @staticmethod
+    def _uma(id_: str, texto: str) -> dict[str, Any]:
+        numeros = _NUMERO.findall(_bloco(texto, "Números"))
+        dependem = re.findall(r"^\[.+\]$", _bloco(texto, "Campos que dependem"), re.M)
+        return {
+            "id": id_,
+            "campos": [
+                {
+                    "nome": f"[DADO {n}{' POR EXTENSO' if 'extenso' in tipo else ''}]",
+                    "ocorrencias": [int(n)],
+                    "conta": "",
+                }
+                for n, _, tipo in numeros
+            ],
+            "ficam": [],
+            "papeis": [{"campo": c, "papel": "polo_ativo", "ordem": 1} for c in dependem],
+            **RESUMO,
+        }
+
+
+class Mesa:
+    def __init__(self, amb: Ambiente, lotes: Lotes) -> None:
+        self.amb, self.lotes = amb, lotes
+        self.servidor, self.ia = Servidor(), IaFalsa()
+        self.servidor.responder = self.ia
+        self.config: Config = ler_config()
+        self.tela: list[str] = []
+        self.perguntas: list[str] = []
+        self.resposta = "s"
+
+    @property
+    def saida(self) -> Path:
+        return self.amb.raiz / "saida" / "campos"
+
+    def rodar(self, *argumentos: str, com_api: bool = True) -> int:
+        def perguntar(texto: str) -> str:
+            self.perguntas.append(texto)
+            return self.resposta
+
+        return comando.executar(
+            list(argumentos),
+            servicos=self.amb.servicos,
+            config=self.config,
+            api=ApiDosCampos(self.servidor) if com_api else None,
+            relogio=self.servidor.relogio,
+            dormir=self.servidor.dormir,
+            mostrar=self.tela.append,
+            perguntar=perguntar,
+        )
+
+    def tudo(self, modelo: str = "haiku") -> int:
+        return self.rodar("tudo", "--modelo", modelo)
+
+    def mapas(self) -> list[Mapa]:
+        return Registro(self.amb.raiz).mapas()
+
+    def relatorio(self) -> str:
+        return (self.saida / "relatorio.md").read_text("utf-8")
+
+    def gasto(self) -> int:
+        return sum(g.custo_milionesimos for g in Registro(self.amb.raiz).gastos())
+
+    def peticoes_pedidas(self) -> list[list[str]]:
+        return [ids for o_que, ids in self.ia.pedidos if o_que == "peticoes"]
+
+
+@pytest.fixture
+def amb(tmp_path: Path) -> Ambiente:
+    return Ambiente(tmp_path)
+
+
+@pytest.fixture
+def mesa(amb: Ambiente) -> Mesa:
+    return Mesa(amb, com_lotes(amb))
+
+
+def _tres(mesa: Mesa) -> None:
+    mesa.lotes.por("L01_01", ("C11", "Deve R$ 500,00 em 5 (cinco) parcelas a [NOME DO AUTOR]."))
+    mesa.lotes.por("L01_02", ("C11", "Pagou R$ 80,00 em 12/05/2024."))
+    mesa.lotes.por("L01_03", ("C11", "Não há número aqui, [NOME DO REQUERIDO]."))
+
+
+# o caminho inteiro --------------------------------------------------------------------------
+
+
+def test_tudo_grava_o_mapa_e_quem_consome_le(mesa: Mesa, amb: Ambiente) -> None:
+    _tres(mesa)
+    mesa.ia.papeis = {"[NOME DO REQUERIDO]": "depende"}
+    antes = campos.mapa_atual("L01_01", amb.servicos)
+    assert isinstance(antes, SemMapa) and "L01_01" in antes.motivo
+    assert mesa.tudo() == 0
+    assert {m.id for m in mesa.mapas()} == {"L01_01", "L01_02", "L01_03"}
+    lido = campos.mapa_atual("L01_01", amb.servicos)
+    assert isinstance(lido, Mapa) and lido.modelo == "haiku"
+    assert lido.resumo.problema == RESUMO["problema"]
+    texto = campos.texto_para_o_agente("L01_01", amb.servicos)
+    assert isinstance(texto, str)
+    assert "Deve [DADO 1] em [DADO 2] ([DADO 3 POR EXTENSO]) parcelas a [NOME DO AUTOR]." in texto
+    assert "<!-- elemento" not in texto
+    # O papel que depende da petição vem no pedido dela.
+    [requerido] = [m for m in mesa.mapas() if m.id == "L01_03"]
+    assert [(p.campo, p.papel) for p in requerido.papeis] == [("[NOME DO REQUERIDO]", "polo_ativo")]
+    equivalencias = {e.campo: e.papel for e in Registro(amb.raiz).equivalencias()}
+    assert equivalencias["[NOME DO REQUERIDO]"] == "depende"
+    assert equivalencias["[NOME DO AUTOR]"] == "juizo"
+    assert "3 de 3" in mesa.relatorio()
+
+
+def test_a_ficha_o_texto_e_os_numeros_vao_no_pedido(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.tudo()
+    [pedido] = [t for t in mesa.ia.textos if "# Petição L01_01" in t]
+    assert "Situação inventada." in _bloco(pedido, "Ficha")
+    assert "Deve R$ 500,00⟨1⟩ em 5⟨2⟩ (cinco⟨3⟩) parcelas" in _bloco(pedido, "Texto")
+    assert "1 = R$ 500,00 (valor em reais)" in _bloco(pedido, "Números")
+    assert "3 = cinco (quantidade, por extenso)" in _bloco(pedido, "Números")
+
+
+def test_dez_por_pedido_e_nada_pago_de_novo(mesa: Mesa) -> None:
+    for n in range(1, 24):
+        mesa.lotes.por(f"L01_{n:02d}", ("C11", f"Deve R$ {n},00."))
+    assert mesa.tudo() == 0
+    assert [len(ids) for ids in mesa.peticoes_pedidas()] in ([10, 10, 3], [3, 10, 10])
+    enviados, gasto = len(mesa.servidor.enviados()), mesa.gasto()
+    assert mesa.tudo() == 0 and mesa.tudo("sonnet") == 0
+    assert len(mesa.servidor.enviados()) == enviados and mesa.gasto() == gasto
+    assert len(mesa.perguntas) == 1  # sem nada a pagar, nada a perguntar
+
+
+def test_o_pedido_usa_o_modelo_e_o_formato(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.tudo("sonnet")
+    modelos = mesa.amb.servicos.config.geral.modelos
+    for lote in mesa.servidor.lotes.values():
+        for p in lote.pedidos:
+            parametros = p["params"]
+            assert parametros["model"] == modelos.sonnet.id
+            assert parametros["output_config"]["format"]["type"] == "json_schema"
+            assert set(parametros) == {"model", "max_tokens", "messages", "output_config"}
+
+
+# 5 ------------------------------------------------------------------------------------------
+
+
+def test_um_reenvio_so_da_peticao_e_depois_pendente(mesa: Mesa) -> None:
+    _tres(mesa)
+
+    def editar(id_: str, resposta: dict[str, Any], texto: str) -> dict[str, Any]:
+        if id_ == "L01_01" or (id_ == "L01_02" and "Por que voltou:" not in texto):
+            resposta["campos"] = resposta["campos"][1:]
+        return resposta
+
+    mesa.ia.editar = editar
+    assert mesa.tudo() == 0
+    assert sorted(mesa.peticoes_pedidas()[1:]) == [["L01_01"], ["L01_02"]]
+    reenvio = next(t for t in mesa.ia.textos if "Por que voltou:" in t and "L01_01" in t)
+    assert "1" in _bloco(reenvio, "Por que voltou")
+    assert {m.id for m in mesa.mapas()} == {"L01_02", "L01_03"}
+    assert "L01_01" in mesa.relatorio().partition("## Pendentes")[2]
+    quantos = len(mesa.servidor.enviados())
+    assert mesa.tudo() == 0 and len(mesa.servidor.enviados()) == quantos
+    sem = campos.mapa_atual("L01_01", mesa.amb.servicos)
+    assert isinstance(sem, SemMapa) and "pendente" in sem.motivo
+
+
+@pytest.mark.parametrize("como", ["faltou", "repetiu", "cortou", "outro formato"])
+def test_resposta_sem_a_peticao_volta_uma_vez(mesa: Mesa, como: str) -> None:
+    _tres(mesa)
+    normal, feitos = mesa.ia, []
+
+    def responder(custom_id: str, parametros: dict[str, Any]) -> Resultado:
+        tipo, mensagem = normal(custom_id, parametros)
+        corpo = json.loads(mensagem["content"][1]["text"])
+        if "peticoes" in corpo and not feitos:
+            feitos.append(custom_id)
+            if como == "faltou":
+                corpo["peticoes"] = corpo["peticoes"][:2]
+            elif como == "repetiu":
+                corpo["peticoes"].append(corpo["peticoes"][2])
+            elif como == "outro formato":
+                corpo = {"nada": 1}
+            return tipo, _mensagem(corpo, parada="max_tokens" if como == "cortou" else "end_turn")
+        return tipo, mensagem
+
+    mesa.servidor.responder = responder
+    assert mesa.tudo() == 0
+    assert len(mesa.mapas()) == 3
+    todas = [["L01_01"], ["L01_02"], ["L01_03"]]
+    voltaram = [["L01_03"]] if como in ("faltou", "repetiu") else todas
+    assert sorted(mesa.peticoes_pedidas()[1:]) == voltaram
+
+
+# 6 ------------------------------------------------------------------------------------------
+
+
+def test_conta_que_nao_fecha_aparece_no_relatorio(mesa: Mesa) -> None:
+    mesa.lotes.por("L01_01", ("C11", "Foram 3 parcelas de R$ 10,00: R$ 40,00."))
+
+    def editar(id_: str, resposta: dict[str, Any], texto: str) -> dict[str, Any]:
+        resposta["campos"][2]["conta"] = "[DADO 1] × [DADO 2]"
+        return resposta
+
+    mesa.ia.editar = editar
+    mesa.tudo()
+    lista = mesa.relatorio().partition("## Contas que não fecham")[2]
+    assert "L01_01" in lista and "[DADO 1] × [DADO 2]" in lista
+    assert len(mesa.peticoes_pedidas()) == 1
+
+
+# 10 e 11 ------------------------------------------------------------------------------------
+
+
+def _corrigir(mesa: Mesa, id_: str, novo: str) -> None:
+    banco = acervo.ler(mesa.amb.servicos)
+    p = banco.peticoes[id_]
+    banco.trocar(p, p.trechos[0], novo, "K0001", "resposta")
+
+
+def test_peticao_corrigida(mesa: Mesa, amb: Ambiente) -> None:
+    _tres(mesa)
+    mesa.lotes.por("L01_04", ("C11", "Deve R$ 7,00. Nada mais disse."))
+    mesa.tudo()
+    enviados = len(mesa.servidor.enviados())
+    _corrigir(mesa, "L01_04", "Antes de tudo, é preciso dizer. Deve R$ 7,00. Nada mais disse.")
+    # Quem consome já recebe as posições novas, mesmo antes do comando, e nada é gravado.
+    texto = campos.texto_para_o_agente("L01_04", amb.servicos)
+    assert isinstance(texto, str) and "Deve [DADO 1]. Nada" in texto
+    assert len(mesa.mapas()) == 4
+    assert mesa.tudo() == 0
+    assert len(mesa.servidor.enviados()) == enviados and len(mesa.perguntas) == 1
+    assert [(m.id, m.versao, m.origem) for m in mesa.mapas()][-1] == ("L01_04", 2, "posicoes")
+    _corrigir(mesa, "L01_04", "Deve R$ 9,00.")
+    assert isinstance(campos.mapa_atual("L01_04", amb.servicos), SemMapa)
+    mesa.tudo()
+    assert mesa.peticoes_pedidas()[-1] == ["L01_04"]
+
+
+def test_nome_conhecido_nao_e_perguntado_de_novo(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.tudo()
+    mesa.lotes.por("L01_04", ("C11", "[NOME DO AUTOR] e [NOME DO PERITO]."))
+    mesa.tudo()
+    assert [nomes for o_que, nomes in mesa.ia.pedidos if o_que == "nomes"][1:] == [
+        ["[NOME DO PERITO]"]
+    ]
+
+
+def test_nome_sem_resposta_boa_volta_uma_vez(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.ia.papeis = {"[NOME DO AUTOR]": "Polo Ativo!"}
+    mesa.tudo()
+    pedidos = [nomes for o_que, nomes in mesa.ia.pedidos if o_que == "nomes"]
+    assert pedidos[1:] == [["[NOME DO AUTOR]"]]
+    assert "[NOME DO AUTOR]" in mesa.relatorio().partition("## Pendentes")[2]
+
+
+# 12, o dinheiro e a queda -------------------------------------------------------------------
+
+
+def _muitas(mesa: Mesa, quantas: int = 30) -> None:
+    for n in range(1, quantas + 1):
+        mesa.lotes.por(f"L01_{n:02d}", ("C11", f"Deve R$ {n},00."))
+
+
+def test_o_limite_para_antes_do_pedido_que_o_passaria(mesa: Mesa) -> None:
+    _muitas(mesa)
+    mesa.ia.saida = 20_000
+    mesa.config = mesa.config.model_copy(update={"limite_total_dolares": 0.012})
+    assert mesa.tudo("haiku") == 0
+    assert 0 < mesa.gasto() <= 0.012 * MILHAO
+    assert 0 < len(mesa.mapas()) < 30
+    assert any("limite" in linha and "faltam" in linha for linha in mesa.tela)
+    assert "faltam" in mesa.relatorio()
+
+
+@pytest.mark.parametrize("quando", ["antes", "depois", "no recolhimento"])
+def test_queda_e_volta_nao_pagam_duas_vezes(mesa: Mesa, quando: str) -> None:
+    _muitas(mesa)
+    mesa.config = mesa.config.model_copy(
+        update={"pedidos_por_onda": 1 if quando != "no recolhimento" else 3}
+    )
+    cair = [True]
+
+    def cai(_: Any) -> None:
+        if cair and len(mesa.servidor.lotes) >= (2 if quando == "depois" else 1):
+            cair.clear()
+            raise Queda
+
+    if quando == "antes":
+        mesa.servidor.ao_criar = cai
+    elif quando == "depois":
+        mesa.servidor.depois_de_criar = cai
+    else:
+        mesa.servidor.no_recolhimento = lambda n: cai(None) if n == 1 else None  # a segunda
+    with pytest.raises(Queda):
+        mesa.tudo()
+    assert mesa.tudo() == 0
+    assert len(mesa.mapas()) == 30 and len({m.id for m in mesa.mapas()}) == 30
+    pedidas = [
+        id_
+        for lote in mesa.servidor.lotes.values()
+        for p in lote.pedidos
+        for b in p["params"]["messages"][0]["content"]
+        for id_ in _PETICAO.findall(b["text"])
+    ]
+    assert sorted(pedidas) == sorted({m.id for m in mesa.mapas()})
+    gastos = Registro(mesa.amb.raiz).gastos()
+    assert len({g.custom_id for g in gastos}) == len(gastos) == len(mesa.servidor.enviados())
+
+
+def test_dois_terminais_ao_mesmo_tempo(mesa: Mesa) -> None:
+    _tres(mesa)
+    with Registro(mesa.amb.raiz).trava():
+        assert mesa.tudo() == 1
+    assert mesa.servidor.lotes == {} and "outro terminal" in mesa.tela[-1]
+
+
+def test_sem_credito_e_sem_rede(mesa: Mesa) -> None:
+    _tres(mesa)
+
+    def sem_credito(_: Any) -> None:
+        raise _sem_credito()
+
+    mesa.servidor.ao_criar = sem_credito
+    assert mesa.tudo() == 1
+    assert "crédito" in " ".join(mesa.tela)
+    falhas = [1]
+
+    def sem_rede(_: Any) -> None:
+        if falhas:
+            falhas.pop()
+            raise _sem_rede()
+
+    mesa.servidor.ao_criar = sem_rede
+    assert mesa.tudo() == 0
+    assert len(mesa.mapas()) == 3
+
+
+def test_formato_recusado_pela_api_para_e_nao_vira_pendencia(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.servidor.responder = lambda *_: ("errored", ("invalid_request_error", "schema"))
+    assert mesa.tudo() == 1
+    assert mesa.gasto() == 0
+    mesa.servidor.responder = mesa.ia
+    assert mesa.tudo() == 0 and len(mesa.mapas()) == 3
+
+
+# os comandos --------------------------------------------------------------------------------
+
+
+def test_tudo_sem_modelo_para_e_pede(mesa: Mesa) -> None:
+    _tres(mesa)
+    assert mesa.rodar("tudo") == 2
+    assert "--modelo" in mesa.tela[-1] and "amostra" in mesa.tela[-1]
+    assert mesa.perguntas == [] and mesa.servidor.lotes == {}
+
+
+def test_o_custo_aparece_antes_e_sem_o_sim_nada_sai(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.resposta = "n"
+    assert mesa.tudo() == 0
+    tela = "\n".join(mesa.tela)
+    assert "3 petições" in tela and "provável" in tela and "máximo" in tela
+    assert mesa.perguntas == ["Seguir? (s/n) "] and mesa.servidor.lotes == {}
+
+
+def test_sem_a_chave_nada_e_enviado(mesa: Mesa) -> None:
+    _tres(mesa)
+    assert mesa.rodar("tudo", "--modelo", "haiku", com_api=False) == 2
+    assert "ANTHROPIC_API_KEY" in mesa.tela[-1]
+
+
+def test_situacao_nao_gasta_nem_grava(mesa: Mesa) -> None:
+    _tres(mesa)
+    assert mesa.rodar("situacao", com_api=False) == 0
+    assert not mesa.saida.exists()
+    mesa.tudo()
+    antes = impressoes(mesa.saida)
+    mesa.tela.clear()
+    mesa.lotes.por("L01_04", ("C11", "Deve R$ 1,00."))
+    assert mesa.rodar("situacao", com_api=False) == 0
+    tela = "\n".join(mesa.tela)
+    assert "3 de 4" in tela and "US$" in tela
+    assert impressoes(mesa.saida) == antes
+
+
+# a amostra ----------------------------------------------------------------------------------
+
+
+def test_escolha_da_amostra(mesa: Mesa) -> None:
+    def banco(id_: str, lote: str, area: str, quantos: int) -> comando.Escolhivel:
+        return comando.Escolhivel(id_, lote, area, quantos)
+
+    lidas = [
+        banco("L01_01", "01", "Cível", 3),
+        banco("L01_02", "01", "Penal", 9),
+        banco("L02_01", "02", "Cível", 5),
+        banco("L02_02", "02", "Família", 1),
+        banco("L02_03", "02", "Família", 2),
+        banco("L02_04", "02", "Fiscal", 4),
+        banco("b01_B02", "", "Consumidor", 1),
+        banco("b01_B01", "", "Consumidor", 8),
+    ]
+    # A de mais números de cada lote e, das áreas que ficaram de fora, a maior.
+    assert comando.escolher(lidas, da_base=20, dos_lotes=3) == [
+        "b01_B01",
+        "b01_B02",
+        "L01_02",
+        "L02_01",
+        "L02_03",
+    ]
+
+
+def test_amostra_com_os_dois_modelos_lado_a_lado(mesa: Mesa) -> None:
+    _tres(mesa)
+
+    def editar(id_: str, resposta: dict[str, Any], texto: str) -> dict[str, Any]:
+        if "Por que voltou:" not in texto and id_ == "L01_01":
+            resposta["campos"] = []
+        return resposta
+
+    mesa.ia.editar = editar
+    assert mesa.rodar("amostra") == 0
+    [arquivo] = mesa.saida.glob("amostra_*.md")
+    texto = arquivo.read_text("utf-8")
+    assert "|  | haiku | sonnet |" in texto
+    assert "Aprovadas de primeira" in texto and "Com reenvio" in texto
+    linha = next(li for li in texto.splitlines() if li.startswith("| Deve [DADO 1] em"))
+    assert linha.count("Deve [DADO 1] em [DADO 2]") == 2
+    assert RESUMO["problema"] in texto
+    assert mesa.mapas() == [] and not (mesa.saida / "mapas.jsonl").exists()
+    assert Registro(mesa.amb.raiz).equivalencias() == []
+    # A mesma amostra outra vez: refaz o arquivo, sem pagar.
+    enviados = len(mesa.servidor.enviados())
+    mesa.servidor.agora += datetime.timedelta(minutes=5)
+    assert mesa.rodar("amostra") == 0
+    assert len(mesa.servidor.enviados()) == enviados
+    assert len(list(mesa.saida.glob("amostra_*.md"))) == 2
+
+
+# 13 -----------------------------------------------------------------------------------------
+
+
+def test_so_grava_na_pasta_dele(mesa: Mesa, amb: Ambiente) -> None:
+    _tres(mesa)
+    amb.rodar(["B01"])
+    antes = impressoes(amb.raiz, mesa.lotes.raiz)
+    mesa.rodar("amostra")
+    mesa.tudo()
+    mesa.rodar("situacao")
+    depois = impressoes(amb.raiz, mesa.lotes.raiz)
+    novos = {Path(c).relative_to(amb.raiz).parts[:2] for c in depois if c not in antes}
+    assert novos == {("saida", "campos")}
+    assert {c: depois[c] for c in antes} == antes
+    assert any(m.id == "b01_B01" for m in mesa.mapas())
+
+
+def test_registro_nao_grava_fora_da_pasta(mesa: Mesa) -> None:
+    with pytest.raises(ValueError):
+        Registro(mesa.amb.raiz).gravar_novo("../fora.md", "x")

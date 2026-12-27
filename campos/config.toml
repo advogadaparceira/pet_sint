@@ -1,0 +1,43 @@
+# Campos com nome e resumo para busca (brief 060). Os nomes e os preços dos modelos vêm de
+# config/config.toml; aqui ficam só os números desta pasta.
+
+limite_total_dolares = 10                # seção 7: amostra, tudo e equivalências, somados
+fracao_do_preco_em_lote = 0.5            # seção 7: o envio em lote custa metade
+peticoes_por_pedido = 10                 # seção 7
+nomes_por_pedido = 200                   # seção 4
+amostra_da_base = 20                     # seção 7
+amostra_dos_lotes = 20                   # seção 7
+tamanho_do_resumo = 600                  # seção 5, em caracteres
+tolerancia_da_conta = "0.01"             # seção 3, item 4: um centavo
+
+# O envio, no desenho do brief 053.
+pedidos_por_onda = 40
+ondas_abertas = 2
+consulta_segundos = 60
+
+# O teto de saída cresce com o pedido; o pior caso usa o teto inteiro.
+teto_de_saida_maximo = 64000
+teto_fixo = 6000                         # inclui o raciocínio
+teto_por_peticao = 1500
+teto_por_candidato = 100
+teto_por_nome = 100
+
+# O custo provável. Caracteres por token: medidos nas 1.486 leituras do brief 053
+# (média 1,73; mínimo 1,56).
+caracteres_por_token_provavel = 1.7
+caracteres_por_token_minimo = 1.5
+saida_provavel_fixa = 2000
+saida_provavel_por_peticao = 600
+saida_provavel_por_candidato = 40
+saida_provavel_por_nome = 40
+
+# A unidade vem depois do número, com até uma palavra no meio (seção 2).
+unidades = [
+    "dia", "dias", "mês", "meses", "ano", "anos", "hora", "horas", "minuto", "minutos",
+    "semana", "semanas", "parcela", "parcelas", "fatura", "faturas", "prestação", "prestações",
+    "vez", "vezes", "salário", "salários", "medida", "medidas", "pessoa", "pessoas",
+]
+
+[esforco]
+haiku = "medium"
+sonnet = "low"
