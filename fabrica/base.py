@@ -38,6 +38,7 @@ from fabrica import (
     elementos,
     enderecamento,
     estruturas,
+    guardrails,
     revisao_trechos,
     sugestao_elemento,
     variantes,
@@ -364,7 +365,7 @@ def regras_do_programa(
         arquivos.ler_json(TERMOS, TermosInequivocos),
         enderecamento.ler(arquivos),
         elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), tipo),
-        revisao_trechos.ler_correcoes(arquivos),
+        guardrails.guardrails_vigentes(arquivos),
         valem,
     )
 
@@ -1284,7 +1285,7 @@ def _contexto(rodada: str, servicos: Servicos, estimativa: bool = False) -> _Con
         catalogo_elementos=elementos.ler_catalogo_gravado(arquivos),
         mapa=elementos.ler_mapa(arquivos),
         banco=elementos.Banco(arquivos),
-        correcoes=revisao_trechos.ler_correcoes(arquivos),
+        correcoes=guardrails.guardrails_vigentes(arquivos),
     )
 
 

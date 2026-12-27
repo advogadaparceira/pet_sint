@@ -73,6 +73,7 @@
   .confirmar { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: #EFEFEA; font-size: 13px; line-height: 1.45; }
   .salvar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
   .salvar button { min-height: 44px; padding: 8px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; border: 1px solid #C2620F; background: #C2620F; color: #FFFFFF; }
+  .salvar .so-esta:not(:disabled) { background: #FFFFFF; color: #9A4A0B; }
   .salvar button:disabled { background: #FFFFFF; color: #B9B7AE; border-color: #E3E2DC; cursor: default; }
   .estado-salvo { font-size: 13px; font-weight: 600; color: #1F4FB8; }
   .estado-salvo.sujo { color: #9A4A0B; }
@@ -111,6 +112,7 @@
   .tipos { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px; background: #F6F6F3; }
   .tipos textarea { padding: 8px; border: 1px solid #E3E2DC; border-radius: 8px; font-size: 14px; width: 100%; }
   .tipos button { align-self: flex-start; min-height: 40px; padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid #1B1B1A; background: #FFFFFF; }
+  .amarelo { padding: 8px 10px; border-radius: 8px; background: #FFF3BF; color: #5C4400; font-size: 13px; font-weight: 600; }
   .cobertura { width: 100%; border-collapse: collapse; font-size: 12px; }
   .cobertura th, .cobertura td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #EFEFEA; vertical-align: top; }
   .cobertura td.falta { color: #9A4A0B; font-weight: 700; }
@@ -163,36 +165,41 @@
 <script>
 "use strict";
 const estado = {
-  rodadas: [], rodada: null, peticoes: [], correcoes: [], atual: null, peticao: null,
+  rodadas: [], rodada: null, peticoes: [], guardrails: { total: 0, esperam: 0 }, atual: null, peticao: null,
   filtro: "revisar", escolhido: null, porParte: false, parecidos: null,
   abertos: {}, rascunhos: {}, mensagens: {},
   sujos: {}, salvosEm: {}, confirmando: {},
   lidos: {}, nomes: {},  // brief 041: o que o servidor tinha em cada trecho quando a página o leu
   ensaiosAntigos: 0, banco: null, duvidas: [], custoDosCasos: null, trocas: {}, listas: {}, respostas: {},  // brief 054
+  repetidos: {}, avisados: {}, regras: null, textos: {}, origens: {}, procurando: false,  // brief 059
   interrompida: false, trabalhando: false, semSubtitulo: {}, casos: {},  // brief 057
   sugestoes: [], pendentesSug: 0, observacoes: {},
   propostas: [], pendentesVar: 0, cobertura: [], trocandoVariante: {}, pedindoTipos: {}, tipos: {}, filtroVariante: "",  // brief 038  // brief 037  // alterações não salvas e o horário do último salvamento
 };
 
 const EFEITO = {
-  dois: "• Esta petição recebe a versão correta, como o senhor escreveu, e ela vira exemplo.\n• O motivo vira regra fixa.",
-  motivo: "• O motivo vira regra fixa.",
-  versao: "• Esta petição recebe a versão correta, como o senhor escreveu, e ela vira exemplo.",
+  // Brief 059: a regra só vale para as próximas depois de aprovada; e a correção que não sai daqui.
+  dois: "• Esta petição recebe a versão correta, como o senhor escreveu, e ela vira exemplo.\n• O motivo vira guardrail: só vale para as próximas petições depois que o senhor aprovar o texto dele, na aba “Guardrails”.",
+  motivo: "• O motivo vira guardrail: só vale para as próximas petições depois que o senhor aprovar o texto dele, na aba “Guardrails”.",
+  soNesta: "• Esta petição recebe a versão correta, como o senhor escreveu.\n• A correção fica só nesta petição: não é lida pela IA, nenhum guardrail é criado e nenhuma outra petição muda. Custo zero.",
+  semMotivo: "Sem o motivo, a correção fica só nesta petição. Para levar às outras, escreva qual regra foi violada.",
   // Brief 058: quem faz o quê nas petições parecidas.
   parecidas: "• A API lê a correção, uma vez só: custa centavos.\n• O programa troca o texto igual e a forma nas petições parecidas, sem custo.\n• A API acha os outros trechos com o mesmo erro. O custo aparece antes de o senhor confirmar.\n• A LLM local, neste computador, escreve o texto novo, sem custo, e a API confere cada um antes de ele entrar.\n• Se a correção obriga a escolher uma lei, nada é escrito sem o seu clique.\n• Os casos difíceis não mudam: ficam na aba “Casos difíceis”. O senhor resolve ou manda para a API, com o custo mostrado antes.",
   nada: "Nada ainda: preencha o motivo, a versão correta ou os dois.",
 };
 // Brief 046: o texto da petição da fábrica não muda; a correção vale para as seguintes.
 const EFEITO_DA_FABRICA = {
-  motivo: "• O motivo vira regra fixa. As próximas petições da fábrica já são escritas com ela.",
+  motivo: "• O motivo vira guardrail: as próximas petições da fábrica só são escritas com ele depois que o senhor aprovar o texto, na aba “Guardrails”.",
+  soNesta: "• A versão correta fica registrada só nesta petição, e o texto dela não muda. Não é lida pela IA, nenhum guardrail é criado e nenhuma outra petição muda. Custo zero.",
   versao: "• A versão vira modelo para as próximas petições. O texto desta petição não muda.",
   cartao: "• O que o senhor escrever entra na resposta desta petição.",
 };
 function efeito(m, v, t) {
   if (t.fabrica && t.especie !== "bloco") return EFEITO_DA_FABRICA.cartao;
+  if (v && (t.so_esta || !m)) return (t.fabrica ? EFEITO_DA_FABRICA : EFEITO).soNesta + (m ? "" : "\n" + EFEITO.semMotivo);  // brief 059
   if (t.fabrica && (m || v)) return [m && EFEITO_DA_FABRICA.motivo, v && EFEITO_DA_FABRICA.versao, EFEITO.parecidas].filter(Boolean).join("\n");
   if (!m && !v) return EFEITO.nada;
-  return (m && v ? EFEITO.dois : m ? EFEITO.motivo : EFEITO.versao) + "\n" + EFEITO.parecidas;
+  return (v ? EFEITO.dois : EFEITO.motivo) + "\n" + EFEITO.parecidas;
 }
 // Brief 057: a correção salva que "Aplicar revisão" ainda não levou à petição.
 function correcaoNaoAplicada(t) {
@@ -320,13 +327,14 @@ async function carregarDuvidas() {
   estado.trocas = {};
   estado.custoDosCasos = null;  // brief 058
   estado.banco = estado.filtro === "banco" ? await pegar("/api/propagacao") : null;
+  estado.regras = estado.filtro === "guardrails" ? (await pegar("/api/guardrails")).cartoes : null;  // brief 059
 }
 
 async function carregarRodada() {
   await carregarSugestoes();
   const r = await pegar("/api/peticoes?rodada=" + q(estado.rodada));
   estado.peticoes = r.peticoes;
-  estado.correcoes = r.correcoes;
+  estado.guardrails = r.guardrails;
   estado.interrompida = r.interrompida;
   if (!estado.atual || !estado.peticoes.some((p) => p.id === estado.atual)) {
     estado.atual = estado.peticoes.length ? estado.peticoes[0].id : null;
@@ -352,7 +360,7 @@ async function recarregar() {
   const r = await pegar("/api/peticoes?rodada=" + q(estado.rodada));
   estado.interrompida = r.interrompida;
   estado.peticoes = r.peticoes;
-  estado.correcoes = r.correcoes;
+  estado.guardrails = r.guardrails;
   await carregarPeticao();
 }
 
@@ -384,17 +392,19 @@ function temSelecao() {
   return !!s && !s.isCollapsed && s.toString().trim() !== "";
 }
 
-function salvar(t, rodada, id, decisao) {
-  return naFila(() => salvarAgora(t, rodada, id, decisao));
+// Brief 059: `extra` leva a marca "só esta petição", posta e tirada só pelos botões, e a
+// confirmação do segundo clique.
+function salvar(t, rodada, id, decisao, extra) {
+  return naFila(() => salvarAgora(t, rodada, id, decisao, extra));
 }
 
-async function salvarAgora(t, rodada, id, decisao) {
+async function salvarAgora(t, rodada, id, decisao, extra) {
   const k = chave(rodada, id, t.trecho);
   const enviado = estado.rascunhos[k];
   const lido = estado.lidos[k] || { decisao: t.decisao || "", motivo: t.motivo || "", versao: t.versao || "" };
   const rascunho = enviado || lido;
   // O texto escrito vai sempre junto: trocar ou desfazer a decisão nunca o apaga.
-  const corpo = { rodada, id, trecho: t.trecho, decisao, motivo: rascunho.motivo, versao: rascunho.versao, lido: lido };
+  const corpo = { rodada, id, trecho: t.trecho, decisao, motivo: rascunho.motivo, versao: rascunho.versao, lido: lido, ...(extra || {}) };
   if (decisao === "reprovo" && t.especie !== "amostra" && !comTexto(corpo)) {
     estado.abertos[k] = true;
     estado.mensagens[k] = { erro: true, texto: "Preencha o motivo, a versão correta ou os dois; sem eles, a reprovação não é salva." };
@@ -402,10 +412,21 @@ async function salvarAgora(t, rodada, id, decisao) {
     return;
   }
   const antes = t.decisao;
-  let falta = "";
+  let falta = "", avisos = [];
   dizerNorma("");
   try {
     const r = await enviar("/api/decisao", corpo);
+    if (!r.salvo) {  // brief 059: nada foi gravado; o texto fica no campo até o segundo clique
+      estado.repetidos[k] = rascunho.motivo.trim();
+      estado.rascunhos[k] = { motivo: rascunho.motivo, versao: rascunho.versao };
+      estado.sujos[k] = true;
+      estado.abertos[k] = true;
+      estado.mensagens[k] = { erro: true, texto: r.repetido + " Para reprovar mesmo assim, clique de novo em Salvar correção." };
+      desenhar();
+      return;
+    }
+    delete estado.repetidos[k];
+    avisos = r.avisos || [];
     estado.lidos[k] = r.lido;
     // O campo pode ter mudado de novo enquanto o pedido ia: aí o texto novo continua não salvo.
     if (estado.rascunhos[k] === enviado) { delete estado.rascunhos[k]; delete estado.sujos[k]; guardarRascunho(armario, k, null); }
@@ -431,12 +452,19 @@ async function salvarAgora(t, rodada, id, decisao) {
   delete estado.confirmando[k];
   await recarregar();
   // Numa janela: em "A revisar", o cartão salvo sai da lista.
-  if (falta) avisarSubtitulo(t, rodada, id, falta);
+  const novos = avisos.join("\n") !== (estado.avisados[k] || "") ? avisos : [];
+  estado.avisados[k] = avisos.join("\n");
+  if (falta) avisarSubtitulo(t, rodada, id, falta, novos);
+  else if (novos.length) janela(el("h2", null, "Confira antes de aplicar"), quadroDeAvisos(novos), el("div", null, "A correção foi salva como o senhor escreveu."),
+    el("div", { class: "acoes" }, el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Entendi")));
 }
+// Brief 059: o dado que não está na petição nem na ficha dela. Avisa e não impede.
+function quadroDeAvisos(avisos) { return el("div", { class: "alerta" }, avisos.map((a) => "• " + a).join("\n")); }
 
 // Brief 057: a correção já está salva; o aviso não impede nada.
-function avisarSubtitulo(t, rodada, id, falta) {
+function avisarSubtitulo(t, rodada, id, falta, avisos) {
   janela(el("h2", null, "O subtítulo ficou de fora"),
+    avisos && avisos.length ? quadroDeAvisos(avisos) : null,
     el("div", null, "A correção foi salva. O trecho começa com o subtítulo “" + falta.replace(/^#+\s*/, "") + "”, e a sua versão correta não o traz: ele vai sumir da petição."),
     el("div", { class: "acoes" },
       el("button", { type: "button", onclick: () => { estado.semSubtitulo[chave(rodada, id, t.trecho)] = true; fecharJanela(); desenhar(); } }, "Deixar sem o subtítulo"),
@@ -494,9 +522,12 @@ function cartao(t, rodada, id, compacto) {
   const classe = "cartao" + (t.decisao === "aprovo" ? " aprovado" : aberto || t.decisao === "reprovo" ? " reprovado" : "") + (!compacto && estado.escolhido === t.trecho ? " escolhido" : "");
   const temTexto = (r) => !!(r.motivo.trim() || r.versao.trim());
   const salva = t.decisao === "reprovo";
-  const podeSalvar = temTexto(rascunho) && (estado.sujos[k] || !salva);
+  const podeSalvar = temTexto(rascunho) && (estado.sujos[k] || !salva || t.so_esta);
+  // Brief 059: só com a versão correta preenchida, e se ainda há o que gravar.
+  const podeSoEsta = (r) => !!r.versao.trim() && (estado.sujos[k] || !salva || !t.so_esta);
+  const ficaAqui = () => salva && !!t.versao.trim() && (t.so_esta || !t.motivo.trim());
   const avisoSalvo = () => estado.sujos[k] ? "Alterações não salvas"
-    : salva ? (estado.salvosEm[k] ? "Correção salva às " + estado.salvosEm[k] : "Correção salva") : "";
+    : salva ? "Correção salva" + (estado.salvosEm[k] ? " às " + estado.salvosEm[k] : "") + (ficaAqui() ? ", só nesta petição" : "") : "";
   const mudar = (campo) => (ev) => {
     estado.rascunhos[k] = { ...(estado.rascunhos[k] || rascunho), [campo]: ev.target.value };
     estado.sujos[k] = true;
@@ -505,7 +536,9 @@ function cartao(t, rodada, id, compacto) {
     const quadro = ev.target.closest(".reprovar");
     const r = estado.rascunhos[k];
     quadro.querySelector(".efeito-texto").textContent = efeito(r.motivo.trim(), r.versao.trim(), t);
-    quadro.querySelector(".salvar button").disabled = !temTexto(r);
+    quadro.querySelector(".salvar .todas").disabled = !temTexto(r);
+    const soEsta = quadro.querySelector(".salvar .so-esta");
+    if (soEsta) soEsta.disabled = !podeSoEsta(r);
     const aviso = quadro.querySelector(".estado-salvo");
     aviso.textContent = avisoSalvo();
     aviso.classList.add("sujo");
@@ -513,6 +546,12 @@ function cartao(t, rodada, id, compacto) {
   const gravar = () => {
     const r = estado.rascunhos[k] || rascunho;
     if (temTexto(r) && (estado.sujos[k] || !salva)) salvar(t, rodada, id, "reprovo");
+  };
+  // Brief 059: "Salvar correção" tira a marca; o segundo clique, com o mesmo motivo, confirma.
+  const aoSalvar = () => {
+    const r = estado.rascunhos[k] || rascunho;
+    const confirmado = estado.repetidos[k] !== undefined && estado.repetidos[k] === r.motivo.trim() && !r.versao.trim();
+    salvar(t, rodada, id, "reprovo", { so_esta: false, confirmado });
   };
   const sair = () => {
     const r = estado.rascunhos[k] || rascunho;
@@ -572,22 +611,24 @@ function cartao(t, rodada, id, compacto) {
       el("button", { type: "button", class: "ligacao", onclick: () => reporSubtitulo(t, rodada, id) }, "Repor o subtítulo")) : null,
     t.a_revisar ? el("div", { class: "alerta" }, "O agente não conseguiu atualizar este trecho (" + t.a_revisar.origem + "); fica para o senhor revisar:\n" + t.a_revisar.motivo) : null,
     t.erro ? el("div", { class: "alerta" }, "Erro de preenchimento no formulário (" + t.erro + "). O texto escrito está abaixo; escolha Aprovar ou Reprovar.") : null,
-    t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, t.fabrica ? "Aprovado: conta para a resposta desta petição." : "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
+    t.decisao === "aprovo" ? el("div", { class: "aprovado-nota" }, t.fabrica ? "Aprovado: conta para a resposta desta petição." : t.so_dela ? "Aprovado: o texto que o senhor escreveu só para esta petição. Não vira modelo para as outras." : "Aprovado: vira modelo deste trecho para as próximas petições do mesmo tipo.") : null,
     aberto ? el("div", { class: "reprovar" },
       el("div", { style: "font-size: 13px; color: #4A4943" }, soMotivo ? "Escreva o motivo." : "Preencha um dos campos ou os dois."),
       el("div", { class: "campo" },
         el("label", { for: idM }, "1. Motivo do erro"),
-        (() => { const a = el("textarea", { id: idM, rows: "3", placeholder: "O que está errado e por quê, em linguagem comum", oninput: mudar("motivo"), onchange: sair }); a.value = rascunho.motivo; return a; })()),
+        (() => { const a = el("textarea", { id: idM, rows: "3", placeholder: soMotivo ? "O que está errado" : "Qual regra foi violada? Ela será levada às outras petições", oninput: mudar("motivo"), onchange: sair }); a.value = rascunho.motivo; return a; })()),
       soMotivo ? null : el("div", { class: "campo" },
         el("label", { for: idV }, "2. Versão correta"),
-        (() => { const a = el("textarea", { id: idV, rows: "3", class: "serif", placeholder: "O trecho como deve ficar, escrito por inteiro", oninput: mudar("versao"), onchange: sair }); a.value = rascunho.versao; requestAnimationFrame(() => crescer(a)); return a; })(),
+        (() => { const a = el("textarea", { id: idV, rows: "3", class: "serif", placeholder: "O texto certo desta petição, escrito por inteiro", oninput: mudar("versao"), onchange: sair }); a.value = rascunho.versao; requestAnimationFrame(() => crescer(a)); return a; })(),
         falta ? el("div", { class: "alerta" }, "A versão correta não traz o subtítulo do trecho, “" + falta.replace(/^#+\s*/, "") + "”. ",
           el("button", { type: "button", class: "ligacao", onmousedown: (ev) => ev.preventDefault(), onclick: () => manterSubtitulo(t, rodada, id, falta) }, "Manter o subtítulo")) : null),
+      t.avisos && t.avisos.length && !estado.sujos[k] ? quadroDeAvisos(t.avisos) : null,
       el("div", { class: "efeito" }, el("strong", null, "O que o agente vai fazer:"), "\n", el("span", { class: "efeito-texto" }, efeito(rascunho.motivo.trim(), rascunho.versao.trim(), t))),
       el("div", { class: "salvar" },
-        el("button", { type: "button", disabled: !podeSalvar, onmousedown: (ev) => ev.preventDefault(), onclick: gravar }, "Salvar correção"),
+        el("button", { type: "button", class: "todas", disabled: !podeSalvar, onmousedown: (ev) => ev.preventDefault(), onclick: aoSalvar }, "Salvar correção"),
+        soMotivo ? null : el("button", { type: "button", class: "so-esta", disabled: !podeSoEsta(rascunho), onmousedown: (ev) => ev.preventDefault(), onclick: () => salvar(t, rodada, id, "reprovo", { so_esta: true }) }, "Corrigir só esta petição"),
         el("span", { class: "estado-salvo" + (estado.sujos[k] ? " sujo" : "") }, avisoSalvo())),
-      el("div", { class: "situacao" }, "Salva ao clicar em Salvar correção ou ao sair do campo.")) : null,
+      el("div", { class: "situacao" }, "Salva ao clicar num dos botões ou ao sair do campo.")) : null,
     msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : "") }, msg.texto) : null);
 }
 
@@ -700,11 +741,13 @@ function desenharPeticao() {
   const visiveis = p.trechos.filter(passa);
   document.getElementById("sub-peticao").textContent = p.materia + " · " + visiveis.length + " de " + p.trechos.length + " trechos";
   const opcoes = [["todos", "Todos"], ["revisar", "A revisar"], ["aprovados", "Aprovados"], ["reprovados", "Reprovados"], ["atualizados", "Atualizados pelo agente"], ["sugestoes", "Sugestões de elemento (" + estado.pendentesSug + ")"], ["variantes", "Variantes a validar (" + estado.pendentesVar + ")"],
-    ["banco", "Banco inteiro"], ["duvidas", "Casos difíceis (" + estado.duvidas.length + ")"]];  // brief 054
+    ["banco", "Banco inteiro"], ["duvidas", "Casos difíceis (" + estado.duvidas.length + ")"],  // brief 054
+    ["guardrails", "Guardrails (" + estado.guardrails.esperam + ")"]];  // brief 059
   document.getElementById("filtro").replaceChildren(...opcoes.map(([v, nome]) =>
     el("button", { type: "button", class: estado.filtro === v ? "ativo" : "", "aria-pressed": estado.filtro === v ? "true" : "false", onclick: () => abrirFiltro(v) }, nome)));
   if (estado.filtro === "banco") { desenharBanco(); return; }  // brief 054
   if (estado.filtro === "duvidas") { desenharDuvidas(); return; }  // brief 054
+  if (estado.filtro === "guardrails") { desenharGuardrails(); return; }  // brief 059
   if (estado.filtro === "variantes") {  // brief 038: as propostas de variantes novas
     document.getElementById("sub-peticao").textContent = estado.pendentesVar + " proposta(s) de variantes a validar";
     document.getElementById("trechos").replaceChildren(...(estado.propostas.length ? estado.propostas.map(cartaoVariantes) : [el("div", { class: "vazio" }, "Nenhum pedido de variantes ainda. Use “Este elemento tem tipos diferentes” no cartão do trecho.")]));
@@ -756,15 +799,11 @@ function desenharParecidos() {
   caixa.replaceChildren(...semVazios(filhos));  // brief 057: null viraria a palavra "null"
 }
 
+// Brief 059: as regras têm aba própria; aqui fica só o caminho até ela.
 function desenharCorrecoes() {
-  const caixa = document.getElementById("correcoes");
-  const filhos = [el("div", { class: "titulo-caixa" }, "Correções já criadas")];
-  if (!estado.correcoes.length) {
-    filhos.push(el("div", { class: "pequeno", style: "font-size: 13px; line-height: 1.45" }, "Nenhuma ainda. O motivo do erro vira regra fixa; a versão correta vira exemplo. Nos dois casos, a correção vai às petições parecidas: a API acha e confere, a LLM local escreve."));
-  } else {
-    filhos.push(...estado.correcoes.map((c) => el("div", { class: "item" }, el("strong", null, c.id), " · " + c.tipo + ", alcance " + c.alcance + " (" + c.caso + ", " + c.codigo + ")", el("br"), c.texto)));
-  }
-  caixa.replaceChildren(...filhos);
+  const { total, esperam } = estado.guardrails;
+  document.getElementById("correcoes").replaceChildren(el("button", { type: "button", class: "ligacao", onclick: () => abrirFiltro("guardrails") },
+    total ? "Guardrails: " + (esperam ? esperam + " de " + total + (esperam === 1 ? " espera" : " esperam") + " a sua aprovação" : total + ", nenhum espera aprovação") : "Guardrails: nenhum ainda"));
 }
 
 function fraseDaCobertura(faltam, rodada) {
@@ -927,6 +966,10 @@ async function abrirFiltro(v) {
     try { estado.banco = await pegar("/api/propagacao"); }
     catch (falha) { document.getElementById("trechos").replaceChildren(el("div", { class: "alerta" }, falha.message)); return; }
   }
+  if (v === "guardrails") {  // brief 059
+    try { await carregarGuardrails(); }
+    catch (falha) { document.getElementById("trechos").replaceChildren(el("div", { class: "alerta" }, falha.message)); return; }
+  }
   desenhar();
 }
 
@@ -1008,6 +1051,103 @@ async function voltar(rota, alvo) {
 
 function avisarFalha(titulo, falha) {
   janela(el("h2", null, titulo), el("div", { class: "alerta" }, falha.message), el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar")));
+}
+
+// --- guardrails (brief 059) -------------------------------------------------------------
+
+async function carregarGuardrails() {
+  const r = await pegar("/api/guardrails");
+  estado.regras = r.cartoes;
+  estado.guardrails = { total: r.cartoes.length, esperam: r.esperam };
+}
+const SITUACAO_DO_GUARDRAIL = { a_aprovar: ["Espera a sua aprovação", ""], aprovado: ["Aprovado", "aprovado"], desligado: ["Desligado", "reprovado"] };
+const ACOES_DO_GUARDRAIL = { a_aprovar: ["aprovar", "corrigir", "desligar"], aprovado: ["corrigir", "desligar"], desligado: ["ligar"] };
+
+function desenharGuardrails() {
+  document.getElementById("sub-peticao").textContent = "As regras que vão valer para as próximas petições. Só valem depois que o senhor aprovar.";
+  if (!estado.regras) { abrirFiltro("guardrails"); return; }
+  document.getElementById("trechos").replaceChildren(
+    el("section", { class: "cartao" },
+      el("div", null, "A IA pode ler os problemas confirmados nos lotes e propor regras para os erros que se repetem. O custo aparece antes, e nada vale sem a sua aprovação. As petições que já existem não mudam."),
+      el("div", { class: "botoes" }, el("button", { type: "button", class: "bt a", onclick: aoProcurar }, "Procurar erros repetidos nos lotes"))),
+    ...(estado.regras.length ? estado.regras.map(cartaoDoGuardrail) : [el("div", { class: "vazio" }, "Nenhum guardrail ainda.")]));
+}
+
+function cartaoDoGuardrail(g) {
+  const k = "guard|" + g.id;
+  const guardado = lerGuardados(armario)[k];
+  if (estado.textos[k] === undefined && guardado) estado.textos[k] = guardado.versao;
+  const editando = estado.textos[k] !== undefined;
+  const acoes = ACOES_DO_GUARDRAIL[g.situacao];
+  const [rotulo, classe] = SITUACAO_DO_GUARDRAIL[g.situacao];
+  const msg = estado.mensagens[k];
+  const fechar = () => { delete estado.textos[k]; guardarRascunho(armario, k, null); };
+  const decidir = async (acao, texto) => {
+    try {
+      const r = await enviar("/api/guardrail", { id: g.id, acao, texto: texto || "" });
+      if (texto) fechar();
+      estado.mensagens[k] = { erro: false, texto: [r.frase, ...r.avisos].join("\n") };
+      await carregarGuardrails();
+    } catch (falha) { estado.mensagens[k] = { erro: true, texto: falha.message }; }
+    desenhar();
+  };
+  const campo = editando ? el("textarea", { id: "campo-" + g.id, class: "serif", rows: "6", oninput: (ev) => { estado.textos[k] = ev.target.value; guardarRascunho(armario, k, { motivo: "", versao: ev.target.value }); crescer(ev.target); } }) : null;
+  if (campo) { campo.value = estado.textos[k]; requestAnimationFrame(() => crescer(campo)); }
+  const p = estado.origens[k];
+  return el("section", { class: "cartao" + (classe ? " " + classe : "") },
+    el("span", { class: "rotulo-estado" + (classe ? " " + classe : "") }, rotulo),
+    el("div", { class: "topo" },
+      el("div", { class: "quem" }, el("span", { class: "pequeno" }, "Guardrail " + g.id), el("span", { class: "elemento" }, "Vale " + g.onde_vale)),
+      el("div", { class: "botoes" },
+        acoes.includes("desligar") ? el("button", { type: "button", class: "desfazer", onclick: () => decidir("desligar") }, "Desligar") : null,
+        acoes.includes("corrigir") && !editando ? el("button", { type: "button", class: "desfazer", onclick: () => { estado.textos[k] = g.texto; desenhar(); } }, "Corrigir o texto") : null,
+        acoes.includes("aprovar") && !editando ? el("button", { type: "button", class: "bt a", onclick: () => decidir("aprovar") }, "Aprovar") : null,
+        acoes.includes("ligar") ? el("button", { type: "button", class: "bt a", onclick: () => decidir("ligar") }, "Ligar de novo") : null)),
+    el("p", { class: "texto" }, g.texto),
+    editando ? el("div", { class: "campo" }, el("label", { for: "campo-" + g.id, style: "color: #4A4943" }, "O texto certo da regra. Salvar já aprova."), campo,
+      el("div", { class: "botoes" },
+        el("button", { type: "button", class: "desfazer", onclick: () => { fechar(); desenhar(); } }, "Cancelar"),
+        el("button", { type: "button", class: "bt a", onclick: () => decidir("corrigir", estado.textos[k]) }, "Salvar e aprovar"))) : null,
+    msg ? el("div", { class: "situacao" + (msg.erro ? " erro" : ""), style: "white-space: pre-line" }, msg.texto) : null,
+    g.sugerido && g.sugerido !== g.texto ? el("div", { class: "troca" }, el("div", { class: "selo" }, "Texto sugerido"), el("div", { class: "depois" }, g.sugerido),
+      el("button", { type: "button", class: "desfazer", onclick: () => decidir("corrigir", g.sugerido) }, "Usar este texto")) : null,
+    el("div", null, el("strong", null, "Como é usado: "), g.uso),
+    el("div", null, el("strong", null, "De onde veio: "), g.de_onde),
+    g.motivo ? el("div", null, el("strong", null, "O motivo que o senhor escreveu: "), g.motivo) : null,
+    g.original && g.original !== g.texto ? el("div", { class: "pequeno" }, "O que a IA tinha escrito: " + g.original) : null,
+    g.problemas.length ? el("div", null,
+      el("button", { type: "button", class: "ligacao", "aria-expanded": p ? "true" : "false", onclick: () => { estado.origens[k] = !p; desenhar(); } }, (p ? "Fechar" : "Ver") + " os " + g.problemas.length + " problemas de origem"),
+      ...(p ? g.problemas.map((x) => el("div", { class: "item" }, el("strong", null, x.peticao), x.trecho ? " · “" + x.trecho + "”" : "", el("br"), x.problema)) : [])) : null,
+    g.normas.length ? el("div", null, el("strong", null, "Normas citadas"),
+      ...g.normas.map((n) => el("div", { class: "item" },
+        el("div", null, el("strong", null, n.norma), n.diz ? ": " + n.diz : "", " ", /^https?:/.test(n.fonte) ? el("a", { href: n.fonte, target: "_blank", rel: "noopener" }, "Ver no site oficial") : null),
+        n.aviso ? el("div", { class: "amarelo" }, n.aviso) : null))) : null);
+}
+
+async function aoProcurar() {
+  let e;
+  try { e = await enviar("/api/guardrails/estimar", {}); }
+  catch (falha) { avisarFalha("Não dá para procurar", falha); return; }
+  if (e.ja_lido) {
+    janela(el("h2", null, "Estes problemas já foram lidos"), el("div", null, "O arquivo é o mesmo da última vez, e as propostas já estão na aba. Nada é pago de novo."),
+      el("div", { class: "acoes" }, el("button", { type: "button", onclick: fecharJanela }, "Fechar")));
+    return;
+  }
+  janela(el("h2", null, "Procurar erros repetidos nos lotes?"),
+    el("ul", null,
+      el("li", null, e.problemas + " problemas confirmados, de " + e.peticoes + " petições, vão à API num pedido só"),
+      el("li", null, "Custo provável: US$ " + e.provavel.toFixed(2)),
+      el("li", null, "Custo máximo: US$ " + e.maximo.toFixed(2))),
+    el("div", { class: "pequeno" }, "As regras propostas esperam a sua aprovação. Nenhuma petição que já existe muda."),
+    el("div", { class: "acoes" },
+      el("button", { type: "button", onclick: fecharJanela }, "Cancelar"),
+      el("button", { type: "button", class: "principal", onclick: () => confirmarProcura(e.codigo) }, "Confirmar e procurar")));
+}
+async function confirmarProcura(codigo) {
+  try { await enviar("/api/guardrails/procurar", { codigo: codigo }); }
+  catch (falha) { avisarFalha("Não deu para começar", falha); return; }
+  estado.procurando = true;
+  acompanhar();
 }
 
 function desenharDuvidas() {
@@ -1214,7 +1354,7 @@ async function aoAplicar() {
     retomar ? el("div", null, "A última aplicação parou antes do fim. O que já foi feito não é pedido de novo.") : null,
     el("ul", null,
       el("li", null, e.decisoes + " decisão(ões) nova(s)"),
-      el("li", null, e.versoes + " versão(ões) correta(s) a aplicar"),
+      el("li", null, e.versoes + " versão(ões) correta(s) a aplicar" + (e.so_nesta ? "; " + e.so_nesta + " só na própria petição, sem IA" : "")),
       el("li", null, soma("ler") + " texto(s) das outras petições para a API ler"),
       e.dolares && e.provavel_dolares !== null ? el("li", null, "Custo provável: US$ " + e.provavel_dolares.toFixed(2)) : null,
       e.dolares ? el("li", null, "Custo máximo: US$ " + e.dolares.toFixed(2) + ", da leitura e da conferência") : el("li", null, "Custo: nenhum")),
@@ -1256,12 +1396,16 @@ async function acompanhar() {
   document.getElementById("aplicar").disabled = false;
   const r = a.resultado;
   const daRevisao = r && r.aprovados !== undefined;
-  janela(el("h2", null, a.erro ? "A aplicação parou" : daRevisao ? "Revisão aplicada" : "Pronto"),
+  const daProcura = estado.procurando;  // brief 059
+  estado.procurando = false;
+  janela(el("h2", null, a.erro ? (daProcura ? "A procura parou" : "A aplicação parou") : daRevisao ? "Revisão aplicada" : "Pronto"),
     a.erro ? el("div", { class: "alerta" }, a.erro) : null,
     a.alerta ? el("div", { class: "destaque" }, a.alerta) : null,
     r && r.voltaram !== undefined ? el("div", null, r.voltaram + " petição(ões) mudada(s).") : null,
     r && r.ficaram && r.ficaram.length ? el("div", { class: "alerta" }, "Ficaram como estão:\n" + r.ficaram.map((x) => "• " + x[0] + ": " + x[1]).join("\n")) : null,
     r && r.enviados ? el("div", null, "A API mudou " + r.mudados + " trecho(s) e deixou " + r.mantidos + " como estava(m). Continuam casos difíceis: " + r.dificeis + ".") : null,
+    r && r.propostas !== undefined ? el("div", null, r.propostas ? r.propostas + (r.propostas === 1 ? " regra proposta espera" : " regras propostas esperam") + " a sua aprovação, na aba Guardrails." : "Nenhuma regra proposta passou na conferência do programa.") : null,
+    r && r.descartadas ? el("div", { class: "pequeno" }, "Descartadas pelo programa: " + r.descartadas + ". O porquê de cada uma está em saida/correcoes/propostas_de_guardrail.jsonl.") : null,
     r && r.levado ? el("div", null, "O que já foi decidido está no banco inteiro.") : null,
     daRevisao ? el("ul", null,
       el("li", null, r.aprovados + " trecho(s) aprovado(s)" + (/^[er]/.test(estado.rodada || "") ? "" : " viram modelo")),
@@ -1284,7 +1428,8 @@ async function acompanhar() {
     a.linhas.length ? el("div", { class: "linhas" }, a.linhas.join("\n")) : null,
     el("div", { class: "acoes" },
       a.continuar ? el("button", { type: "button", onclick: () => aoContinuar(a.continuar) }, "Continuar") : null,
-      el("button", { type: "button", onclick: () => { fecharJanela(); estado.banco = null; abrirFiltro("banco"); } }, "Ver no banco inteiro"),
+      daProcura ? el("button", { type: "button", onclick: () => { fecharJanela(); abrirFiltro("guardrails"); } }, "Ver os guardrails")
+        : el("button", { type: "button", onclick: () => { fecharJanela(); estado.banco = null; abrirFiltro("banco"); } }, "Ver no banco inteiro"),
       el("button", { type: "button", class: "principal", onclick: fecharJanela }, "Fechar")));
   // Brief 041: o que está como não salvo fica no campo.
   for (const k of Object.keys(estado.abertos)) if (!estado.sujos[k]) delete estado.abertos[k];

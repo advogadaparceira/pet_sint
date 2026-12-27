@@ -548,8 +548,9 @@ def test_repor_o_subtitulo_nao_chama_ia_e_nao_propaga(
     assert (len(amb.api.enviados), len(amb.local.enviados)) == antes
     assert FATOS in texto_atual(amb, "b01_B03") and PARECIDO in texto_atual(amb, _id(1))
     # A mesma correção, agora com o subtítulo, é o modelo.
-    causa = next(c for c in propagacao.causas(amb.servicos) if c.id == causas[-1])
-    assert causa.versao_texto == f"{SUB}\n\n{CERTO}"
+    # Brief 059: sem o motivo, ela ficou só na petição e não é modelo.
+    lidas = [c.versao_texto for c in propagacao.causas(amb.servicos) if c.id != "F0001"]
+    assert lidas == ([f"{SUB}\n\n{CERTO}"] if motivo else [])
 
 
 @pytest.mark.parametrize(

@@ -26,6 +26,7 @@ from fabrica import (
     estado,
     estruturas,
     fichas,
+    guardrails,
     publicacao,
     redacao,
     relatorios,
@@ -214,7 +215,14 @@ def comando_ensaio(argumentos: Sequence[str], servicos: Servicos, ler_linha: Ler
         print(f"ensaio não abriu: {erro}", file=sys.stderr)
         return 1
     print(f"ensaio {rodada}: {len(pecas)} pedido(s) de ficha gravado(s): {', '.join(pecas)}")
+    _avisar_dos_guardrails(servicos)
     return 0
+
+
+def _avisar_dos_guardrails(servicos: Servicos) -> None:
+    """Brief 059: quantos ainda não valem. Não bloqueia."""
+    if aviso := guardrails.aviso_de_espera(servicos.arquivos):
+        print(f"aviso: {aviso}")
 
 
 def _fechar_ensaio(argumentos: Sequence[str], servicos: Servicos) -> int:
@@ -264,6 +272,7 @@ def comando_fichas(argumentos: Sequence[str], servicos: Servicos, ler_linha: Ler
         print(f"fichas recusado: {erro}", file=sys.stderr)
         return 1
     print(f"rodada {rodada}: {len(pecas)} pedido(s) de ficha gravado(s).")
+    _avisar_dos_guardrails(servicos)
     return 0
 
 

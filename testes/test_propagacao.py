@@ -162,7 +162,7 @@ def test_texto_igual_que_depende_do_caso_so_muda_depois_de_lido(
     lotes.por("L01_01", ("C11", FATOS))
     lotes.por("L01_02", ("C11", FATOS), tipo="Reclamação Trabalhista", rito="Ordinário")
     _classificar(amb, depende_do_caso=True, busca_completa=True)
-    _reprovar(amb, "", CERTO)
+    _reprovar(amb, "A inscrição foi indevida.", CERTO)
     amb.api.triagens.append(triagem("mantem"))
     assert _aplicar_e_mandar(amb) == 0
     [pedido] = _enviados(amb, "triagem")  # o texto igual vai uma vez só
@@ -536,7 +536,7 @@ def test_original_mudado_aparece_no_resultado(amb: Ambiente, lotes: Lotes) -> No
     amb.rodar(["B01"])
     mudada = lotes.por("L01_01", ("C11", FATOS))
     _classificar(amb, depende_do_caso=False)
-    _reprovar(amb, "", CERTO)
+    _reprovar(amb, "A inscrição foi indevida.", CERTO)
     assert _aplicar(amb) == 0
     mudada.write_text(mudada.read_text("utf-8") + "\nLinha.\n", "utf-8")
     lotes.por("L01_02", ("C11", FATOS))

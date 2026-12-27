@@ -298,7 +298,7 @@ def test_exemplos_fora_da_formula_saem_do_banco(amb: Ambiente) -> None:
 def test_versao_correta_pendente_fora_da_formula_nao_vira_modelo(amb: Ambiente) -> None:
     """A versão correta que o comando trocou não é mais levada às outras petições."""
     amb.rodar(["B01", "B03"])
-    _decidir(amb, "B01", {1: ("reprovo", "", VARA)})
+    _decidir(amb, "B01", {1: ("reprovo", "É outro juízo.", VARA)})
     with pytest.MonkeyPatch.context() as m:
         m.setattr(propagacao, "propagar", lambda *a, **k: 1 / 0)
         with pytest.raises(ZeroDivisionError):

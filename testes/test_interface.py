@@ -197,7 +197,10 @@ def test_rotas_leitura(amb: Ambiente, pagina: Pagina) -> None:
     assert rodadas["inicial"] == RODADA
     peticoes = pagina.get(f"/api/peticoes?rodada={RODADA}")
     assert [p["id"] for p in peticoes["peticoes"]] == ["B01", "B03"]
-    assert peticoes["peticoes"][0]["total"] == 9 and peticoes["correcoes"] == []
+    assert peticoes["peticoes"][0]["total"] == 9 and peticoes["guardrails"] == {
+        "total": 0,
+        "esperam": 0,
+    }
     peticao = pagina.get(f"/api/peticao?rodada={RODADA}&id=B01")
     assert len(peticao["trechos"]) == 9
     quarto = peticao["trechos"][3]
@@ -337,11 +340,11 @@ def test_estimar_antes_de_aplicar(amb: Ambiente, pagina: Pagina) -> None:
 def test_pagina_tem_salvar_correcao_e_aviso_de_saida(pagina: Pagina) -> None:
     html = pagina.get("/")
     # 1 e 2: botão depois do aviso do agente, ativo só com texto; avisos de salvo e não salvo.
-    assert html.index("O que o agente vai fazer:") < html.index("Salvar correção")
+    assert html.index("O que o agente vai fazer:") < html.index('onclick: aoSalvar }, "Salvar')
     assert "disabled: !podeSalvar" in html
-    assert "Correção salva às " in html and "Alterações não salvas" in html
+    assert '"Correção salva"' in html and "Alterações não salvas" in html
     # 3: salvar ao sair do campo continua, com o texto novo no pé do cartão.
-    assert "Salva ao clicar em Salvar correção ou ao sair do campo." in html
+    assert "Salva ao clicar num dos botões ou ao sair do campo." in html
     assert "a reprovação é salva ao sair do campo" not in html
     assert "onchange: sair" in html
     # 4: o navegador avisa antes de fechar ou recarregar com alteração não salva.
@@ -356,7 +359,7 @@ def test_campo_do_motivo_quebra_linha_sem_rolagem_lateral(pagina: Pagina) -> Non
     assert "overflow-x: hidden" in regra and "overflow-wrap: anywhere" in regra
     assert "white-space: pre-wrap" in regra
     # Os dois campos com a mesma altura inicial: o texto de exemplo cabe sem rolagem.
-    assert 'rows: "3", placeholder: "O que está errado' in html
+    assert re.search(r'rows: "3", placeholder: soMotivo \? "[^"]+" : "Qual regra foi violada', html)
 
 
 # Correções depois da primeira abertura, segunda leva (responsável, 2026-12-03) ---
@@ -537,7 +540,7 @@ def test_com_a_aplicacao_em_andamento_nada_grava(
     try:
         assert comecou.wait(10)
         gravam = set(servidor.ROTAS_POST) - set(servidor.SEM_TRAVA)
-        assert len(gravam) == 14
+        assert len(gravam) == 16
         for rota in sorted(gravam):
             status, resposta = pagina.post(rota, _decisao(decisao="aprovo"))
             assert status == 400 and "sendo aplicada" in resposta["erro"], rota
@@ -943,6 +946,7 @@ def test_a_estrutura_da_pagina_e_a_mesma(pagina: Pagina) -> None:
         ("variantes", "Variantes a validar "),
         ("banco", "Banco inteiro"),  # brief 054
         ("duvidas", "Casos difíceis "),  # briefs 054 e 057
+        ("guardrails", "Guardrails "),  # brief 059
     ]
     corpo = html.split("<body>", 1)[1].split("<script", 1)[0]
     assert re.findall(r'id="([^"]+)"', corpo) == IDS_DA_PAGINA

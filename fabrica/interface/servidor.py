@@ -26,7 +26,7 @@ import secrets
 import threading
 import webbrowser
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,7 @@ from fabrica import (
     acervo,
     atualizacao,
     elementos,
+    guardrails,
     pendencia,
     propagacao,
     revisao_fabrica,
@@ -56,6 +57,7 @@ PAGINA = Path(__file__).resolve().parent / "revisao.html"
 PASTAS_DE_ESCRITA = (revisao_trechos.PASTA_APROVACAO, "saida")
 LEVAR = "levar"  # brief 054
 CASOS = "casos"  # brief 057
+PROCURA = "guardrails"  # brief 059
 _FORMULARIO = re.compile(r"^(B\d{2}(?:-[CDEGHIJK]\d{2}-[a-z0-9]+)?)_revisao\.md$")  # 038
 
 
@@ -135,6 +137,7 @@ class _Trecho:
     motivo: str
     versao: str
     erro: str  # brief 041: o erro de preenchimento do bloco
+    so_esta: bool  # brief 059: a correção não vai às outras petições
 
 
 def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
@@ -164,6 +167,7 @@ def _trechos_do_formulario(caminho: Path) -> list[_Trecho]:
                 motivo=d.motivo if d else "",
                 versao=d.versao if d else "",
                 erro=d.erro if d else "",
+                so_esta=d.so_esta if d else False,
             )
         )
 
@@ -287,22 +291,6 @@ def _api_rodadas(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
     return {"rodadas": lista, "inicial": inicial, "ensaios_antigos": antigos}
 
 
-def _correcoes(estado: _Estado) -> list[dict[str, Any]]:
-    return [
-        {
-            "id": c.id,
-            "tipo": revisao_trechos.NOMES_DOS_TIPOS[c.classificada.tipo],
-            "alcance": c.classificada.alcance,
-            "texto": c.classificada.texto,
-            "motivo": c.motivo,
-            "caso": c.caso,
-            "rodada": c.rodada,
-            "codigo": c.codigo,
-        }
-        for c in revisao_trechos.ler_correcoes(estado.servicos.arquivos)
-    ]
-
-
 def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     rodada = _validar_rodada(q.get("rodada", ""))
     pendentes: dict[tuple[str, str], int] = {}
@@ -331,7 +319,11 @@ def _api_peticoes(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     return {
         "rodada": rodada,
         "peticoes": lista,
-        "correcoes": _correcoes(estado),
+        # Brief 059: as regras têm aba própria; a lista só leva a ela.
+        "guardrails": {
+            "total": len(guardrails.todos(estado.servicos.arquivos)),
+            "esperam": guardrails.esperam(estado.servicos.arquivos),
+        },
         "interrompida": aberta is not None and not estado.rodando,  # brief 057
     }
 
@@ -357,11 +349,18 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
     correcoes = {c.id: c for c in revisao_trechos.ler_correcoes(arquivos)}
     pendentes = {a.trecho: a for a in _pendentes(estado) if (a.rodada, a.caso) == (rodada, caso)}
     banco = elementos.Banco(arquivos)
+    decisoes = banco.ultimas_decisoes()  # brief 059
     todas = variantes.todas(arquivos)  # brief 038
     nenhuma = banco.nenhuma_variante()  # brief 043
     situacoes = pendencia.situacoes(arquivos)  # brief 044
     trechos = []
+    da_peticao: set[tuple[str, str]] | None = None  # brief 059: lidos só se preciso
     for t in _trechos_do_formulario(caminho):
+        avisos: list[str] = []
+        if t.decisao == "reprovo" and t.versao and ficha is not None:
+            if da_peticao is None:
+                da_peticao = revisao_trechos.dados_da_peticao(arquivos, rodada, caso)
+            avisos = revisao_trechos.dados_de_outra_peticao(t.versao, da_peticao)
         o = origens.get(t.trecho)
         troca = None
         if o is not None:
@@ -401,6 +400,12 @@ def _api_peticao(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                 "decisao": t.decisao,
                 "motivo": t.motivo,
                 "versao": t.versao,
+                "so_esta": t.so_esta,  # brief 059
+                "avisos": avisos,  # brief 059
+                # A correção que ficou só nesta petição não vira modelo.
+                "so_dela": (
+                    (d := decisoes.get((t.trecho, rodada, caso))) is not None and d.so_esta_peticao
+                ),
                 "erro": t.erro,
                 "atualizado": revisao_trechos.ATUALIZADO in t.titulo,
                 "troca": troca,
@@ -451,6 +456,7 @@ def _api_parecidos(estado: _Estado, q: dict[str, str]) -> dict[str, Any]:
                             "decisao": t.decisao,
                             "motivo": t.motivo,
                             "versao": t.versao,
+                            "so_esta": t.so_esta,  # brief 059
                             "erro": t.erro,
                             "igual": t.trecho == trecho,
                             "pendente": situacoes[(rodada, caso, t.numero)].pendente,
@@ -647,6 +653,8 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     caminho = raiz / revisao_trechos.PASTA_APROVACAO / rodada / f"{caso}_revisao.md"
     if not dentro_das_pastas(raiz, caminho):
         raise ErroPedido("caminho fora de peticoes_para_aprovar/ e de saida/: recusado")
+    if not corpo.get("confirmado") and (repetido := _ja_corrigido(estado, rodada, caso, corpo)):
+        return {"salvo": False, "repetido": repetido, "avisos": []}
     try:
         decisao, motivo, versao = revisao_trechos.salvar_decisao(
             estado.servicos.arquivos,
@@ -657,6 +665,7 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
             _texto(corpo, "motivo"),
             _texto(corpo, "versao"),
             _lido(corpo),
+            _marca(corpo),
         )
     except revisao_trechos.TrechoMudou as erro:
         raise ErroTrechoMudou(str(erro)) from None
@@ -670,7 +679,40 @@ def _post_decisao(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
         "salvo": True,
         "lido": {"decisao": decisao, "motivo": motivo, "versao": versao},
         "normas_novas": propagacao.normas_novas(escrito, estado.servicos),
+        "repetido": "",
+        "avisos": _de_outra_peticao(estado, rodada, caso, escrito),
     }
+
+
+def _marca(corpo: dict[str, Any]) -> bool | None:
+    """Brief 059: "Corrigir só esta petição" põe a marca, "Salvar correção" a tira, e sair do
+    campo, sem dizer nada, a deixa como está."""
+    marca = corpo.get("so_esta")
+    if marca is not None and not isinstance(marca, bool):
+        raise ErroPedido("so_esta: verdadeiro ou falso")
+    return marca
+
+
+def _ja_corrigido(estado: _Estado, rodada: str, caso: str, corpo: dict[str, Any]) -> str:
+    """Brief 059, seção 6: o aviso que segura a gravação até o segundo clique."""
+    if _texto(corpo, "decisao") != "reprovo" or caso not in dict(_formularios(estado, rodada)):
+        return ""
+    ja = revisao_trechos.ja_corrigido(
+        estado.servicos.arquivos,
+        rodada,
+        caso,
+        _texto(corpo, "trecho"),
+        _texto(corpo, "motivo"),
+        _texto(corpo, "versao"),
+    )
+    return revisao_trechos.JA_CORRIGIDO if ja else ""
+
+
+def _de_outra_peticao(estado: _Estado, rodada: str, caso: str, versao: str) -> list[str]:
+    if not versao or _ficha(estado, rodada, caso) is None:
+        return []
+    da_peticao = revisao_trechos.dados_da_peticao(estado.servicos.arquivos, rodada, caso)
+    return revisao_trechos.dados_de_outra_peticao(versao, da_peticao)
 
 
 def _das_novidades(estado: _Estado, rodada: str) -> tuple[revisao_trechos.Estimativa, str]:
@@ -706,6 +748,7 @@ def _guardar_estimativa(
         "decisoes": e.decisoes,
         "classificacoes": e.classificacoes,
         "versoes": e.versoes,
+        "so_nesta": e.so_nesta,  # brief 059
         "trechos": e.trechos,
         "chamadas": e.chamadas,  # brief 043
         "dolares": propagacao.em_dolares(e.custo_milionesimos),
@@ -865,7 +908,8 @@ def _em_segundo_plano(
         except revisao_trechos.Parada as parada:
             erro = _da_parada(estado, parada)
             continuar = rodada if parada.frase else ""
-        except revisao_trechos.ErroRevisao as falha:  # a frase é para o responsável
+        except (revisao_trechos.ErroRevisao, guardrails.ErroGuardrails) as falha:
+            # a frase é para o responsável
             erro = str(falha)
         except Exception as falha:  # a página mostra a falha em vez de travar
             erro = f"{type(falha).__name__}: {falha}"
@@ -1138,6 +1182,73 @@ def _post_duvida(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Guardrails (brief 059)
+# ---------------------------------------------------------------------------
+
+
+def _api_guardrails(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
+    lista = [asdict(c) for c in guardrails.cartoes(estado.servicos)]
+    return {
+        "cartoes": [{**c, "problemas": [p.model_dump() for p in c["problemas"]]} for c in lista],
+        "esperam": guardrails.esperam(estado.servicos.arquivos),
+    }
+
+
+def _post_guardrail(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    """Aprovar, corrigir o texto, desligar e ligar de novo: só grava a decisão."""
+    acao = _texto(corpo, "acao")
+    try:
+        normas = guardrails.decidir(
+            _texto(corpo, "id"), acao, _texto(corpo, "texto"), estado.servicos
+        )
+    except guardrails.ErroGuardrails as erro:
+        raise ErroPedido(str(erro)) from None
+    return {
+        "frase": guardrails.NAO_VALE if acao == "desligar" else guardrails.VALE,
+        "avisos": normas,
+        "esperam": guardrails.esperam(estado.servicos.arquivos),
+    }
+
+
+def _post_estimar_guardrails(estado: _Estado, _: dict[str, Any]) -> dict[str, Any]:
+    """O custo de "Procurar erros repetidos nos lotes", antes de gastar."""
+    try:
+        e = guardrails.estimar(estado.servicos)
+    except guardrails.ErroGuardrails as erro:
+        raise ErroPedido(str(erro)) from None
+    codigo = secrets.token_hex(8)
+    with estado.trava:
+        estado.estimada = _Estimada(codigo, PROCURA, e.impressao)
+    return {
+        "codigo": codigo,
+        "problemas": e.problemas,
+        "peticoes": e.peticoes,
+        "provavel": propagacao.em_dolares(e.provavel),
+        "maximo": propagacao.em_dolares(e.maximo),
+        "ja_lido": e.ja_lido,
+    }
+
+
+def _post_procurar_guardrails(estado: _Estado, corpo: dict[str, Any]) -> dict[str, Any]:
+    estimada, codigo = estado.estimada, _texto(corpo, "codigo")
+    if estimada is None or (estimada.codigo, estimada.rodada) != (codigo, PROCURA):
+        raise ErroPedido("falta a confirmação: clique de novo em Procurar erros repetidos")
+    estado.estimada = None
+    try:
+        impressao, _ = guardrails.ler_problemas(estado.servicos)
+    except guardrails.ErroGuardrails as erro:
+        raise ErroPedido(str(erro)) from None
+    if impressao != estimada.assinatura:
+        raise ErroPedido("o arquivo de problemas mudou: clique de novo para ver o custo")
+
+    def procurar(anotar: Callable[[str], None]) -> dict[str, Any]:
+        lida = guardrails.procurar(estado.servicos, anotar)
+        return {"propostas": len(lida.propostas), "descartadas": len(lida.descartadas)}
+
+    return _em_segundo_plano(estado, procurar)
+
+
 ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {
     "/api/rodadas": _api_rodadas,
     "/api/peticoes": _api_peticoes,
@@ -1150,6 +1261,7 @@ ROTAS_GET: dict[str, Callable[[_Estado, dict[str, str]], dict[str, Any]]] = {
     "/api/propagacao/troca": _api_troca,  # brief 054
     "/api/duvidas": _api_duvidas,  # brief 054
     "/api/casos/custo": _api_custo_dos_casos,  # brief 058
+    "/api/guardrails": _api_guardrails,  # brief 059
 }
 ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/decisao": _post_decisao,
@@ -1170,11 +1282,21 @@ ROTAS_POST: dict[str, Callable[[_Estado, dict[str, Any]], dict[str, Any]]] = {
     "/api/casos/estimar": _post_estimar_casos,  # brief 057
     "/api/casos/mandar": _post_mandar_casos,  # brief 057
     "/api/subtitulo": _post_subtitulo,  # brief 058
+    "/api/guardrail": _post_guardrail,  # brief 059
+    "/api/guardrails/estimar": _post_estimar_guardrails,  # brief 059
+    "/api/guardrails/procurar": _post_procurar_guardrails,  # brief 059
 }
 
 
 # As que só leem; toda outra rota de ROTAS_POST grava e passa pela trava (brief 041).
-SO_LEITURA = frozenset({"/api/estimar", "/api/levar/estimar", "/api/casos/estimar"})
+SO_LEITURA = frozenset(
+    {
+        "/api/estimar",
+        "/api/levar/estimar",
+        "/api/casos/estimar",
+        "/api/guardrails/estimar",
+    }
+)
 SEM_TRAVA = SO_LEITURA | {"/api/parar"}  # brief 057: parar só serve com o trabalho em curso
 
 

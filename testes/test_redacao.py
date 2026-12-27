@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from fabrica import elementos, estado, estruturas, fichas, redacao, revisao_trechos
+from fabrica import elementos, estado, estruturas, fichas, guardrails, redacao, revisao_trechos
 from fabrica.comum.formatos import (
     Conferencia,
     Correcao,
+    DecisaoGuardrail,
     EventoExemplo,
     ExemploElemento,
     Ficha,
@@ -217,7 +218,10 @@ def test_frase_da_instrucao_nao_esta_no_codigo() -> None:
 QUANDO = datetime.datetime(2026, 12, 24, tzinfo=datetime.UTC)
 
 
-def corrigir(amb: Ambiente, id_: str, tipo: str, codigo: str = "C11", **campos: str) -> None:
+def corrigir(
+    amb: Ambiente, id_: str, tipo: str, codigo: str = "C11", aprovado: bool = True, **campos: str
+) -> None:
+    """Brief 059: por padrão, já aprovada pelo responsável; sem isso ela não vale."""
     classificada = {
         "tipo": tipo,
         "alcance": "elemento",
@@ -242,6 +246,20 @@ def corrigir(amb: Ambiente, id_: str, tipo: str, codigo: str = "C11", **campos: 
     amb.arquivos.acrescentar_linha(
         revisao_trechos.CORRECOES, Correcao.model_validate_json(json.dumps(dados))
     )
+    if aprovado:
+        aprovar(amb, id_, str(classificada["texto"]))
+
+
+def aprovar(amb: Any, id_: str, texto: str) -> None:
+    """Brief 059: o que o "Aprovar" da aba Guardrails grava."""
+    decisao = DecisaoGuardrail(
+        id=id_,
+        situacao="aprovado",
+        texto=texto,
+        texto_anterior=texto,
+        quando=amb.servicos.relogio(),
+    )
+    amb.arquivos.acrescentar_linha(guardrails.DECISOES, decisao)
 
 
 def exemplo(amb: Ambiente, id_: str, evento: str | None, tipo: str = INICIAL) -> None:

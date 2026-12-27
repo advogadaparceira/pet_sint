@@ -106,6 +106,11 @@ modelo = "opus"   # brief 058, seção 3: igual a confirmar_troca
 esforco = "medium"   # brief 058, seção 3
 teto_saida_tokens = 8000   # brief 058, seção 3
 
+[tarefas.propor_guardrails]
+modelo = "opus"   # brief 059, seção 3
+esforco = "medium"   # brief 059, seção 3
+teto_saida_tokens = 16000   # brief 059, seção 3
+
 [api]
 modo_chamada = "uma_a_uma"               # ARQUITETURA §2.1
 esperas_novas_tentativas_segundos = [30, 120, 480]   # §7.1: 30 s, 2 min, 8 min
@@ -225,6 +230,12 @@ teto_saida_local_tokens = 4096           # brief 057: a saída de cada pedido à
 trocas_por_conferencia = 10              # brief 058, seção 3: trocas por pedido de conferência
 fracao_maxima_recusada = 0.20            # brief 058, seção 4: acima disto, a LLM local não serve para a correção
 escritos_para_avisar = 10                # brief 058, seção 4: com menos trechos escritos, não há aviso
+
+[guardrails]                             # brief 059, seção 3: as regras tiradas dos lotes
+maximo_de_propostas = 15                 # brief 059, seção 3: propostas por leitura
+minimo_de_peticoes = 3                   # brief 059, seção 3: em quantas petições o erro se repete
+alarmes_falsos = ["L10_051_v2", "L10_054", "L10_055", "L06_049"]   # brief 059, seção 3: não vão ao pedido
+saida_provavel_tokens = 6000             # brief 059: a saída suposta no custo provável; o máximo usa o teto
 
 [base]                                   # brief 043, A23: números que estavam no código
 versoes = 2                              # brief 032, decisão 3: refeita uma vez

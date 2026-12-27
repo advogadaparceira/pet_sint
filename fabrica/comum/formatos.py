@@ -202,6 +202,7 @@ Tarefa = Literal[
     "triar_trechos",  # brief 054
     "confirmar_troca",  # brief 054
     "conferir_trocas",  # brief 058
+    "propor_guardrails",  # brief 059
     # Brief 057: as da LLM local, na propagação das correções.
     "local_tem_o_problema",
     "local_ja_atende",
@@ -1397,7 +1398,8 @@ ItemConferenciaBase = Literal[
     "elementos",  # brief 033
 ]
 # Brief 035: a pergunta ao conferente criada por uma correção do revisor é um item a mais.
-ItemCorrecaoBase = Annotated[str, Field(pattern=r"^correcao_K\d{4}$")]
+# Brief 059: também a que saiu dos problemas dos lotes (G0001) e o responsável aprovou.
+ItemCorrecaoBase = Annotated[str, Field(pattern=r"^correcao_[KG]\d{4}$")]
 CausaDescarteBase = Literal["formato", "recusa", "conteúdo"]
 
 
@@ -1647,6 +1649,10 @@ class EventoExemplo(Modelo):
     novo_exemplo: str | None
     item: str | None
     quando: datetime.datetime
+    # Brief 059: a reprovação cuja versão correta fica só naquela petição, e, na petição da
+    # fábrica, o texto escrito, que não vai ao banco.
+    so_esta_peticao: bool = False
+    versao_escrita: str = ""
 
 
 class RecusasIgnoradasBase(Modelo):
@@ -1704,10 +1710,14 @@ class CorrecaoClassificada(Modelo):
     normas_proibidas: list[str] = []  # brief 057: as que o motivo diz para não usar
 
 
-class Correcao(Modelo):
-    """Uma linha de `saida/correcoes/correcoes.jsonl`, só acrescentado."""
+IdGuardrail = Annotated[str, Field(pattern=r"^[KG]\d{4}$")]
 
-    id: Annotated[str, Field(pattern=r"^K\d{4}$")]
+
+class Correcao(Modelo):
+    """Uma linha de `saida/correcoes/correcoes.jsonl`, só acrescentado. Brief 059: a proposta
+    que saiu dos problemas dos lotes (G0001) toma a mesma forma quando vira guardrail."""
+
+    id: IdGuardrail
     data: datetime.date
     rodada: str
     # O trecho de origem: o exemplo do banco, a petição e o elemento dele.
@@ -1742,6 +1752,71 @@ class ValidacoesRodada(Modelo):
     # Brief 056: as normas do responsável que valiam na abertura; as rodadas abertas antes
     # não têm nenhuma.
     normas: list[NormaDoResponsavel] = []
+    # Brief 059: os guardrails que valiam na abertura, com o texto aprovado. Nas rodadas
+    # abertas antes, vale o texto original das correções.
+    guardrails: list[Correcao] | None = None
+
+
+class DecisaoGuardrail(Modelo):
+    """Uma linha de `saida/correcoes/guardrails.jsonl` (brief 059), só acrescentado: o que o
+    responsável decidiu de um guardrail. Vale a última linha de cada um; sem linha, ele
+    espera a aprovação."""
+
+    id: IdGuardrail
+    situacao: Literal["aprovado", "desligado"]
+    texto: str
+    texto_anterior: str
+    quando: datetime.datetime
+
+
+class TextoSugerido(Modelo):
+    id: IdGuardrail
+    texto: str
+
+
+class TextosSugeridos(Modelo):
+    """`dados/guardrails/textos_sugeridos.json` (brief 059): o texto que a aba oferece."""
+
+    sugestoes: list[TextoSugerido]
+
+
+class ProblemaDeOrigem(Modelo):
+    """Um problema confirmado de uma petição dos lotes (brief 059)."""
+
+    id: str  # petição.número
+    peticao: str
+    tipo: str
+    item: str
+    trecho: str
+    problema: str
+
+
+class PropostaDeGuardrail(Modelo):
+    id: Annotated[str, Field(pattern=r"^G\d{4}$")]
+    texto: str
+    tipo: Literal["orientacao_ao_redator", "pergunta_ao_conferente"]
+    alcance: Literal["todas", "tipo_de_peca", "elemento"]
+    tipo_peca: NomeCurto | None
+    codigo: str  # código do catálogo, ou vazio
+    problemas: list[ProblemaDeOrigem]
+
+
+class PropostaDescartada(Modelo):
+    texto: str
+    porque: str
+
+
+class LeituraDosProblemas(Modelo):
+    """Uma linha de `saida/correcoes/propostas_de_guardrail.jsonl` (brief 059): um arquivo de
+    problemas lido pela API. O mesmo arquivo não é pago de novo."""
+
+    impressao: str  # o SHA-256 do arquivo de problemas
+    pedido: str
+    problemas: int
+    falha: str  # vazio, ou por que nenhuma resposta serviu
+    propostas: list[PropostaDeGuardrail]
+    descartadas: list[PropostaDescartada]
+    quando: datetime.datetime
 
 
 class PeticaoARefazer(Modelo):
@@ -1817,6 +1892,7 @@ class OrigemVersao(Modelo):
     restaura: str | None = None
     ocorrencias: int = 1  # quantas trocas de forma dentro do trecho
     quem: QuemRespondeu = "api"  # brief 057: na origem "correcao", quem escreveu o trecho
+    so_esta_peticao: bool = False  # brief 059: a versão correta que não vai às outras
 
 
 class AtualizacaoTrecho(Modelo):
@@ -1964,6 +2040,15 @@ class ReescritaUnica(Modelo):
     esgotada: bool = False  # brief 058: a API escreveu e não resolveu; não se manda de novo
 
 
+class NormaConferida(Modelo):
+    """Uma norma que o texto novo acrescentou e o que a API disse dela (brief 059)."""
+
+    norma: str
+    frase: str
+    porque: str
+    sustenta: Literal["sim", "nao"]
+
+
 class TrocaConferida(Modelo):
     """Uma troca escrita por uma IA e o que se decidiu dela (brief 058)."""
 
@@ -1977,6 +2062,7 @@ class TrocaConferida(Modelo):
     resposta: Literal["serve", "nao_serve", "sem_resposta", "barrada"]
     porque: str
     visto: str  # problema antigo em outro trecho da petição, ou vazio
+    normas: list[NormaConferida] = []  # brief 059: as acrescentadas pelo texto novo
 
 
 class ConferenciaDeTrocas(Modelo):
@@ -2012,8 +2098,22 @@ class RespostaConfirmacao(Modelo):
     porque: str
 
 
+class ItemNormaAcrescentada(Modelo):
+    """Brief 059: `norma` é o número dela na lista da troca."""
+
+    norma: int
+    frase: str
+    porque: str
+    sustenta: Literal["sim", "nao"]
+
+
 class ItemTrocaConferida(Modelo):
+    model_config = ConfigDict(
+        extra="forbid", strict=True, frozen=True, json_schema_extra=_todos_os_campos
+    )
+
     numero: int
+    normas_acrescentadas: list[ItemNormaAcrescentada] = []  # brief 059
     porque: str
     resposta: Literal["serve", "nao_serve"]
     visto_em_outro_trecho: str
@@ -2023,6 +2123,21 @@ class RespostaConferencia(Modelo):
     """A resposta da tarefa `conferir_trocas` (brief 058): um item por troca enviada."""
 
     trocas_conferidas: list[ItemTrocaConferida]
+
+
+class ItemProposta(Modelo):
+    problemas: list[str]  # os ids dos problemas de origem
+    texto: str
+    tipo: Literal["orientacao_ao_redator", "pergunta_ao_conferente"]
+    onde_vale: Literal["todas", "tipo_de_peca", "elemento"]
+    tipo_de_peca: str  # vazio, salvo quando vale para um tipo
+    elemento: str  # vazio, salvo quando vale para um elemento
+
+
+class RespostaPropostas(Modelo):
+    """A resposta da tarefa `propor_guardrails` (brief 059)."""
+
+    propostas_de_guardrail: list[ItemProposta]
 
 
 # Brief 057: as respostas da LLM local. O `porque` vem antes da resposta.
@@ -2278,6 +2393,7 @@ MODELOS_RESPOSTA: dict[str, type[Modelo]] = {
     "RespostaTriagem": RespostaTriagem,  # brief 054
     "RespostaConfirmacao": RespostaConfirmacao,  # brief 054
     "RespostaConferencia": RespostaConferencia,  # brief 058
+    "RespostaPropostas": RespostaPropostas,  # brief 059
     "RespostaTemOProblema": RespostaTemOProblema,  # brief 057
     "RespostaJaAtende": RespostaJaAtende,  # brief 057
     "RespostaReescrita": RespostaReescrita,  # brief 057
@@ -2363,6 +2479,7 @@ class ConfigTarefas(Modelo):
     triar_trechos: ConfigTarefa  # brief 054
     confirmar_troca: ConfigTarefa  # brief 054
     conferir_trocas: ConfigTarefa  # brief 058
+    propor_guardrails: ConfigTarefa  # brief 059
 
 
 class ConfigApi(Modelo):
@@ -2510,6 +2627,15 @@ class ConfigAcervo(Modelo):
     escritos_para_avisar: Annotated[int, Field(ge=1)]
 
 
+class ConfigGuardrails(Modelo):
+    """As regras tiradas dos erros repetidos nos lotes (brief 059)."""
+
+    maximo_de_propostas: Annotated[int, Field(ge=1)]
+    minimo_de_peticoes: Annotated[int, Field(ge=1)]
+    alarmes_falsos: list[str]  # as petições cujo problema não existe
+    saida_provavel_tokens: Annotated[int, Field(ge=1)]  # para o custo provável
+
+
 class ConfigElementos(Modelo):
     """O catálogo de elementos em uso e o mapa dele (brief 043, G8)."""
 
@@ -2568,6 +2694,7 @@ class Configuracao(Modelo):
     banco: ConfigBanco  # brief 043
     variantes: ConfigVariantes  # brief 043
     acervo: ConfigAcervo  # brief 054
+    guardrails: ConfigGuardrails  # brief 059
 
 
 class Gasto(Modelo):

@@ -166,6 +166,7 @@ def test_na_peticao_da_fabrica(base_da_rodada: Path, tmp_path: Path) -> None:  #
     pagina = Pagina(amb, "e01")
     exposicao = next(t for t in da_fabrica.trechos(pagina, "e01", alvo) if t["codigo"] == "K27")
     pedido = _decisao(rodada="e01", id=alvo, trecho=exposicao["trecho"], versao=DE_FORA)
+    pedido["motivo"] = "Diga a norma."  # brief 059: sem ele, não vira modelo
     assert pagina.post("/api/decisao", pedido)[0] == 200
     pagina.fechar()
     da_fabrica.aplicar(amb, "e01")
@@ -182,7 +183,7 @@ def test_dado_que_parece_real_e_campo_de_fora_viram_aviso(amb: Ambiente, lotes: 
     pagina = Pagina(amb)
     antigo = "### Ponto 5\n\nO autor não pediu o pacote, e por isso não deve nada."
     lotes.por("L01_02", ("C12", antigo))
-    assert pagina.post("/api/decisao", _da_b07(versao=escrito))[0] == 200
+    assert pagina.post("/api/decisao", _da_b07(motivo="Diga o CPF.", versao=escrito))[0] == 200
     status, _ = pagina.aplicar()
     andamento = pagina.esperar()
     pagina.fechar()

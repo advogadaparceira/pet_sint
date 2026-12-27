@@ -10,7 +10,7 @@ import json
 import random
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ import anthropic
 import pytest
 
 from fabrica import __main__ as principal
-from fabrica import base, elementos, revisao_trechos, sugestao_elemento, variantes
+from fabrica import base, elementos, guardrails, revisao_trechos, sugestao_elemento, variantes
 from fabrica.comum import config
 from fabrica.comum.api_claude import ApiClaude
 from fabrica.comum.arquivos import Arquivos
@@ -316,15 +316,36 @@ def triagem(*respostas: str, sempre: str = "muda") -> Resposta:
     return responder
 
 
-def trocas_conferidas(*respostas: str, visto: str = "") -> Resposta:
-    """Brief 058: uma resposta por troca enviada, na ordem; sem mais nenhuma, `serve`."""
+def trocas_conferidas(
+    *respostas: str,
+    visto: str = "",
+    nao_sustentam: Sequence[int] = (),
+    nao_julgadas: Sequence[int] = (),
+) -> Resposta:
+    """Brief 058: uma resposta por troca enviada, na ordem; sem mais nenhuma, `serve`. Brief
+    059: toda norma acrescentada sustenta a frase, menos as de número em `nao_sustentam`."""
+
+    def normas(troca: str) -> list[dict[str, Any]]:
+        _, _, secao = troca.partition("### Normas acrescentadas pelo texto novo")
+        return [
+            {
+                "norma": n,
+                "frase": f"Frase da norma {n}.",
+                "porque": "A lista diz outra coisa." if n in nao_sustentam else "A lista diz isso.",
+                "sustenta": "nao" if n in nao_sustentam else "sim",
+            }
+            for n in map(int, re.findall(r"^(\d+)\. ", secao, flags=re.MULTILINE))
+            if n not in nao_julgadas
+        ]
 
     def responder(argumentos: dict[str, Any]) -> anthropic.types.Message:
-        quantas = len(trocas_do_pedido(argumentos))
+        enviadas = trocas_do_pedido(argumentos)
+        quantas = len(enviadas)
         lista = [*respostas, *["serve"] * quantas][:quantas]
         itens = [
             {
                 "numero": n,
+                "normas_acrescentadas": normas(enviadas[n - 1]),
                 "porque": "O rito desta petição é outro.",
                 "resposta": r,
                 "visto_em_outro_trecho": visto,
@@ -356,6 +377,7 @@ class ApiDeTeste(ComFluxo):
         self.triagens: list[Resposta] = []  # brief 054
         self.sempre = "mantem"  # brief 058: o que ela lê, sem triagem na fila
         self.trocas: list[Resposta] = []  # brief 058: a conferência em grupo
+        self.guardrails: list[Resposta] = []  # brief 059
         self.enviados: list[dict[str, Any]] = []
         self.messages = self
 
@@ -374,6 +396,8 @@ class ApiDeTeste(ComFluxo):
             fila, padrao = self.triagens, triagem(sempre=self.sempre)
         elif "trocas_conferidas" in propriedades:
             fila, padrao = self.trocas, trocas_conferidas()
+        elif "propostas_de_guardrail" in propriedades:
+            fila, padrao = self.guardrails, texto({"propostas_de_guardrail": []})
         elif "variantes" in propriedades:
             fila, padrao = self.propostas, proposta_de_variantes_padrao()
         elif "variante" in propriedades:
@@ -985,6 +1009,7 @@ def test_ordem_ao_modelo_so_nas_instrucoes(amb: Ambiente) -> None:
     amb.rodar(["B01", "B17"])
     amb.api.classificacoes.append(texto({**CLASSIFICACAO_PADRAO, "tipo": "pergunta_ao_conferente"}))
     _reprovar_o_c11_da_b01(amb)
+    guardrails.decidir("K0001", "aprovar", "", amb.servicos)  # brief 059
     amb.api.conferencias.append(malformada())
     amb.rodar(["B02", "B11"])
     sugestao_elemento.validar("S0001", "recusar", "Não é elemento.", amb.servicos)

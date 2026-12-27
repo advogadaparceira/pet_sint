@@ -45,6 +45,7 @@ from testes.test_base import (
     trocas_conferidas,
 )
 from testes.test_elementos import _catalogo, _evento, _exemplo, _mapa
+from testes.test_redacao import aprovar
 
 INICIAL = "peticao_inicial_jec"
 NOME_B01 = "B01_peticao_inicial_jec_negativacao_indevida.md"
@@ -112,10 +113,17 @@ def _classificacoes_enviadas(amb: Ambiente) -> int:
     )
 
 
+def _classificar_e_aprovar(amb: Ambiente, regra: dict[str, str], id_: str = "K0001") -> None:
+    """Brief 059: a correção que a IA vai devolver, com a aprovação do responsável já dada; sem
+    ela, a regra não vale para as próximas petições nem para a reconferência."""
+    amb.api.classificacoes.append(texto(regra))
+    aprovar(amb, id_, regra["texto"])
+
+
 def _reprovar_c11(amb: Ambiente, classificacao: dict[str, str]) -> None:
     """B01 aprovada, trecho 4 (C11) reprovado, classificado como pedido, revisão aplicada."""
     amb.rodar(["B01"])
-    amb.api.classificacoes.append(texto(classificacao))
+    _classificar_e_aprovar(amb, classificacao)
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     assert _aplicar(amb) == 0
 
@@ -433,7 +441,7 @@ def test_pergunta_vira_item_da_conferencia(amb: Ambiente) -> None:
 
 def test_reconferencia_marca_a_refazer_e_retira_exemplos(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03", "B11"])
-    amb.api.classificacoes.append(texto(_regra()))
+    _classificar_e_aprovar(amb, _regra())
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     enviados = len(amb.api.enviados)
     assert _aplicar(amb) == 0
@@ -835,7 +843,7 @@ def test_refazer_em_rodada_com_o_caso_ja_rodado_e_recusado(
 
 def test_refazer_pausado_e_retomado_na_mesma_rodada(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
-    amb.api.classificacoes.append(texto(_regra()))
+    _classificar_e_aprovar(amb, _regra())
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     assert _aplicar(amb) == 0
     certa = texto(resposta_redacao(PETICAO_OK.replace("Lei 9.099/1995", "lei dos juizados")))
@@ -860,7 +868,7 @@ def test_pergunta_nova_na_pausa_vai_num_pedido_novo(amb: Ambiente) -> None:
     amb.rodar(["B01"])
     amb.api.conferencias += [_cair] * 4
     assert amb.rodar(["B02"]).parada == "pausa"
-    amb.api.classificacoes.append(texto(_pergunta()))
+    _classificar_e_aprovar(amb, _pergunta())
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     assert _aplicar(amb) == 0
     amb.api.conferencias.append(_conferencia_com({"correcao_K0001": "passa"}))
@@ -881,7 +889,7 @@ def test_resposta_ja_dada_e_conferida_contra_o_que_foi_pedido(
         m.setattr(base, "_gravar_aprovada", lambda *a: (_ for _ in ()).throw(OSError("disco")))
         with pytest.raises(OSError, match="disco"):
             amb.rodar(["B02"])
-    amb.api.classificacoes.append(texto(_pergunta()))
+    _classificar_e_aprovar(amb, _pergunta())
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     assert _aplicar(amb) == 0
     enviados = len(amb.api.enviados)
@@ -895,7 +903,7 @@ def test_resposta_ja_dada_e_conferida_contra_o_que_foi_pedido(
 
 def test_peticao_consertada_sai_da_lista_a_refazer(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
-    amb.api.classificacoes.append(texto(_regra()))
+    _classificar_e_aprovar(amb, _regra())
     _decidir(amb, "B03", {4: ("reprovo", "Os fatos não podem citar a lei.")})
     assert _aplicar(amb) == 0
     assert set(revisao_trechos.a_refazer_abertas(amb.arquivos)) == {
@@ -920,7 +928,7 @@ def test_peticao_consertada_sai_da_lista_a_refazer(amb: Ambiente) -> None:
     assert (_pasta(amb) / NOME_B01).is_file()
     assert not (_pasta(amb) / "a_refazer" / NOME_B01).exists()
     # Uma violação posterior põe a petição na lista outra vez.
-    amb.api.classificacoes.append(texto(_regra(r"R\$ 1\.380", "todas")))
+    _classificar_e_aprovar(amb, _regra(r"R\$ 1\.380", "todas"), "K0002")
     _decidir(amb, "B03", {8: ("reprovo", "O valor não vai assim.")})
     assert _aplicar(amb) == 0
     assert revisao_trechos.a_refazer_abertas(amb.arquivos)[(RODADA, "B01")] == ["K0002"]

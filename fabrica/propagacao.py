@@ -55,7 +55,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from fabrica import acervo, atualizacao, base, elementos, pendencia, revisao_fabrica
+from fabrica import acervo, atualizacao, base, elementos, guardrails, pendencia, revisao_fabrica
 from fabrica import revisao_trechos as revisao
 from fabrica.comum.api_claude import PEDIDOS, RESPOSTAS, ApiClaude, ErroApi, nome_do_pedido
 from fabrica.comum.arquivos import Arquivos
@@ -67,6 +67,8 @@ from fabrica.comum.formatos import (
     Correcao,
     CorrecaoClassificada,
     ExemploElemento,
+    ItemTrocaConferida,
+    NormaConferida,
     NormaDoResponsavel,
     OrigemVersao,
     ParteDoPedido,
@@ -111,6 +113,7 @@ FORA_DO_FORMATO = "a LLM local respondeu fora do formato duas vezes"
 NAO_CABE = "o pedido não cabe na janela da LLM local"
 SEM_CHAVE = "falta a chave da API (variável ANTHROPIC_API_KEY)"
 SEM_RESPOSTA = "a IA não respondeu sobre este trecho"
+NORMA_SEM_JULGAMENTO = "a API não julgou todas as normas que o texto novo acrescenta"  # brief 059
 ESCOLHER_NORMA = (
     "a correção obriga a escolher uma norma: a API só escreve depois do seu clique em “Mandar "
     "para a API”"
@@ -154,6 +157,18 @@ class Causa:
     trocas: tuple[TrocaDeTexto, ...] = ()
     descarte: str = ""  # por que as trocas propostas não valem
     regra: RegraDeForma | None = None
+    # Brief 059: o texto que o responsável aprovou para a regra, e as normas que ele escreveu
+    # nele. A triagem continua com o original, para não refazer leitura já paga.
+    aprovado: str = ""
+    normas_do_aprovado: tuple[str, ...] = ()
+
+    @property
+    def com_o_aprovado(self) -> Causa:
+        """A causa como vai a quem escreve e a quem confere."""
+        if not self.aprovado or self.correcao is None:
+            return self
+        correcao = guardrails.com_o_texto(self.correcao, self.aprovado)
+        return replace(self, correcao=correcao, classificada=correcao.classificada)
 
     @property
     def so_de_forma(self) -> bool:
@@ -187,7 +202,7 @@ class Causa:
     def escritos(self) -> list[str]:
         """O que o responsável escreveu nesta correção."""
         motivo = self.correcao.motivo if self.correcao is not None else ""
-        return [x for x in (motivo, self.versao_texto) if x]
+        return [x for x in (motivo, self.versao_texto, *self.normas_do_aprovado) if x]
 
     @property
     def proibidas(self) -> tuple[str, ...]:
@@ -402,6 +417,8 @@ def causas(servicos: Servicos) -> list[Causa]:
     aprovados = [e.texto for e in modelos]
     com_k: set[str] = set()
     ordenadas: list[tuple[Any, Causa]] = []
+    textos = guardrails.textos_aprovados(arquivos)  # brief 059
+    normas = guardrails.normas_do_responsavel(servicos)
     for c in revisao.ler_correcoes(arquivos):
         reprovado = _reprovado_de(c.rodada, c.caso, c.trecho, banco, servicos)
         if reprovado is None:
@@ -422,6 +439,11 @@ def causas(servicos: Servicos) -> list[Causa]:
             servicos,
             aprovados,
             repostos.get(v.causa, "") if v is not None else "",
+        )
+        causa = replace(
+            causa,
+            aprovado=textos.get(c.id, ""),
+            normas_do_aprovado=tuple(normas.get(c.id, ())),
         )
         ordenadas.append(((c.data, 0, c.id), causa))
     lidas = arquivos.ler_linhas(REPROVACOES, Reprovacao)
@@ -1243,10 +1265,13 @@ class Levantamento:
         arquivos = self.servicos.arquivos
         cabeca = len(arquivos.ler_texto(INSTRUCAO_CONFERENCIA))
         cabeca += len("\n".join(_cabeca_da_conferencia(causa, self.normas)))
+        # Brief 059: o texto novo pode acrescentar todas as normas da correção.
+        da_correcao = self.normas.acrescentadas("", "\n".join(causa.escritos))
+        acrescentadas = len("\n".join(self.normas.em_secao(1, da_correcao)))
         custo = quantos = 0
         tamanho = self.servicos.config.geral.acervo.trocas_por_conferencia
         for lote in itertools.batched(pares, tamanho):
-            caracteres = cabeca + sum(self._tamanho_da_troca(p, t) for p, t in lote)
+            caracteres = cabeca + sum(self._tamanho_da_troca(p, t) + acrescentadas for p, t in lote)
             custo += atualizacao.TENTATIVAS * atualizacao._custo_de(
                 self.servicos, CONFERENCIA, caracteres, RespostaConferencia
             )
@@ -1360,6 +1385,7 @@ class NormasDoPedido:
         self.tabela = citacoes.normas(servicos.arquivos)
         self._lotes = acervo.NormasDosLotes(servicos)
         self._dos_textos: dict[str, dict[str, citacoes.NormaLida]] = {}
+        self._dos_artigos: dict[tuple[str | None, str], list[str]] = {}  # brief 059
 
     def _do_texto(self, texto: str) -> dict[str, citacoes.NormaLida]:
         """A linha do pedido → a norma dela."""
@@ -1417,6 +1443,65 @@ class NormasDoPedido:
         """Brief 058: as que a petição já cita e as do texto novo, com o que cada uma diz."""
         return list(dict.fromkeys([*self._da_peticao(p, ()), *self._do_texto(novo)]))
 
+    def acrescentadas(self, antigo: str, novo: str) -> list[citacoes.NormaLida]:
+        """Brief 059: as que o texto novo cita e o antigo não, uma vez cada. O nome da lei
+        sozinho só conta se nenhum artigo dela está nos dois textos."""
+        antes = list(self._do_texto(antigo).values())
+        depois = list(self._do_texto(novo).values())
+        ja = {citacoes.chave_da_norma(n) for n in antes}
+        leis = {n.diploma for n in [*antes, *depois] if n.artigo is not None}
+        novas = {
+            citacoes.chave_da_norma(n): n
+            for n in depois
+            if citacoes.chave_da_norma(n) not in ja and not (n.artigo is None and n.diploma in leis)
+        }
+        return list(novas.values())
+
+    def em_secao(self, k: int, acrescentadas: Sequence[citacoes.NormaLida]) -> list[str]:
+        """As normas a julgar numa troca, numeradas, cada uma com o que a lista diz dela e das
+        outras partes do mesmo artigo: a regra que está num inciso não é do caput."""
+        linhas = [f"### Normas acrescentadas pelo texto novo da troca {k}", ""]
+        for n, norma in enumerate(acrescentadas, start=1):
+            linhas.append(f"{n}. {self._lotes.em_linha(norma)}")
+            linhas += [f"   - no mesmo artigo, {x}" for x in self._do_mesmo_artigo(norma)]
+        return [*linhas, *([] if acrescentadas else ["(nenhuma)"]), ""]
+
+    def rotulo(self, n: citacoes.NormaLida) -> str:
+        return citacoes.rotulo(n, self.tabela.tabela)
+
+    def _do_mesmo_artigo(self, norma: citacoes.NormaLida) -> list[str]:
+        """O que a tabela e a lista dizem das outras partes do artigo."""
+        if norma.artigo is None:
+            return []
+        chave = (norma.diploma, norma.artigo)
+        if chave not in self._dos_artigos:
+            da_tabela = [
+                f"{self.rotulo(citacoes.NormaLida('', d.diploma, d.artigo, d.paragrafo))}: "
+                f"{d.assunto}"
+                for d in self.tabela.tabela.dispositivos
+                if (d.diploma, d.artigo) == chave
+            ]
+            self._dos_artigos[chave] = [*da_tabela, *self._da_lista_dos_lotes(norma)]
+        diz = self._lotes.em_linha(norma).partition(": ")[2]
+        return list(
+            dict.fromkeys(x for x in self._dos_artigos[chave] if x.partition(": ")[2] != diz)
+        )
+
+    def _da_lista_dos_lotes(self, norma: citacoes.NormaLida) -> list[str]:
+        lei = self._lotes._da_lista(norma)
+        if lei is None or norma.artigo is None:
+            return []
+        numero = norma.artigo.partition("-")[0]
+        achadas = []
+        for x in self._lotes._linhas:
+            dispositivo = x["dispositivo"]
+            if x["diploma"] != lei.id or numero not in dispositivo.replace(".", ""):
+                continue
+            lidas = citacoes.ler(f"{dispositivo} do {lei.formas[0]}", [lei]).resolvidas
+            if any(c.artigo == norma.artigo for c in lidas):
+                achadas.append(f"{dispositivo}: {x['o_que_diz'].strip()}")
+        return achadas
+
 
 def _ficha(p: acervo.Peticao, arquivos: Arquivos) -> str:
     if p.origem != acervo.BASE:
@@ -1427,7 +1512,13 @@ def _ficha(p: acervo.Peticao, arquivos: Arquivos) -> str:
 
 def _cabeca_da_conferencia(causa: Causa, normas: NormasDoPedido) -> list[str]:
     citadas = [f"- {n}" for n in normas.da_correcao(causa)] or ["- (nenhuma)"]
-    return [*_correcao_em_resumo(causa), "### Normas que a correção cita", "", *citadas, ""]
+    return [
+        *_correcao_em_resumo(causa.com_o_aprovado),
+        "### Normas que a correção cita",
+        "",
+        *citadas,
+        "",
+    ]
 
 
 def _troca_do_pedido(
@@ -1450,12 +1541,13 @@ def _troca_do_pedido(
         linhas += [f"### Ficha do caso{qual}", "", _ficha(p, arquivos).strip(), ""]
         citadas = [f"- {x}" for x in normas.da_troca(p, novo)] or ["- (nenhuma)"]
         linhas += [f"### Normas que a petição cita{qual}", "", *citadas, ""]
-    return linhas
+    return [*linhas, *normas.em_secao(n, normas.acrescentadas(t.texto, novo))]
 
 
 def _cabeca_do_pedido(causa: Causa, codigo: str, servicos: Servicos) -> list[str]:
     """A correção como vai à reescrita, com a petição de onde a versão correta veio. A da
     causa ainda não aplicada, na estimativa, é a mesma sem essa petição."""
+    causa = causa.com_o_aprovado
     if causa.versao is None and causa.versao_texto:
         return _correcao_em_resumo(causa)
     origem = atualizacao.Origem(
@@ -1764,6 +1856,40 @@ def _conferida(
         porque=porque,
         visto=visto,
     )
+
+
+def _julgou_todas(i: ItemTrocaConferida, novas: Sequence[citacoes.NormaLida]) -> bool:
+    """Brief 059: cada norma acrescentada, uma vez só."""
+    return sorted(x.norma for x in i.normas_acrescentadas) == list(range(1, len(novas) + 1))
+
+
+def _com_as_normas(
+    e: Escrita, i: ItemTrocaConferida, rotulos: Sequence[str], julgou: bool
+) -> TrocaConferida:
+    """Brief 059: uma norma que não sustenta a frase recusa a troca, mesmo que a resposta
+    geral diga que ela serve; e, sem o julgamento de todas, a troca não entra."""
+    visto = i.visto_em_outro_trecho.strip()
+    if not julgou:
+        if i.resposta == "nao_serve":
+            return _conferida(e, "nao_serve", i.porque, visto)
+        return _conferida(e, "sem_resposta", NORMA_SEM_JULGAMENTO, visto)
+    normas = [
+        NormaConferida(
+            norma=rotulos[x.norma - 1], frase=x.frase, porque=x.porque, sustenta=x.sustenta
+        )
+        for x in sorted(i.normas_acrescentadas, key=lambda x: x.norma)
+    ]
+    fracas = [
+        f"a norma {x.norma} não sustenta a frase “{x.frase}”: {x.porque}"
+        for x in normas
+        if x.sustenta == "nao"
+    ]
+    if not fracas:
+        lida = _conferida(e, i.resposta, i.porque, visto)
+    else:
+        geral = [i.porque] if i.resposta == "nao_serve" else []
+        lida = _conferida(e, "nao_serve", "; ".join([*geral, *fracas]), visto)
+    return lida.model_copy(update={"normas": normas})
 
 
 def _chave_da_troca(x: TrocaConferida) -> tuple[str, str, tuple[str, ...]]:
@@ -2085,7 +2211,7 @@ class _Aplicacao:
             "ficha": _ficha(p, self.arquivos),
             "conteudo": "\n".join(
                 [
-                    *_correcao_em_resumo(causa),
+                    *_correcao_em_resumo(causa.com_o_aprovado),
                     *normas,
                     *("## Trecho a reescrever", "", t.texto, ""),
                     *("## Petição inteira", "", inteira, ""),
@@ -2124,11 +2250,15 @@ class _Aplicacao:
             for g in self.arquivos.ler_linhas(CONFERENCIAS, ConferenciaDeTrocas)
             if g.causa == causa.id
         ]
+        normas = self.levantamento.normas
+        # Brief 059: a aceita antes sem o julgamento das normas acrescentadas não vale mais.
         ja = {
             _chave_da_troca(x): x
             for g in gravadas
             for x in g.trocas
-            if x.resposta in ("serve", "nao_serve")
+            if x.resposta == "nao_serve"
+            or x.resposta == "serve"
+            and len(x.normas) == len(normas.acrescentadas(x.texto_antigo, x.texto_novo))
         }
         recusadas, pendentes = [], []
 
@@ -2160,6 +2290,7 @@ class _Aplicacao:
         for n, e in enumerate(lote, start=1):
             amostra = _amostra(e.passam, quantas)
             linhas += _troca_do_pedido(n, e.passam, e.novo, amostra, normas, self.arquivos)
+        novas = [normas.acrescentadas(e.pares[0][1].texto, e.novo) for e in lote]  # brief 059
         partes = {
             "instrucoes": self.arquivos.ler_texto(INSTRUCAO_CONFERENCIA),
             "conteudo": "\n".join(linhas),
@@ -2178,16 +2309,18 @@ class _Aplicacao:
                 self.arquivos,
                 caminho,
                 RespostaConferencia,
-                lambda r: sorted(i.numero for i in r.trocas_conferidas) == numeros,
+                lambda r: (
+                    sorted(i.numero for i in r.trocas_conferidas) == numeros
+                    and all(_julgou_todas(i, novas[i.numero - 1]) for i in r.trocas_conferidas)
+                ),
             )
         itens = resposta.trocas_conferidas if resposta is not None else []
         feitas = []
-        for n, e in enumerate(lote, start=1):
+        for n, (e, dela_) in enumerate(zip(lote, novas, strict=True), start=1):
             dela = [i for i in itens if i.numero == n]
             if len(dela) == 1:
-                [i] = dela
-                visto = i.visto_em_outro_trecho.strip()
-                feitas.append(_conferida(e, i.resposta, i.porque, visto))
+                rotulos = [normas.rotulo(x) for x in dela_]
+                feitas.append(_com_as_normas(e, dela[0], rotulos, _julgou_todas(dela[0], dela_)))
             else:
                 feitas.append(_conferida(e, "sem_resposta", porque or SEM_RESPOSTA))
         self._gravar_conferencia(causa, feitas)
@@ -2601,7 +2734,7 @@ def _escritos_do_responsavel(servicos: Servicos) -> list[tuple[str, str]]:
         if e.evento != "reprovado_pelo_responsavel" or not do_bloco:
             continue
         modelo = banco.exemplo(e.novo_exemplo) if e.novo_exemplo else None
-        textos = [e.motivo, modelo.texto if modelo is not None else ""]
+        textos = [e.motivo, modelo.texto if modelo is not None else "", e.versao_escrita]
         lista += [(e.item or e.novo_exemplo or trecho, x) for x in textos]
     linhas = {(x.causa, x.peticao, x.parte): x for x in arquivos.ler_linhas(PROPAGACAO, Propagacao)}
     respostas = [x for x in linhas.values() if (x.situacao, x.motivo) == ("respondida", "texto")]
@@ -2611,6 +2744,9 @@ def _escritos_do_responsavel(servicos: Servicos) -> list[tuple[str, str]]:
             delas = [f for f in feitas.get((x.peticao, x.parte), []) if f.causa == x.causa]
             if not delas or delas[-1].acao != "desfazer":
                 lista.append((x.causa, x.proposta))
+    # Brief 059: as normas que ele escreveu no texto de um guardrail aprovado.
+    for id_, normas in guardrails.normas_do_responsavel(servicos).items():
+        lista += [(id_, n) for n in normas]
     return [(id_, texto) for id_, texto in lista if texto.strip()]
 
 

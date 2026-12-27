@@ -33,6 +33,7 @@ from testes.test_base import (
     trocas_conferidas,
 )
 from testes.test_elementos import _com_base, _evento
+from testes.test_redacao import aprovar
 
 INICIAL = "peticao_inicial_jec"
 NOME_B03 = "B03_peticao_inicial_jec_voo_atrasado_cancelado.md"
@@ -178,14 +179,13 @@ def test_so_motivo_cria_regra_e_atualiza_parecidos(amb: Ambiente) -> None:
 # 9 ------------------------------------------------------------------------
 
 
-def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
+def test_so_versao_troca_literal_e_fica_na_peticao(amb: Ambiente) -> None:
     amb.rodar(["B01", "B03"])
     _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
     conferencias = len(_enviados(amb, "itens"))
     assert _aplicar(amb) == 0
-    # Brief 054: também a reprovação sem motivo é classificada; ela não vira correção.
-    [classificacao] = _pedidos(amb, "classificar_correcao")
-    assert "não escreveu motivo" in (_parte(classificacao, "conteudo") or "")
+    # Brief 059: sem o motivo, a IA não lê a correção, e ela fica só nesta petição.
+    assert _pedidos(amb, "classificar_correcao") == []
     assert revisao_trechos.ler_correcoes(amb.arquivos) == []
     assert len(_enviados(amb, "itens")) == conferencias  # a versão não passa por conferência
     marcada = (_versoes(amb) / "B01_r2_marcada.md").read_text("utf-8")
@@ -198,6 +198,7 @@ def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
     novo = banco.exemplo(C11_B01_R2)
     assert novo is not None and novo.texto == VERSAO and novo.pai == C11_B01
     assert banco.historico(C11_B01_R2).aprovado
+    assert not banco.historico(C11_B01_R2).oferecido(99)  # não é exemplo para as outras
     assert banco.historico(C11_B01).reprovado
     escolhidos = banco.escolher(
         INICIAL,
@@ -205,13 +206,8 @@ def test_so_versao_troca_literal_e_vira_exemplo(amb: Ambiente) -> None:
         elementos.mapa_do_tipo(elementos.ler_mapa(amb.arquivos), INICIAL),
         amb.numeros,
     )
-    assert escolhidos["C11"][0].id == C11_B01_R2
-    # Quem lê o trecho da B03 é a API (a falsa mantém).
-    [pedido] = _pedidos(amb, "triar_trechos")
-    conteudo = _parte(pedido, "conteudo") or ""
-    assert VERSAO in conteudo and "descobriu em [DATA DA CONSULTA]" in conteudo
-    [linha] = _log(amb)
-    assert (linha.origem, linha.caso, linha.situacao) == (C11_B01_R2, "B03", "mantido")
+    assert C11_B01_R2 not in [e.id for e in escolhidos.get("C11", [])]
+    assert _pedidos(amb, "triar_trechos") == [] and _log(amb) == []
     assert not (_versoes(amb) / "B03_r2.md").exists()
     # No formulário, o trecho do responsável fica aprovado.
     lidas, erros = revisao_trechos.ler_formulario(_formulario(amb, "B01"), "B01_revisao.md")
@@ -276,6 +272,7 @@ def test_regra_do_programa_so_olha_trechos_violados(amb: Ambiente) -> None:
         )
     )
     amb.local.muda(NOVO)
+    aprovar(amb, "K0001", "Não cite a Lei 9.099/1995 nos fatos.")
     _decidir(amb, "B01", {4: ("reprovo", "Os fatos não podem citar a lei.", "")})
     assert _aplicar(amb) == 0
     [pedido] = _pedidos(amb, "local_reescrever")
@@ -625,7 +622,7 @@ def test_interrupcao_em_cada_gravacao_e_retomada(amb: Ambiente, tmp_path: Path) 
 
 def test_versao_correta_mudada_antes_da_retomada(amb: Ambiente, tmp_path: Path) -> None:
     amb.rodar(["B01", "B03"])
-    _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", VERSAO)})
     total = _contar_gravacoes(_copia(amb, tmp_path / "inteira"))
     for n in range(1, total + 1):
         outra = _copia(amb, tmp_path / f"queda{n}")
@@ -633,7 +630,7 @@ def test_versao_correta_mudada_antes_da_retomada(amb: Ambiente, tmp_path: Path) 
             _interromper(m, n)
             with pytest.raises(Interrompido):
                 revisao_trechos.aplicar(RODADA, outra.servicos)
-        _decidir(outra, "B01", {4: ("reprovo", "", OUTRA)})
+        _decidir(outra, "B01", {4: ("reprovo", "Falta a data.", OUTRA)})
         revisao_trechos.aplicar(RODADA, outra.servicos)
         marcada = atualizacao.versao_atual(outra.arquivos, RODADA, "B01").marcada
         assert OUTRA in marcada and VERSAO not in marcada, f"queda depois da gravação {n}"
@@ -821,7 +818,7 @@ def test_cada_caminho_grava_a_origem_do_exemplo(amb: Ambiente) -> None:
     banco = elementos.Banco(amb.arquivos)
     assert {e.origem for e in banco.exemplos()} == {"ia_forte"}  # a conferência
     amb.local.muda(NOVO)
-    _decidir(amb, "B01", {4: ("reprovo", "", VERSAO)})
+    _decidir(amb, "B01", {4: ("reprovo", "Falta a data.", VERSAO)})
     assert _aplicar(amb) == 0
     novos = {e.id: e.origem for e in banco.exemplos() if "r2_" in e.id}
     assert novos == {C11_B01_R2: "pessoa", C11_B03_R2: "ia_local"}

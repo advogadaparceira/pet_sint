@@ -31,7 +31,7 @@ from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ValidationError
 
-from fabrica import base, elementos, revisao_fabrica, revisao_trechos
+from fabrica import base, elementos, guardrails, revisao_fabrica, revisao_trechos
 from fabrica.comum.api_claude import RESPOSTAS, ApiClaude
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
@@ -241,6 +241,7 @@ def _evento(
     motivo: str = "",
     novo_exemplo: str | None = None,
     item: str | None = None,
+    so_esta: bool = False,
 ) -> None:
     banco.registrar(
         EventoExemplo(
@@ -253,6 +254,7 @@ def _evento(
             novo_exemplo=novo_exemplo,
             item=item,
             quando=servicos.relogio(),
+            so_esta_peticao=so_esta,
         )
     )
 
@@ -331,8 +333,10 @@ def aplicar_versao(
     servicos: Servicos,
     motivo: str = VERSAO_CORRETA,
     item: str | None = None,
+    so_esta: bool = False,
 ) -> OrigemVersao:
     """A versão correta do responsável, literal, numa versão nova da petição (seção 2).
+    Brief 059: a marcada com `so_esta` não é causa de mudança em nenhuma outra.
 
     O exemplo novo e os eventos são gravados por `_completar`, a partir da versão: o
     trecho antigo sai do banco aqui mesmo (`reprovado_pelo_responsavel`, com o `motivo` e
@@ -383,6 +387,7 @@ def aplicar_versao(
         data=servicos.relogio(),
         motivo=motivo,
         correcao=item,
+        so_esta_peticao=so_esta,
     )
     _gravar_versao(arquivos, origem, nova)
     _completar(origem, servicos, banco)
@@ -605,7 +610,16 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
             return
     if origem.origem == "versao_correta":
         if falta(novo_id, "aprovado_pelo_responsavel"):
-            _evento(banco, novo_id, "aprovado_pelo_responsavel", rodada, caso, numero, servicos)
+            _evento(
+                banco,
+                novo_id,
+                "aprovado_pelo_responsavel",
+                rodada,
+                caso,
+                numero,
+                servicos,
+                so_esta=origem.so_esta_peticao,
+            )
         ultima = banco.ultimas_decisoes().get((antigo, rodada, caso))
         if ultima is None or ultima.evento != "reprovado_pelo_responsavel":
             revisao_trechos._evento(
@@ -617,6 +631,7 @@ def _completar(origem: OrigemVersao, servicos: Servicos, banco: elementos.Banco)
                 servicos,
                 motivo=origem.motivo or VERSAO_CORRETA,
                 item=origem.correcao,
+                so_esta=origem.so_esta_peticao,
             )
         return
     if falta(antigo, "atualizado_por_correcao"):
@@ -655,9 +670,18 @@ def _manter_aprovacao(
     antes = origem.restaura or origem.trecho_antigo
     ultima = banco.ultimas_decisoes().get((antes, rodada, caso))
     aprovado = ultima is not None and ultima.evento == "aprovado_pelo_responsavel"
-    if aprovado and falta(novo_id, "aprovado_pelo_responsavel"):
-        numero = origem.numero
-        _evento(banco, novo_id, "aprovado_pelo_responsavel", rodada, caso, numero, servicos)
+    if ultima is not None and aprovado and falta(novo_id, "aprovado_pelo_responsavel"):
+        numero, so = origem.numero, ultima.so_esta_peticao
+        _evento(
+            banco,
+            novo_id,
+            "aprovado_pelo_responsavel",
+            rodada,
+            caso,
+            numero,
+            servicos,
+            so_esta=so,
+        )
 
 
 def completar(servicos: Servicos) -> None:
@@ -716,7 +740,8 @@ class Alvo:
 
 def _versoes_corretas(arquivos: Arquivos) -> list[OrigemVersao]:
     """Brief 043: a que o responsável já trocou por outra, ou pela fórmula do
-    endereçamento, não é modelo para ninguém."""
+    endereçamento, não é modelo para ninguém. Brief 059: nem a que ele escreveu só para a
+    petição dela, que ainda tira de modelo a que ela trocou."""
     todas = todas_as_origens(arquivos)
     lidas = [o for o in todas if o.origem == "versao_correta"]
     # Brief 054: a troca de forma por cima dela não a tira de modelo.
@@ -725,7 +750,11 @@ def _versoes_corretas(arquivos: Arquivos) -> list[OrigemVersao]:
         for o in todas
         if o.origem in ("versao_correta", "enderecamento")
     }
-    da_base = [o for o in lidas if (o.rodada, o.caso, o.trecho_novo) not in trocadas]
+    da_base = [
+        o
+        for o in lidas
+        if (o.rodada, o.caso, o.trecho_novo) not in trocadas and not o.so_esta_peticao
+    ]
     return sorted(
         # Brief 046: e as escritas nas petições da fábrica, que não têm versão nova.
         [*da_base, *revisao_fabrica.versoes_corretas(arquivos)],
@@ -818,7 +847,7 @@ def _estrutura(
     vigentes: list[Correcao] = []
     for tipo in revisao_trechos.NOMES_DOS_TIPOS:
         vigentes += revisao_trechos.do_alcance(
-            revisao_trechos.ler_correcoes(arquivos), ficha.tipo, mapa_tipo, tipo, da_peticao
+            guardrails.guardrails_vigentes(arquivos), ficha.tipo, mapa_tipo, tipo, da_peticao
         )
     linhas += [
         f"- {c.id} ({revisao_trechos.NOMES_DOS_TIPOS[c.classificada.tipo]}): {c.classificada.texto}"

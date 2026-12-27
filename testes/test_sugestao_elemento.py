@@ -31,6 +31,7 @@ from testes.test_base import (
     trechos_do_pedido,
 )
 from testes.test_interface import Pagina
+from testes.test_redacao import aprovar
 
 AR = "manifestacao_ar_negativo"
 TRECHO_B17 = f"sem_codigo_{RODADA}_B17_6"
@@ -490,6 +491,7 @@ def test_regra_do_elemento_validado_acha_o_erro_nas_outras_peticoes(amb: Ambient
         "padrao_proibido": r"NOVO ENDEREÇO DA PARTE",
     }
     amb.api.classificacoes.append(texto(regra))
+    aprovar(amb, "K0001", regra["texto"])
     revisao_trechos.salvar_decisao(
         amb.arquivos, RODADA, "B17", TRECHO_B17, "reprovo", "Use outro campo.", ""
     )

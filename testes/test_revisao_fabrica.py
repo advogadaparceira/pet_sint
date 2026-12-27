@@ -423,15 +423,15 @@ def test_versao_correta_entra_no_banco_e_o_texto_da_peticao_nao_muda(amb: Ambien
     lidos = trechos(pagina, "e01", alvo)
     exposicao = next(t for t in lidos if t["codigo"] == "K27")
     sem_codigo = next(t for t in lidos if t["nome"].startswith("Do Novo Endereço"))
-    decidir(amb, alvo, exposicao["trecho"], "reprovo", "", VERSAO)
-    decidir(amb, alvo, sem_codigo["trecho"], "reprovo", "", "Outro endereço.")
+    decidir(amb, alvo, exposicao["trecho"], "reprovo", "Falta a data.", VERSAO)
+    decidir(amb, alvo, sem_codigo["trecho"], "reprovo", "É outro.", "Outro endereço.")
     feito = aplicar(amb, "e01")
     banco = elementos.Banco(amb.arquivos)
     [novo] = [e for e in banco.exemplos() if e.rodada == "e01"]
     assert (novo.codigo, novo.tipo, novo.texto, novo.origem) == ("K27", MAN, VERSAO, "pessoa")
     assert novo.caso == alvo and banco.historico(novo.id).aprovado
     assert elementos.codigo_do_exemplo(novo.id) == "K27"
-    assert any(a.origem == novo.id and a.caso == "B17" for a in feito.atualizacoes)
+    assert any(a.origem == "K0001" and a.caso == "B17" for a in feito.atualizacoes)
     assert rascunho.read_bytes() == antes
     [aviso] = [a for a in feito.avisos if "sem elemento" in a]
     assert alvo in aviso and "só no formulário" in aviso
@@ -717,11 +717,11 @@ def test_versao_correta_trocada_vale_a_ultima(amb: Ambiente) -> None:
     alvo = peca(MAN)
     revisao_fabrica.preparar(amb.servicos)
     exposicao = f"{alvo}_v1_exposicao"
-    decidir(amb, alvo, exposicao, "reprovo", "", VERSAO)
+    decidir(amb, alvo, exposicao, "reprovo", "Falta a data.", VERSAO)
     aplicar(amb, "e01")
     decidir(amb, alvo, exposicao, "")
     aplicar(amb, "e01")
-    decidir(amb, alvo, exposicao, "reprovo", "", "Outra versão, por inteiro.")
+    decidir(amb, alvo, exposicao, "reprovo", "Falta a data.", "Outra versão, por inteiro.")
     aplicar(amb, "e01")
     banco = elementos.Banco(amb.arquivos)
     limite = amb.servicos.config.geral.banco.erros_para_sair
@@ -775,17 +775,20 @@ def test_efeito_nas_peticoes_da_fabrica(so_fabrica: Ambiente) -> None:
     motivo, versao, dois, nada = rodar_js(html, funcoes, casos)
     # Brief 057: depois do efeito nesta petição, quem faz o quê nas parecidas.
     da_motivo = (
-        "• O motivo vira regra fixa. As próximas petições da fábrica já são escritas com ela.\n"
+        "• O motivo vira guardrail: as próximas petições da fábrica só são escritas com ele "
+        "depois que o senhor aprovar o texto, na aba “Guardrails”.\n"
     )
     da_versao = (
         "• A versão vira modelo para as próximas petições. O texto desta petição não muda.\n"
     )
     parecidas = motivo.removeprefix(da_motivo)
     assert parecidas.startswith("• A API lê a correção, uma vez só")
-    assert motivo == da_motivo + parecidas and versao == da_versao + parecidas
+    assert motivo == da_motivo + parecidas
+    # Brief 059: a versão sem o motivo fica só nesta petição.
+    assert "só nesta petição" in versao and "não muda" in versao and "modelo" not in versao
     assert dois == da_motivo + da_versao + parecidas
     modelo = rodar_js(html, funcoes, 'efeito("m", "", {fabrica: false})')
-    assert modelo == "• O motivo vira regra fixa.\n" + parecidas
+    assert "vira guardrail" in modelo and modelo.endswith("\n" + parecidas)
     assert nada == rodar_js(html, funcoes, 'efeito("", "", {fabrica: false})')
     # Os cartões gerais e os das amostras não prometem regra nem modelo.
     geral = rodar_js(html, funcoes, 'efeito("m", "", {fabrica: true, especie: "geral"})')

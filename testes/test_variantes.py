@@ -40,6 +40,7 @@ from testes.test_base import (
     texto,
 )
 from testes.test_interface import Pagina
+from testes.test_redacao import aprovar
 
 INICIAL = "peticao_inicial_jec"
 GERAIS = "C04-gerais"
@@ -616,6 +617,7 @@ def _correcao_de_variante(amb: Ambiente, variante: str, **classificada: str) -> 
             }
         ),
     )
+    aprovar(amb, "K0001", classificada.get("texto", CLASSIFICACAO_PADRAO["texto"]))
 
 
 # A15
@@ -764,6 +766,7 @@ def test_refazer_inclui_a_peticao_de_cobertura(amb: Ambiente) -> None:
         "padrao_proibido": r"Lei 9\.099",
     }
     amb.api.classificacoes.append(texto(regra))
+    aprovar(amb, "K0001", regra["texto"])
     trecho = f"C11_{RODADA}_B01_4"
     revisao_trechos.salvar_decisao(
         amb.arquivos, RODADA, "B01", trecho, "reprovo", "Não cite a lei.", ""

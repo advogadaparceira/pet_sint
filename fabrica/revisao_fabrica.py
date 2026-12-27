@@ -27,6 +27,7 @@ from fabrica import (
     atualizacao,
     elementos,
     estruturas,
+    guardrails,
     pendencia,
     propagacao,
     revisao,
@@ -109,10 +110,11 @@ def _modelos(tipo: str, mapa_tipo: MapaTipo, servicos: Servicos) -> dict[str, li
 
 
 def congelar_validacoes(rodada: str, tipos: Sequence[str], servicos: Servicos) -> None:
-    """Grava, ao abrir o ensaio ou a rodada, o que vai valer nela, por tipo de peça."""
+    """Grava, ao abrir o ensaio ou a rodada, o que vai valer nela, por tipo de peça. Brief
+    059: das regras, só as que o responsável aprovou, com o texto aprovado."""
     arquivos = servicos.arquivos
     mapa = elementos.ler_mapa(arquivos)
-    correcoes = revisao_trechos.ler_correcoes(arquivos)
+    correcoes = guardrails.guardrails_vigentes(arquivos)
     lista = []
     for tipo in tipos:
         mapa_tipo = elementos.mapa_do_tipo(mapa, tipo)
@@ -132,6 +134,7 @@ def congelar_validacoes(rodada: str, tipos: Sequence[str], servicos: Servicos) -
             tipos=lista,
             quando=servicos.relogio(),
             normas=list(citacoes.normas(arquivos).do_responsavel),
+            guardrails=correcoes,
         ),
     )
 
@@ -153,9 +156,12 @@ def _da_rodada(peca: RefPeca, arquivos: Arquivos) -> ValidacoesTipo | None:
     return next((t for t in lida.tipos if t.tipo == peca.tipo), None)
 
 
-def _correcoes(valem: ValidacoesTipo, arquivos: Arquivos) -> list[Correcao]:
+def _correcoes(peca: RefPeca, valem: ValidacoesTipo, arquivos: Arquivos) -> list[Correcao]:
+    """Com o texto que valia na abertura; na rodada aberta antes do brief 059, o original."""
+    congeladas = arquivos.ler_json(caminho_validacoes(peca.rodada), ValidacoesRodada).guardrails
     ids = set(valem.correcoes)
-    return [c for c in revisao_trechos.ler_correcoes(arquivos) if c.id in ids]
+    todas = congeladas if congeladas is not None else revisao_trechos.ler_correcoes(arquivos)
+    return [c for c in todas if c.id in ids]
 
 
 def validacoes_em_markdown(peca: RefPeca, ficha: FichaQualquer, servicos: Servicos) -> str:
@@ -166,7 +172,9 @@ def validacoes_em_markdown(peca: RefPeca, ficha: FichaQualquer, servicos: Servic
     if valem is None:
         return ""
     secoes: list[str] = []
-    correcoes = [c for c in _correcoes(valem, arquivos) if c.classificada.tipo in TIPOS_NO_PEDIDO]
+    correcoes = [
+        c for c in _correcoes(peca, valem, arquivos) if c.classificada.tipo in TIPOS_NO_PEDIDO
+    ]
     if correcoes:
         secoes.append(revisao_trechos.orientacoes_em_markdown(correcoes))
     banco = elementos.Banco(arquivos)
@@ -233,7 +241,8 @@ def violacoes_da_peticao(
         return []
     mapa_tipo = elementos.mapa_do_tipo(elementos.ler_mapa(arquivos), peca.tipo)
     marcada = _marcada(rascunho, montada, mapa_tipo)
-    achadas = revisao_trechos.violacoes(marcada, peca.tipo, mapa_tipo, _correcoes(valem, arquivos))
+    correcoes = _correcoes(peca, valem, arquivos)
+    achadas = revisao_trechos.violacoes(marcada, peca.tipo, mapa_tipo, correcoes)
     return [
         Divergencia(
             regra=f"correção do revisor {c.id}", extraido=achado, ficha=c.classificada.texto
@@ -253,7 +262,7 @@ _PETICAO = re.compile(
 _TRECHO = re.compile(r"^(?P<peca>[er]\d{2}_[a-z_]+_\d{3})_v(?P<versao>\d)_(?P<nome>.+)$")
 _VERSAO = re.compile(r"^_v(\d)$")
 _FORMULARIO = "_revisao.md"
-_CAMPO = re.compile(r"^(Decisão:|Motivo:|Versão correta:|### Trecho )")
+_CAMPO = re.compile(r"^(Decisão:|Só esta petição:|Motivo:|Versão correta:|### Trecho )")
 DECISOES = "saida/correcoes/decisoes_da_fabrica.jsonl"
 RESPONDIDA = "esta petição já foi respondida; a resposta não muda"
 JA_RESPONDIDA = "Petição já respondida"
@@ -405,6 +414,10 @@ def respondida(peticao: Peticao, arquivos: Arquivos) -> bool:
 
 def _ficha(ref: RefPeca, arquivos: Arquivos) -> FichaQualquer:
     return arquivos.ler_json(f"saida/fichas/{ref.id}.json", Ficha).root
+
+
+def ficha_da_peticao(caso: str, arquivos: Arquivos) -> FichaQualquer:
+    return _ficha(ler_peticao(caso, arquivos).ref, arquivos)
 
 
 def ficha_escolha(caso: str, arquivos: Arquivos) -> FichaEscolha:
@@ -766,6 +779,8 @@ def _registrar(
                 "novo_exemplo": exemplo,
                 "item": correcao,
                 "quando": servicos.relogio(),
+                "so_esta_peticao": d.fica_na_peticao,
+                "versao_escrita": d.versao if d.fica_na_peticao else "",
             }
         ),
     )
@@ -777,6 +792,8 @@ def _texto_mudou(d: revisao_trechos.DecisaoLida, ultima: EventoExemplo, arquivos
         return True
     if codigo_do_trecho(d.trecho, arquivos) == elementos.SEM_CODIGO:
         return False  # a versão correta fica só no formulário
+    if ultima.so_esta_peticao:
+        return d.versao != ultima.versao_escrita
     gravado = (
         elementos.Banco(arquivos).exemplo(ultima.novo_exemplo) if ultima.novo_exemplo else None
     )
@@ -859,7 +876,8 @@ def _reprovado(caso: str, trecho: str, servicos: Servicos) -> ExemploElemento:
 
 
 def _vai_ao_banco(d: revisao_trechos.DecisaoLida, codigo: str) -> bool:
-    return bool(d.versao) and codigo != elementos.SEM_CODIGO
+    """Brief 059: a que fica só na petição não vira modelo."""
+    return bool(d.versao) and codigo != elementos.SEM_CODIGO and not d.fica_na_peticao
 
 
 def _a_estimar(
@@ -1173,7 +1191,9 @@ def _aplicar_decisoes(
             continue
         reprovado = _reprovado(caso, d.trecho, servicos)
         correcao = exemplo = None
-        if d.motivo:
+        if d.fica_na_peticao:  # brief 059
+            avisar(_so_no_registro(caso, d.numero, d.trecho))
+        elif d.motivo:
             criada = revisao_trechos._criar_correcao(
                 rodada,
                 caso,
@@ -1189,6 +1209,14 @@ def _aplicar_decisoes(
             exemplo = _gravar_no_banco(reprovado, d.versao, servicos)
             avisar(f"{caso}, trecho {d.numero}: a versão correta virou modelo ({exemplo})")
         _registrar(caso, d, servicos, correcao, exemplo)
+
+
+def _so_no_registro(caso: str, numero: int, trecho: str) -> str:
+    """Brief 059: o texto da petição da fábrica não muda (brief 046)."""
+    return (
+        f"{caso}, trecho {numero} (`{trecho}`): a versão correta fica registrada só nesta "
+        "petição; não vira modelo e não vai a nenhuma outra"
+    )
 
 
 def _sem_elemento(
@@ -1235,7 +1263,9 @@ def _resultado_desde(
             r.reprovados.append((e.caso, numero, e.exemplo, motivo))
             if e.item in por_id and e.item not in usadas:
                 usadas.append(e.item)
-            if (
+            if e.so_esta_peticao and especie_do_trecho(e.exemplo) == "bloco":
+                r.avisos.append(_so_no_registro(e.caso, numero, e.exemplo))
+            elif (
                 especie_do_trecho(e.exemplo) == "bloco"
                 and codigo_do_trecho(e.exemplo, arquivos) == elementos.SEM_CODIGO
                 and (aviso := _sem_elemento(e.caso, numero, e.exemplo, lidos))

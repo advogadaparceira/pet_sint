@@ -80,7 +80,7 @@ EVENTOS = f"{BANCO}/eventos.jsonl"
 SEM_CODIGO = "sem_codigo"
 VERSAO_IMPORTADA = "7"  # a do documento que `elementos --importar` lê
 MODELO_APROVADO = "modelo aprovado pelo responsável"  # brief 035
-_ID_CORRECAO = re.compile(r"^K\d{4}$")
+_ID_CORRECAO = re.compile(r"^[KG]\d{4}$")  # brief 059: G é o que saiu dos lotes
 # Brief 041: os eventos que mudam o estado de um trecho, por grupo. Em cada grupo vale o
 # último; por isso o evento só é repetido se for igual ao último, e não a qualquer outro.
 DECISAO = "decisao"
@@ -588,6 +588,9 @@ class Historico:
     substituido: bool = False
     # Brief 043: endereçamento diferente da fórmula do tipo; sai mesmo aprovado e em uso.
     fora_da_formula: bool = False
+    # Brief 059: a correção que o responsável fez só na petição dele. Vale nela, e não serve
+    # de exemplo para nenhuma outra.
+    so_desta_peticao: bool = False
 
     @property
     def retirado(self) -> bool:
@@ -596,7 +599,7 @@ class Historico:
 
     def oferecido(self, erros_para_sair: int) -> bool:
         """O retirado sai; aprovado não conta o limite de erros (`[banco]` do config)."""
-        if self.retirado:
+        if self.retirado or self.so_desta_peticao:
             return False
         return self.aprovado or self.erros_apontados < erros_para_sair
 
@@ -756,8 +759,11 @@ class Banco:
         contagem: dict[str, dict[str, int]] = {}
         violados: set[str] = set()
         ultimas: dict[str, set[str]] = {}
+        so_desta: dict[str, bool] = {}  # brief 059
         for (exemplo, _, _), ultima in self.ultimas_decisoes().items():
             ultimas.setdefault(exemplo, set()).add(ultima.evento)
+            if ultima.evento == "aprovado_pelo_responsavel":
+                so_desta[exemplo] = so_desta.get(exemplo, True) and ultima.so_esta_peticao
         for e in self.eventos():
             por_evento = contagem.setdefault(e.exemplo, {})
             por_evento[e.evento] = por_evento.get(e.evento, 0) + 1
@@ -784,6 +790,7 @@ class Banco:
                 violou_correcao=exemplo in violados,
                 substituido=exemplo in trocados,
                 fora_da_formula=c.get("fora_da_formula", 0) > 0,
+                so_desta_peticao=so_desta.get(exemplo, False),
             )
             for exemplo, c in contagem.items()
         }
