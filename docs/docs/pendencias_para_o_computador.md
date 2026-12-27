@@ -63,6 +63,30 @@ Só para o responsável. **Gasta API: cerca de US$ 0,19 se as propostas servirem
 
 Na página de revisão, em "Casos difíceis", clique em "Selecionar todos" e em "Mandar para a API". As propostas que a API já escreveu são conferidas primeiro; ela só escreve de novo as que não servirem. Isto precisa do código do brief 058 na pasta usada pela página.
 
+### Os campos com nome e o resumo (brief 060)
+
+Só para o responsável, com a página fechada ou aberta. Não usa a LLM local. Limite total de US$ 10, em `campos/config.toml`.
+
+**1. A amostra. Gasta API: provável de US$ 0,63 e no máximo US$ 3,80.** Antes, o comando mostra o custo e pergunta.
+
+```
+cd ~/github/pet_sint
+git pull origin correcoes-antes-do-ensaio
+uv run python -m campos amostra
+```
+
+O resultado é `saida/campos/amostra_<data e hora>.md`. Leia, de cada modelo, se algum número da lei virou campo e se algum dado do caso ficou no texto.
+
+**2. Decidir as unidades antes de `tudo`.** Número com unidade fora da lista ("60 empregados") fica no texto do agente. A lista é `unidades`, em `campos/config.toml`. Mudar a lista depois não refaz os mapas prontos.
+
+**3. Tudo.** Com o Haiku, provável de US$ 0,72 e no máximo US$ 5,34. Com o Sonnet, provável de US$ 14,48: o limite de US$ 10 para antes do fim.
+
+```
+uv run python -m campos tudo --modelo haiku
+```
+
+Para parar, Control + C. O mesmo comando continua de onde parou, sem pagar duas vezes. `uv run python -m campos situacao` diz quanto falta e não gasta.
+
 ### Os guardrails (brief 059)
 
 Só para o responsável, na página de revisão, na aba "Guardrails". Precisa do código do brief 059 na pasta usada pela página. Enquanto não houver aprovação, nenhuma regra vale para as próximas petições: convém aprovar antes do próximo ensaio.

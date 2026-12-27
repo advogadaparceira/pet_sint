@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 060 · Campos com nome no lugar dos dados do caso, e resumo para busca: comando `python -m campos`; espera o responsável rodar a amostra e escolher o modelo · concluído · ver o relatório do 060 · 2026-12-27
 - 059 · Guardrails aprovados pelo responsável, e correção só nesta petição · concluído · ver o relatório do 059 · 2026-12-27
 - 058 · A API acha e confere, a LLM local escreve · concluído · ver o relatório do 058 · 2026-12-26
 - 057 · Propagação pela LLM local, e casos difíceis para o responsável · concluído · ver o relatório do 057 · 2026-12-26

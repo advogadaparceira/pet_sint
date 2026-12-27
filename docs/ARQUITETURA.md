@@ -1,6 +1,6 @@
 # ARQUITETURA.md — Petições Sintéticas
 
-Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e grava o seu resultado ali; nenhum módulo chama outro por dentro. Só três arquivos falam com o mundo de fora (`fabrica/comum/api_claude.py`, `fabrica/comum/modelo_local.py` e `fabrica/comum/arquivos.py`), e os três são montados num só lugar, `fabrica/__main__.py`, e entregues aos módulos por parâmetro. O quarto é `fabrica/comum/porteiro_cliente.py`, cópia sem edição do arquivo do porteiro, que só `modelo_local.py` usa (7.2). Exceção, por decisão do responsável de 25/12/2026: `revisao_lotes/api.py`, que revisa pela API as petições dos lotes (brief 053); só essa tarefa usa a API em lote. Não há banco de dados: arquivos JSON e Markdown em pastas.
+Uma etapa, um módulo: cada módulo lê o que o anterior gravou em `saida/` e grava o seu resultado ali; nenhum módulo chama outro por dentro. Só três arquivos falam com o mundo de fora (`fabrica/comum/api_claude.py`, `fabrica/comum/modelo_local.py` e `fabrica/comum/arquivos.py`), e os três são montados num só lugar, `fabrica/__main__.py`, e entregues aos módulos por parâmetro. O quarto é `fabrica/comum/porteiro_cliente.py`, cópia sem edição do arquivo do porteiro, que só `modelo_local.py` usa (7.2). Exceção, por decisão do responsável de 25/12/2026: `revisao_lotes/api.py`, que revisa pela API as petições dos lotes (brief 053); só essa tarefa e `campos/api.py`, que põe nome nos dados do caso e resume as petições (brief 060, 7.12), usam a API em lote. Não há banco de dados: arquivos JSON e Markdown em pastas.
 
 > Cada afirmação deste documento tem de ser verdadeira hoje. Afirmação superada é corrigida ou removida, nunca deixada como atual.
 > Fonte: "arquitetura mvp peticoes sinteticas v10 2026-11-21.md". Onde este documento acrescenta algo à v10, o acréscimo vem marcado como **acréscimo do método**: são as peças do método de trabalho (gate, script de entrega, trava, testes que faltavam) e uma correção de ordem (seção 1.4).
@@ -238,6 +238,12 @@ pet_sint/
 │   │   └── revisao.html
 │   ├── sugestao_elemento.py       (7.9)
 │   └── variantes.py               (variantes de elemento, 7.10)
+├── campos/                        (campos com nome e resumo para busca, brief 060; 7.12)
+│   ├── __init__.py                (`mapa_atual` e `texto_para_o_agente`, para quem consome)
+│   ├── __main__.py                (`amostra`, `tudo` e `situacao`)
+│   ├── candidatos.py, mapa.py, contas.py, equivalencias.py, api.py, relatorio.py, formatos.py
+│   ├── config.toml
+│   └── instrucoes/                (mapear.md e equivaler.md)
 ├── testes/
 │   ├── dados/
 │   │   ├── citacoes_50.json
@@ -287,6 +293,7 @@ pet_sint/
 │   ├── test_sugestao_elemento.py           (brief 037)
 │   ├── test_variantes.py                   (brief 038)
 │   ├── test_medicao_modelo_local.py        (brief 039)
+│   ├── test_campos_candidatos.py, test_campos_mapa.py, test_campos_comandos.py   (brief 060)
 │   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
 │   ├── test_enderecamento.py               (brief 043)
 │   ├── test_pendencia.py                   (brief 044)
@@ -368,7 +375,7 @@ __pycache__/
 
 **`.claude/settings.json`** — A trava: um gancho que roda antes de cada comando de terminal do executor e chama `scripts/trava_git.sh`. O script lê o comando pedido e o bloqueia se for git de escrita (`add`, `commit`, `push`, `rm`, `mv`, `reset`, `checkout`, `switch`, `restore`, `rebase`, `merge`, `tag`, `stash`, `branch` com troca ou remoção) digitado direto. Leitura (`status`, `diff`, `log`, `show`) passa. `scripts/entregar.sh` passa.
 
-**`scripts/verificar.sh`** — O gate, na ordem: `ruff check`, `ruff format --check`, `mypy fabrica revisao_lotes`, `pytest testes`. Sai com erro na primeira falha. Acha cada ferramenta no `.venv/bin`, no caminho de busca do terminal ou por `uv run`, nessa ordem; sem nenhuma, para e manda rodar `uv sync` (brief 030). Nenhum teste chama a API da Claude ou o Ollama de verdade: os três clientes externos são trocados por falsos.
+**`scripts/verificar.sh`** — O gate, na ordem: `ruff check`, `ruff format --check`, `mypy fabrica revisao_lotes campos`, `pytest testes`. Sai com erro na primeira falha. Acha cada ferramenta no `.venv/bin`, no caminho de busca do terminal ou por `uv run`, nessa ordem; sem nenhuma, para e manda rodar `uv sync` (brief 030). Nenhum teste chama a API da Claude ou o Ollama de verdade: os três clientes externos são trocados por falsos.
 
 **`scripts/entregar.sh <NNN>`** — O único caminho de commit. Lê o relatório `docs/docs/doc_<NNN>_*.md`, tira dele o bloco "Lista de arquivos para `git add` e texto do commit" (o manifesto, com uma linha por arquivo, e a palavra `remover:` antes do caminho de arquivo a remover), roda `scripts/verificar.sh` e para se o gate não estiver verde, roda `git status --porcelain` e para se houver arquivo alterado ou novo fora do manifesto, adiciona arquivo por arquivo (`git add <arquivo>`; `git rm <arquivo>` nas remoções), commita com o texto do manifesto e faz push se o repositório tiver remoto. Nunca usa `git add -A` nem `git add .`. Desde o brief 030, faz dois commits: o dos arquivos que não são documentos, com "(código)" no fim do título, e depois o dos documentos (todo arquivo em `docs/` e todo `.md` da raiz), com "(documentos)"; com uma espécie só, um commit sem sufixo. `instrucoes/` conta como código. **`scripts/entregar.sh --documentos "<texto>"`** commita todas as mudanças pendentes se todas forem documentos (senão recusa e lista os arquivos), depois do gate, e envia o ramo.
 
@@ -547,6 +554,7 @@ Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente
 - **`test_propagacao_local.py`** (brief 057) — as perguntas à LLM local, cada condição de caso difícil, a vez do porteiro, a queda no meio, o envio à API só pelo botão, a página e o programa de comparação.
 - **`test_api_le_e_confere.py`** (brief 058) — a API lê e confere, a LLM local escreve; a correção que obriga a escolher uma norma; a conferência em grupos; o aviso dos 20%; e "Repor o subtítulo".
 - **`test_guardrails.py`** e **`test_so_esta_peticao.py`** (brief 059) — a regra que só vale depois de aprovada, em todas as portas; as propostas dos lotes; a conferência norma por norma; a correção que fica numa petição; e os dois avisos antes de salvar.
+- **`test_campos_candidatos.py`**, **`test_campos_mapa.py`** e **`test_campos_comandos.py`** (brief 060) — os números que são candidatos e os que ficam fora; a B07 inteira; a conferência da resposta, a conta e o resumo; o envio, o limite, a queda, a petição corrigida e a amostra.
 - **`test_acervo.py`** e **`test_propagacao.py`** (brief 054) — o banco inteiro, com lotes e rodada falsos: o alcance, as três camadas, o limite de gasto, a queda em cada gravação, o desfazer, as dúvidas e as rotas da página.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
 - **`test_vez_do_modelo_local.py`** (brief 045) — nenhum envio fora da vez; a recusa, a vez pedida de volta e os avisos; as conferências em lote, com a ordem das etapas e os vereditos de antes. O `conftest.py` barra as três funções do arquivo do porteiro que falam com o mundo.
@@ -1195,6 +1203,25 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
     - **O subtítulo:** o cartão do trecho corrigido que perdeu o subtítulo mostra "Repor o subtítulo" (`/api/subtitulo`). Cria uma versão nova, sem IA. Correção em que só mudam o subtítulo, os espaços ou as quebras de linha nunca propaga.
     - **Medição da leitura:** `scripts/comparar_triagem_local.py` e as instruções das duas perguntas ficam só para medir de novo. O aviso que saía dela não está mais na página.
 13. **Registro:** `saida/acervo/reprovacoes.jsonl`, `triagens.jsonl`, `reescritas.jsonl`, `conferencias.jsonl` (brief 058) e `propagacao.jsonl`, só acrescentados. Os pedidos levam a peça `acervo_<causa>_…`.
+
+### 7.12 Campos com nome e resumo para busca (`campos/`, brief 060)
+
+As petições são modelos para um agente de IA escrever casos reais. O agente recebe o texto com campos no lugar dos dados do caso (`[VALOR MENSAL DO PACOTE]`), e o número que vem da lei continua escrito. O texto do banco não muda. A pasta fica fora da fábrica e do congelamento.
+
+1. **Candidatos** (`candidatos.py`). O programa numera, no texto da versão atual sem os marcadores: valor em reais, percentual, data completa, número seguido de uma unidade da lista do `config.toml` (com até uma palavra no meio) e a quantidade ao lado de `×`. O valor por extenso é outro candidato. Não vão à IA: o que está entre colchetes, em citação de norma ou de julgado, em "doc. 3", na numeração e em "uma vez que". Número com unidade fora da lista não é candidato e continua no texto.
+2. **Resposta** (`instrucoes/mapear.md`). `campos` (nome, ocorrências e conta), `ficam` (lei, praxe ou outro), `papeis` e o resumo (`problema`, `resumo`, `momento`, `provas`).
+3. **Conferência** (`mapa.py`). Toda ocorrência uma vez; um valor por campo; nome no formato, sem repetição e diferente dos que já estão no texto; resumo sem número, colchete nem artigo; e, com os exemplos de volta, texto idêntico. Falha: um reenvio só daquela petição, com o motivo; depois, pendente. Conta que não fecha, com tolerância de um centavo: o campo fica, a conta sai e vai para a lista do relatório. A conta é lida símbolo por símbolo (`contas.py`) e nunca é executada como código.
+4. **Papel dos nomes que já existem** (`equivalencias.py`). Grupos de 200 nomes → dado, papel e ordem. O nome que muda de papel recebe `depende`, e o papel vem no pedido da petição. Nome conhecido não é perguntado de novo.
+5. **Arquivos**, só em `saida/campos/`: `mapas.jsonl`, `equivalencias.jsonl`, `pedidos/` (uma onda por arquivo, e `andamento.jsonl`), `respostas/`, `gasto.jsonl` e as amostras, só acrescentados; `relatorio.md` é refeito.
+6. **Petição corrigida.** Se as frases com número e a sequência delas não mudaram, só as posições são refeitas, sem IA; senão, a petição volta para a fila. Mudar a lista de unidades não refaz os mapas prontos.
+7. **Envio** (`api.py`). API em lote, pela metade do preço, no desenho do brief 053: reserva do pior caso antes de enviar, recolhimento depois de uma queda, gasto anotado uma vez e um terminal por vez. Limite total no `config.toml` da pasta (US$ 10). O que ficou pendente só vai de novo com outro modelo ou com a instrução mudada.
+8. **Consumo:** `campos.mapa_atual(id)` e `campos.texto_para_o_agente(id)` devolvem o resultado ou `SemMapa`, com o motivo.
+
+| Comando | Função |
+|---|---|
+| `python -m campos amostra` | 40 petições nos dois modelos, lado a lado, em `amostra_<data e hora>.md`; mostra o custo e pergunta antes |
+| `python -m campos tudo --modelo haiku\|sonnet` | As petições sem mapa e os nomes sem papel; mostra o custo e pergunta antes |
+| `python -m campos situacao` | Quantas têm mapa, quantas faltam e quanto custou; não gasta nem grava |
 
 ---
 
