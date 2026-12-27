@@ -63,6 +63,13 @@ Só para o responsável. **Gasta API: cerca de US$ 0,19 se as propostas servirem
 
 Na página de revisão, em "Casos difíceis", clique em "Selecionar todos" e em "Mandar para a API". As propostas que a API já escreveu são conferidas primeiro; ela só escreve de novo as que não servirem. Isto precisa do código do brief 058 na pasta usada pela página.
 
+### Os guardrails (brief 059)
+
+Só para o responsável, na página de revisão, na aba "Guardrails". Precisa do código do brief 059 na pasta usada pela página. Enquanto não houver aprovação, nenhuma regra vale para as próximas petições: convém aprovar antes do próximo ensaio.
+
+1. **K0001 e K0002** esperam a decisão. A K0001 tem um texto sugerido, com o botão "Usar este texto". Não gasta API.
+2. **"Procurar erros repetidos nos lotes". Gasta API: provável de US$ 0,52 e no máximo US$ 1,43.** Lê 282 problemas de 249 petições, num pedido só. A página mostra o custo antes e só roda com a confirmação.
+
 ### Revisão das petições dos lotes pela API (brief 053)
 
 Só para o responsável. **Gasta API, até US$ 75.** Tem de começar antes de 26/12/2026, às 19h, horário de Brasília.

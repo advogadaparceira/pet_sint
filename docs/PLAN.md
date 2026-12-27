@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 059 · Guardrails aprovados pelo responsável, e correção só nesta petição · concluído · ver o relatório do 059 · 2026-12-27
 - 058 · A API acha e confere, a LLM local escreve · concluído · ver o relatório do 058 · 2026-12-26
 - 057 · Propagação pela LLM local, e casos difíceis para o responsável · concluído · ver o relatório do 057 · 2026-12-26
 - 056 · O responsável não fica preso à lista de normas, e a correção que pede fundamento só lê as seções sem norma · concluído · ver o relatório do 056 · 2026-12-26
