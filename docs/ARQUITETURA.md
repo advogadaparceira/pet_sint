@@ -212,6 +212,7 @@ pet_sint/
 │   │   ├── extracao.py
 │   │   ├── regras.py
 │   │   ├── citacoes.py
+│   │   ├── citacao_completa.py    (o número da lei em toda citação, brief 061; 7.13)
 │   │   ├── dados_reais.py
 │   │   ├── checklist.py
 │   │   ├── local.py
@@ -254,6 +255,7 @@ pet_sint/
 │   ├── test_ancora.py
 │   ├── test_comparacao.py
 │   ├── test_citacoes.py
+│   ├── test_citacao_completa.py  (brief 061)
 │   ├── test_ficticios.py
 │   ├── test_dados_reais.py
 │   ├── test_estado.py
@@ -293,7 +295,7 @@ pet_sint/
 │   ├── test_sugestao_elemento.py           (brief 037)
 │   ├── test_variantes.py                   (brief 038)
 │   ├── test_medicao_modelo_local.py        (brief 039)
-│   ├── test_campos_candidatos.py, test_campos_mapa.py, test_campos_comandos.py   (brief 060)
+│   ├── test_campos_candidatos.py, test_campos_mapa.py, test_campos_comandos.py   (briefs 060 e 061)
 │   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
 │   ├── test_enderecamento.py               (brief 043)
 │   ├── test_pendencia.py                   (brief 044)
@@ -462,7 +464,9 @@ Há pelo menos uma trava que **proíbe** uma combinação cruzando campos (juiza
 
 **`dados/elementos/`** — O catálogo de elementos aprovado pelo responsável, o mapa dos tipos e as variantes aprovadas (7.6 e 7.10). Cada versão do catálogo é um arquivo novo. `grupos_de_leitura.json` diz, por código de elemento, o que é formal, repetido ou próprio do caso (7.8, item 7).
 
-**`dados/acervo/regras_de_forma.json`** — As trocas de forma que valem para o banco inteiro, sem IA (7.11). A primeira, `F0001`, troca a lacuna `___`, `___ª` ou `___º` por `[Nº]` quando a palavra seguinte é Vara, Juizado, Região, Turma, Câmara, Zona, Junta ou Seção.
+**`dados/acervo/regras_de_forma.json`** — As trocas de forma que valem para o banco inteiro, sem IA (7.11). A primeira, `F0001`, troca a lacuna `___`, `___ª` ou `___º` por `[Nº]` quando a palavra seguinte é Vara, Juizado, Região, Turma, Câmara, Zona, Junta ou Seção. A segunda, `F0002` (brief 061), tem `especie: "citacao_completa"`: põe a lei, com o número, em toda citação (7.13).
+
+**`dados/normas/nomes_das_leis.json`** — De cada lei, os nomes e as siglas com que o texto a chama e o complemento que cada um ganha ("CDC" → "CDC – Lei 8.078/90"). Lei nova entra com uma linha.
 
 ### 2.3 Instruções aos modelos
 
@@ -555,6 +559,7 @@ Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente
 - **`test_api_le_e_confere.py`** (brief 058) — a API lê e confere, a LLM local escreve; a correção que obriga a escolher uma norma; a conferência em grupos; o aviso dos 20%; e "Repor o subtítulo".
 - **`test_guardrails.py`** e **`test_so_esta_peticao.py`** (brief 059) — a regra que só vale depois de aprovada, em todas as portas; as propostas dos lotes; a conferência norma por norma; a correção que fica numa petição; e os dois avisos antes de salvar.
 - **`test_campos_candidatos.py`**, **`test_campos_mapa.py`** e **`test_campos_comandos.py`** (brief 060) — os números que são candidatos e os que ficam fora; a B07 inteira; a conferência da resposta, a conta e o resumo; o envio, o limite, a queda, a petição corrigida e a amostra.
+- **`test_citacao_completa.py`** (brief 061) — cada nome da tabela, o que já é completo e o que não se mexe, as 24 citações da base, duas aplicações iguais a uma, o leitor antes e depois, o banco, o desfazer, a petição nova, a peça da rodada e a rodada aberta antes.
 - **`test_acervo.py`** e **`test_propagacao.py`** (brief 054) — o banco inteiro, com lotes e rodada falsos: o alcance, as três camadas, o limite de gasto, a queda em cada gravação, o desfazer, as dúvidas e as rotas da página.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
 - **`test_vez_do_modelo_local.py`** (brief 045) — nenhum envio fora da vez; a recusa, a vez pedida de volta e os avisos; as conferências em lote, com a ordem das etapas e os vereditos de antes. O `conftest.py` barra as três funções do arquivo do porteiro que falam com o mundo.
@@ -763,7 +768,7 @@ Monta o pedido na ordem fixa (seção 7), com estrutura, ficha e trecho da tabel
 ### 5.6 Conferência (`fabrica/conferencia/`)
 
 - **`extracao.py`** grava o pedido ao Haiku com a instrução de extração e, quando a resposta chega, grava a extração estruturada da peça.
-- **`regras.py`** confere por programa: blocos obrigatórios presentes e na ordem; extração igual à ficha, com as tolerâncias do Anexo D; alçada; prazo; termos inequívocos; marca "DOCUMENTO SINTÉTICO — FICTÍCIO". É a primeira barreira, a mais barata. As travas não são conferidas aqui: valem sobre a ficha, e a extração da peça não lê os campos delas. Uma peça que se afasta da ficha em partes, juízo ou pedidos é reprovada por `coerencia_ficha`. Desde o brief 046, o item `estrutura` reprova também a linha de local e data repetida ou fora do Encerramento, e a violação de uma regra do programa criada pelo responsável, com a regra `correção do revisor K0000` (o id dela).
+- **`regras.py`** confere por programa: blocos obrigatórios presentes e na ordem; extração igual à ficha, com as tolerâncias do Anexo D; alçada; prazo; termos inequívocos; marca "DOCUMENTO SINTÉTICO — FICTÍCIO". É a primeira barreira, a mais barata. As travas não são conferidas aqui: valem sobre a ficha, e a extração da peça não lê os campos delas. Uma peça que se afasta da ficha em partes, juízo ou pedidos é reprovada por `coerencia_ficha`. Desde o brief 046, o item `estrutura` reprova também a linha de local e data repetida ou fora do Encerramento, e a violação de uma regra do programa criada pelo responsável, com a regra `correção do revisor K0000` (o id dela). Desde o brief 061, o item `citacao_fora_da_tabela` reprova também a citação que o programa não conseguiu completar, com a regra `citação incompleta` (7.13).
 - **`citacoes.py`** encontra cada citação de lei, inclusive as compostas (múltipla, com parte do artigo, por intervalo e elíptica), e toda menção a norma sem artigo (lei, decreto, resolução, súmula, tema, enunciado, julgado, "jurisprudência pacífica"). Regra do responsável, de 25/12/2026 (brief 047): **é totalmente proibido súmula ou legislação inventada.** A peça só cita norma da tabela, e o que o programa não consegue confirmar reprova, nunca vira só um aviso. Reprovam: a norma fora da tabela; o inciso ou a alínea que não está no texto conferido do dispositivo; e o artigo sem o nome da lei, que continua indo também para o checklist como pergunta. **A lista impede a IA de inventar; não limita o responsável** (decisão de 26/12/2026, brief 056): a norma que ele escreve numa correção e que não está na tabela entra em `saida/acervo/normas_do_responsavel.jsonl` e passa a valer com a tabela, exatamente como ele a citou (o art. 39, III, não libera o inciso X; o artigo sem inciso vale o caput; súmula, tema e julgado valem pelo texto igual). `citacoes.normas(arquivos)` é o ponto único que junta as duas. A tabela não muda, e aprovar um trecho da IA não acrescenta norma.
   - **As portas.** Norma fora da lista não entra por porta nenhuma: petição nova, correção na página ou no formulário, trecho atualizado, banco de exemplos, pedido à IA e publicação. O artigo sem o nome da lei reprova só a petição nova e a publicação: não impede o responsável de aprovar ou corrigir trecho, porque há petições já aprovadas com esse caso.
   - **O que a IA recebe.** A ficha do elemento vai para o pedido sem a linha "Fundamento" e sem as frases, em "Consequência" e "Erros comuns", com norma que não se confirma. A página mostra a ficha inteira.
@@ -1208,12 +1213,12 @@ Comando fora da esteira, que não passa pelo `estado.py` nem pelo congelamento. 
 
 As petições são modelos para um agente de IA escrever casos reais. O agente recebe o texto com campos no lugar dos dados do caso (`[VALOR MENSAL DO PACOTE]`), e o número que vem da lei continua escrito. O texto do banco não muda. A pasta fica fora da fábrica e do congelamento.
 
-1. **Candidatos** (`candidatos.py`). O programa numera, no texto da versão atual sem os marcadores: valor em reais, percentual, data completa, número seguido de uma unidade da lista do `config.toml` (com até uma palavra no meio) e a quantidade ao lado de `×`. O valor por extenso é outro candidato. Não vão à IA: o que está entre colchetes, em citação de norma ou de julgado, em "doc. 3", na numeração e em "uma vez que". Número com unidade fora da lista não é candidato e continua no texto.
+1. **Candidatos** (`candidatos.py`). O programa numera, no texto da versão atual sem os marcadores, **todo número em algarismo** (brief 061): valor em reais, percentual, data completa, ano solto de 1900 a 2099 (tipo `ano`) e quantidade, com unidade ou sem ela, também em célula de tabela, nos dois lados de um intervalo e nas horas ("22h15" são dois). Por extenso, de "dois" em diante, antes de qualquer palavra; "um" e "uma", só antes de uma unidade da lista do `config.toml`. O valor por extenso é outro candidato. O número em tabela vai com o título da coluna e a linha inteira. Não vão à IA: o que está entre colchetes, em citação de norma ou de julgado (com o número da lei que a 7.13 acrescenta, a lista de súmulas e o ano da lei), em "doc. 3", na numeração, em "uma vez que", o ordinal e o algarismo grudado numa letra ("m2").
 2. **Resposta** (`instrucoes/mapear.md`). `campos` (nome, ocorrências e conta), `ficam` (lei, praxe ou outro), `papeis` e o resumo (`problema`, `resumo`, `momento`, `provas`).
 3. **Conferência** (`mapa.py`). Toda ocorrência uma vez; um valor por campo; nome no formato, sem repetição e diferente dos que já estão no texto; resumo sem número, colchete nem artigo; e, com os exemplos de volta, texto idêntico. Falha: um reenvio só daquela petição, com o motivo; depois, pendente. Conta que não fecha, com tolerância de um centavo: o campo fica, a conta sai e vai para a lista do relatório. A conta é lida símbolo por símbolo (`contas.py`) e nunca é executada como código.
 4. **Papel dos nomes que já existem** (`equivalencias.py`). Grupos de 200 nomes → dado, papel e ordem. O nome que muda de papel recebe `depende`, e o papel vem no pedido da petição. Nome conhecido não é perguntado de novo.
 5. **Arquivos**, só em `saida/campos/`: `mapas.jsonl`, `equivalencias.jsonl`, `pedidos/` (uma onda por arquivo, e `andamento.jsonl`), `respostas/`, `gasto.jsonl` e as amostras, só acrescentados; `relatorio.md` é refeito.
-6. **Petição corrigida.** Se as frases com número e a sequência delas não mudaram, só as posições são refeitas, sem IA; senão, a petição volta para a fila. Mudar a lista de unidades não refaz os mapas prontos.
+6. **Petição corrigida.** Se as frases com número e a sequência delas não mudaram, só as posições são refeitas, sem IA; senão, a petição volta para a fila. O mapa guarda a versão da regra dos candidatos (`Buscador.regra`; o brief 061 é a 2): mapa de outra versão não serve, e a petição volta para a fila. Mudar só a lista de unidades não refaz os mapas prontos.
 7. **Envio** (`api.py`). API em lote, pela metade do preço, no desenho do brief 053: reserva do pior caso antes de enviar, recolhimento depois de uma queda, gasto anotado uma vez e um terminal por vez. Limite total no `config.toml` da pasta (US$ 10). O que ficou pendente só vai de novo com outro modelo ou com a instrução mudada.
 8. **Consumo:** `campos.mapa_atual(id)` e `campos.texto_para_o_agente(id)` devolvem o resultado ou `SemMapa`, com o motivo.
 
@@ -1222,6 +1227,16 @@ As petições são modelos para um agente de IA escrever casos reais. O agente r
 | `python -m campos amostra` | 40 petições nos dois modelos, lado a lado, em `amostra_<data e hora>.md`; mostra o custo e pergunta antes |
 | `python -m campos tudo --modelo haiku\|sonnet` | As petições sem mapa e os nomes sem papel; mostra o custo e pergunta antes |
 | `python -m campos situacao` | Quantas têm mapa, quantas faltam e quanto custou; não gasta nem grava |
+
+### 7.13 Lei com o número em toda citação (`fabrica/conferencia/citacao_completa.py`, brief 061)
+
+Decisão do responsável: toda citação diz a lei e o número dela, todas as vezes. Tudo é feito pelo programa, sem IA. **Na dúvida, ele não completa**: uma lei errada teria aparência de citação conferida.
+
+1. **O nome da lei** ganha o complemento de `nomes_das_leis.json`: "do CDC" → "do CDC – Lei 8.078/90". Vale o nome mais longo. Não muda o que já traz o número antes ou depois, o que está em título, colchetes, aspas ou linha de citação, nem o nome de outra lei ("Código Civil de 1916").
+2. **O artigo sem lei** recebe a que está escrita depois, na mesma frase; senão, a única da lista de normas da ficha que tem aquele artigo, com o parágrafo e o inciso; senão, a única citada na mesma petição; senão, a única da tabela da fábrica. Duas respostas: não completa.
+3. **No banco,** é a regra de forma `F0002` (7.11), no botão "Levar ao banco o que já foi decidido" e com o desfazer de sempre. O que ela não resolve vai para `saida/acervo/citacoes_a_completar.md`, refeito a cada vez (a versão anterior fica em `.historico/`); a página diz quantas são. Não é caso difícil nem pede leitura. As triagens e as propostas já pagas continuam valendo, e a correção que ficou por baixo da `F0002` ainda pode ser desfeita.
+4. **Nas petições novas,** o programa completa logo depois de a IA escrever e antes de conferir: na base (`base.py`), nas rodadas (`redacao.py`), na reescrita local e pela API e na versão correta do responsável (`propagacao.py`). A resposta da IA fica guardada como chegou. Depois, a citação que continua incompleta reprova, com a regra `citação incompleta` e o que falta. Nas cópias com erro plantado, não.
+5. **Rodada aberta antes não muda.** Na base, a rodada nova grava `saida/base/<rodada>/marca_da_rodada.json` antes do primeiro pedido; a que já tem pedido e não tem a marca segue como era. Nas rodadas, a marca é `citacao_completa` em `eNN_validacoes.json`.
 
 ---
 
