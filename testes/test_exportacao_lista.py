@@ -449,7 +449,7 @@ def test_com_tudo_confirmado_nenhum_campo_do_catalogo_sai_vazio(bancada: Bancada
     computador dele, e a prova com eles está no relatório do brief."""
     fontes = lista.ler_fontes(bancada.arquivos, bancada.dados)
     trocas = json.loads((bancada.dados / lista.TEXTOS_DA_LISTA).read_text("utf-8"))["trocas"]
-    assert len(trocas) == 36
+    assert len(trocas) == 37
     assert [x.partition(",")[0] for x in fontes.nao_trocados] == ["C37"] * 4
     citadas = lista.normas_da_lista(bancada.arquivos, bancada.dados)
     assert [n.norma for n in citadas if not n.chave] == []

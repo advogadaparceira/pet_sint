@@ -152,15 +152,22 @@ def _linhas(partes: Iterable[str]) -> str:
 
 
 _ORDINAL = r"\s*(?:[ºª°]|o\b|O\b)?"
+# A letra do número vem colada no traço (brief 063): em "Art. 40 - O Juiz", o "O" é do texto.
 _ARTIGO = re.compile(
-    rf"^Art(?:igo)?\.?\s*(\d+(?:\.\d{{3}})*){_ORDINAL}(?:\s*[-–]\s*([A-Z]{{1,2}})(?![a-zA-Z]))?",
+    rf"^Art(?:igo)?\.?\s*(\d+(?:\.\d{{3}})*){_ORDINAL}(?:\s*[-–]([A-Z]{{1,2}})(?![a-zA-Z]))?",
     re.M,
 )
 _PARAGRAFO = re.compile(
-    rf"^(?:§\s*(\d+){_ORDINAL}(?:\s*[-–]\s*([A-Z])(?![a-zA-Z]))?|(Par[áa]grafo\s+[úu]nico))",
+    rf"^(?:§\s*(\d+){_ORDINAL}(?:\s*[-–]([A-Z])(?![a-zA-Z]))?|(Par[áa]grafo\s+[úu]nico))",
     re.M | re.I,
 )
-_INCISO = re.compile(r"(?:^|(?<=[;:.,]\s))([IVXLCDM]+(?:-[A-Z])?)\s*[-–—]", re.M)
+_ROMANO = r"[IVXLCDM]+(?:-[A-Z])?"
+# A página da Constituição tem inciso sem o traço ("IX todos os julgamentos"): só no começo da
+# linha e antes de letra minúscula.
+_INCISO = re.compile(
+    rf"(?:^|(?<=[;:.,]\s))({_ROMANO})\s*[-–—]|^({_ROMANO}) (?=[a-zà-öø-ÿ])",
+    re.M,
+)
 _ALINEA = re.compile(r"(?:^|(?<=[;:.,]\s))([a-z])\s?\)", re.M)
 _REVOGADO = re.compile(r"^[\s.:\-–—()]*(revogad[oa]|vetad[oa])", re.I)
 _ADCT = re.compile(r"^ATO DAS DISPOSI[ÇC][ÕO]ES CONSTITUCIONAIS TRANSIT[ÓO]RIAS", re.M | re.I)
@@ -225,7 +232,7 @@ def _nos_artigos(artigos: Artigos, c: Citada) -> tuple[str, str]:
         dentro = partes.get(c.paragrafo)
         niveis = [dentro]
         if dentro is not None and c.inciso is not None:
-            incisos = {m[1]: t for m, t in reversed(_dividir(_INCISO, dentro)[1])}
+            incisos = {m[1] or m[2]: t for m, t in reversed(_dividir(_INCISO, dentro)[1])}
             dentro = incisos.get(c.inciso)
             niveis.append(dentro)
         if dentro is not None and c.alinea is not None:
@@ -269,10 +276,12 @@ class Pagina:
         self.com_riscado = _artigos(self._parte(self.inteiro))
 
     def _parte(self, texto: str) -> str:
-        """A página da Constituição traz o ADCT, que repete os números dos artigos."""
-        m = _ADCT.search(texto)
+        """A página da Constituição traz o ADCT, que repete os números dos artigos. O título
+        vem depois do primeiro artigo; antes dele, no índice, é só o link."""
+        primeiro = _ARTIGO.search(texto)
+        m = _ADCT.search(texto, primeiro.end()) if primeiro else None
         if m is None:
-            return texto
+            return "" if self.adct else texto
         return texto[m.start() :] if self.adct else texto[: m.start()]
 
     def situacao(self, c: Citada) -> tuple[str, str]:

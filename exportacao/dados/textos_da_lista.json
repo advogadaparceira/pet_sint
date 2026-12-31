@@ -1,6 +1,6 @@
 {
   "versao": "1",
-  "origem": "brief 051, versão 2, seção 6",
+  "origem": "brief 051, versão 2, seção 6; e brief 063, seção 2",
   "trocas": [
     {
       "elemento": "C18",
@@ -19,6 +19,12 @@
       "campo": "fundamento",
       "sai": "STF, RE 631.240 (Tema 350)",
       "entra": "Tema 350 do STF"
+    },
+    {
+      "elemento": "D03",
+      "campo": "fundamento",
+      "sai": "arts. 189 a 211",
+      "entra": "arts. 189 a 193 e 195 a 211"
     },
     {
       "elemento": "D10",

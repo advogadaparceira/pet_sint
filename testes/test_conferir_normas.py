@@ -146,6 +146,74 @@ def test_constituicao_e_adct_sao_lidos_separados() -> None:
     assert situacao(cn.ler_pagina(texto, adct=True), "97") == cn.CONFIRMADA
 
 
+# Brief 063: as páginas do Planalto como elas são ------------------------------------------------
+
+
+@pytest.mark.parametrize("traco", ["-", "–"])
+def test_a_palavra_depois_do_traco_nao_e_letra_do_artigo(traco: str) -> None:
+    p = cn.ler_pagina(
+        f"<p>Art. 40 {traco} O Juiz suspenderá.</p><p>§ 1º {traco} A petição será lida.</p>"
+        f"<p>§ 1º{traco}A O acréscimo.</p><p>§ 2º {traco} E mais.</p>"
+        f"<p>Art. 879. A conta.</p><p>Art. 879{traco}A O pagamento.</p>".encode()
+    )
+    assert list(p.artigos) == ["40", "879", "879-A"]
+    assert list(p.artigos["40"][0]) == ["caput", "1", "1-A", "2"]
+    assert p.texto(cn.Citada("40", "caput")) == f"{traco} O Juiz suspenderá."
+    assert p.texto(cn.Citada("40", "1")) == f"{traco} A petição será lida."
+    assert p.texto(cn.Citada("40", "1-A")) == "O acréscimo."
+    assert p.texto(cn.Citada("879-A", "caput")) == "O pagamento."
+
+
+INDICE_DA_CONSTITUICAO = (
+    "<p>CONSTITUIÇÃO DA REPÚBLICA FEDERATIVA DO BRASIL DE 1988</p>"
+    "<p><a href='#adct'>Ato das Disposições Constitucionais Transitórias</a></p>"
+)
+CORPO_DA_CONSTITUICAO = (
+    "<p>Art. 5º Todos são iguais.</p><p>Art. 93. Lei complementar disporá:</p>"
+    "<p>VIII - o ato de remoção;</p><p>IX todos os julgamentos serão públicos;</p>"
+    "<p>X - as decisões, na forma do inciso IX todos os dias;</p><p>Art. 200. Ao sistema.</p>"
+)
+ADCT = (
+    "<p>ATO DAS DISPOSIÇÕES CONSTITUCIONAIS TRANSITÓRIAS</p>"
+    "<p>Art. 5º Não se aplica.</p><p>Art. 97. Precatórios.</p>"
+)
+
+
+def test_o_link_do_adct_no_indice_nao_e_o_comeco_dele() -> None:
+    conteudo = (INDICE_DA_CONSTITUICAO + CORPO_DA_CONSTITUICAO + ADCT).encode()
+    constituicao, adct = cn.ler_pagina(conteudo), cn.ler_pagina(conteudo, adct=True)
+    assert list(constituicao.artigos) == ["5", "93", "200"]
+    assert list(adct.artigos) == ["5", "97"]
+    quinto = cn.Citada("5", "caput")
+    assert constituicao.texto(quinto) == "Todos são iguais."
+    assert adct.texto(quinto) == "Não se aplica."
+    assert situacao(adct, "200") == cn.NAO_EXISTE
+    assert situacao(constituicao, "97") == cn.NAO_EXISTE
+
+
+@pytest.mark.parametrize("comeco", ["", INDICE_DA_CONSTITUICAO])
+def test_sem_o_titulo_do_adct_nenhum_artigo_dele_se_confirma(comeco: str) -> None:
+    conteudo = (comeco + CORPO_DA_CONSTITUICAO).encode()
+    adct = cn.ler_pagina(conteudo, adct=True)
+    assert adct.artigos == {}
+    assert {situacao(adct, n) for n in ("5", "93", "200")} == {cn.NAO_PROVADA}
+    assert list(cn.ler_pagina(conteudo).artigos) == ["5", "93", "200"]
+
+
+def test_inciso_sem_traco_so_no_comeco_da_linha() -> None:
+    p = cn.ler_pagina(CORPO_DA_CONSTITUICAO.encode())
+    assert p.texto(cn.Citada("93", "caput", "VIII")) == "o ato de remoção;"
+    assert p.texto(cn.Citada("93", "caput", "IX")) == "todos os julgamentos serão públicos;"
+    assert p.texto(cn.Citada("93", "caput", "X")).endswith("do inciso IX todos os dias;")
+    # No meio da linha, nem depois da pontuação; e palavra em maiúscula não é inciso.
+    p = cn.ler_pagina(
+        b"<p>Art. 1. (...) no inciso IX todos; X os demais.</p><p>II Dos Bens</p><p>V - y</p>"
+    )
+    assert situacao(p, "1", "caput", "V") == cn.CONFIRMADA
+    for fora in ("IX", "X", "II"):
+        assert situacao(p, "1", "caput", fora) == cn.NAO_EXISTE, fora
+
+
 def test_pagina_sem_artigos_nunca_confirma() -> None:
     for conteudo in (INICIO[CP], INICIO[PDF], b""):
         assert situacao(cn.ler_pagina(conteudo), "1") == cn.NAO_PROVADA
