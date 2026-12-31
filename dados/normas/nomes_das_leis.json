@@ -1,5 +1,5 @@
 {
-  "versao": "2026-12-27",
+  "versao": "2026-12-31",
   "leis": [
     {"nomes": ["CDC", "Código de Defesa do Consumidor"], "lei": "Lei 8.078/90", "citar": "do CDC"},
     {"nomes": ["CPC", "Código de Processo Civil"], "lei": "Lei 13.105/2015", "citar": "do CPC"},
@@ -7,7 +7,7 @@
     {"nomes": ["CLT", "Consolidação das Leis do Trabalho"], "lei": "Decreto-Lei 5.452/43", "citar": "da CLT"},
     {"nomes": ["CPP", "Código de Processo Penal"], "lei": "Decreto-Lei 3.689/41", "citar": "do CPP"},
     {"nomes": ["CP", "Código Penal"], "lei": "Decreto-Lei 2.848/40", "citar": "do Código Penal"},
-    {"nomes": ["CTN", "Código Tributário Nacional"], "lei": "Lei 5.172/66", "citar": "do Código Tributário Nacional"},
+    {"nomes": ["CTN", "Código Tributário Nacional", "Código Tributário"], "lei": "Lei 5.172/66", "citar": "do Código Tributário Nacional"},
     {"nomes": ["LEP", "Lei de Execução Penal"], "lei": "Lei 7.210/84", "citar": "da Lei de Execução Penal"},
     {"nomes": ["CTB", "Código de Trânsito Brasileiro", "Código de Trânsito"], "lei": "Lei 9.503/97", "citar": "do Código de Trânsito Brasileiro"},
     {"nomes": ["ECA", "Estatuto da Criança e do Adolescente"], "lei": "Lei 8.069/90", "citar": "do Estatuto da Criança e do Adolescente"},

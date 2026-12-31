@@ -1051,6 +1051,8 @@ def _api_propagacao(estado: _Estado, _: dict[str, str]) -> dict[str, Any]:
             {
                 "causa": causa.id,
                 "nome": causa.nome,
+                # Brief 062: o conserto volta com a petição inteira e a ficha.
+                "inteira": causa.id == propagacao.CONSERTO.id,
                 "contas": {k: len(ids) for k, ids in contas.items()},
                 "itens": [
                     {

@@ -1025,12 +1025,13 @@ function linhaDoItem(c, i) {
   const t = estado.trocas[k];
   const alvo = { causa: c.causa, peticao: i.peticao, parte: i.parte };
   return el("div", { style: "margin-top: 8px" },
-    el("button", { type: "button", class: "ligacao", "aria-expanded": t ? "true" : "false", onclick: () => abrirTroca(k, alvo) }, i.peticao + ", trecho " + i.parte),
+    el("button", { type: "button", class: "ligacao", "aria-expanded": t ? "true" : "false", onclick: () => abrirTroca(k, alvo) }, i.peticao + (i.parte ? ", trecho " + i.parte : ", ficha")),
     t ? el("div", { class: "troca" },
       i.motivo ? el("div", null, i.motivo) : null,
       el("div", { class: i.situacao === "mudou" ? "antes" : "depois" }, t.antes),
       t.depois ? el("div", { class: "pequeno" }, i.situacao === "duvida" ? "Proposta:" : i.situacao === "desfeita" ? "Voltou a ser:" : "Ficou assim:") : null,
       t.depois ? el("div", { class: "depois" }, t.depois) : null,
+      c.inteira && (i.situacao === "mudou" || i.situacao === "desfeita") ? el("div", { class: "pequeno" }, "Vale para a petição inteira, com a ficha: os trechos dependem um do outro.") : null,  // brief 062
       i.situacao === "mudou" ? el("button", { type: "button", class: "desfazer", onclick: () => voltar("/api/desfazer", alvo) }, "Desfazer nesta") : null,
       i.situacao === "desfeita" ? el("button", { type: "button", class: "desfazer", onclick: () => voltar("/api/refazer", alvo) }, "Aplicar de novo nesta") : null) : null);
 }

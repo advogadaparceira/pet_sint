@@ -11,6 +11,7 @@ import pytest
 from fabrica import acervo, elementos, estado, propagacao, redacao
 from fabrica.comum.arquivos import Arquivos
 from fabrica.comum.formatos import (
+    CitacoesResolvidas,
     ConferenciaDeTrocas,
     ResultadoItem,
     ResultadoProgramaBase,
@@ -61,7 +62,7 @@ COMPLEMENTOS = {
     "Decreto-Lei 5.452/43": ["CLT", "Consolidação das Leis do Trabalho"],
     "Decreto-Lei 3.689/41": ["CPP", "Código de Processo Penal"],
     "Decreto-Lei 2.848/40": ["CP", "Código Penal"],
-    "Lei 5.172/66": ["CTN", "Código Tributário Nacional"],
+    "Lei 5.172/66": ["CTN", "Código Tributário Nacional", "Código Tributário"],
     "Lei 7.210/84": ["LEP", "Lei de Execução Penal"],
     "Lei 9.503/97": ["CTB", "Código de Trânsito Brasileiro", "Código de Trânsito"],
     "Lei 8.069/90": ["ECA", "Estatuto da Criança e do Adolescente"],
@@ -202,7 +203,6 @@ def test_o_nome_com_o_ano_da_propria_lei() -> None:
         "art. 7º da LGPD",
         "a Lei Geral de Proteção de Dados",
         "o Código Penal Militar",
-        "o Código Tributário diz o mesmo",
         "Lei do Superendividamento",
     ],
 )
@@ -796,6 +796,92 @@ def test_a_rodada_aberta_antes_nao_muda(tmp_path: Path) -> None:
     rascunho, item = _receber(amb, f"{INCOMPLETO} Cabe a Lei do Inquilinato.")
     assert INCOMPLETO in rascunho
     assert all(d.regra != "citação incompleta" for d in item.divergencias)
+
+
+# --- brief 062, parte B: as citações que faltaram --------------------------------------
+
+
+# A tabela do brief, escrita de novo aqui.
+RESOLVIDAS = [
+    (
+        "L05_47_v2",
+        "art. 1º, parágrafo único, I e II, da Resolução",
+        "art. 1º, parágrafo único, I e II, da Resolução CNJ 586/2024",
+    ),
+    ("L08_01_v2", "art. 28-A do Decreto", "art. 28-A do Decreto 2.181/1997"),
+    ("L08_02_v2", "art. 45 do Decreto", "art. 45 do Decreto 2.181/1997"),
+    ("L08_02_v2", "art. 28 do Decreto", "art. 28 do Decreto 2.181/1997"),
+    ("L08_10_v2", "art. 40, § 2º, do Decreto", "art. 40, § 2º, do Decreto 2.181/1997"),
+    ("L08_10_v2", "arts. 25 e 28 do Decreto", "arts. 25 e 28 do Decreto 2.181/1997"),
+    ("L08_21_v2", "art. 144-A, §§ 1º e 2º", "art. 144-A, §§ 1º e 2º, do Decreto 6.514/2008"),
+    ("L08_23_v2", "art. 144-A, §§ 1º e 2º", "art. 144-A, §§ 1º e 2º, do Decreto 6.514/2008"),
+    ("L08_25", "art. 144-A, § 1º", "art. 144-A, § 1º, do Decreto 6.514/2008"),
+    ("L08_31_v2", "arts. 4º e 123 do Decreto", "arts. 4º e 123 do Decreto 6.514/2008"),
+    ("L08_35_v2", "art. 4º do Decreto", "art. 4º do Decreto 6.514/2008"),
+    (
+        "L08_44",
+        "art. 36, § 6º, do Regimento Interno",
+        "art. 36, § 6º, do Regimento Interno do TSE",
+    ),
+    (
+        "L08_45_v2",
+        "art. 36, § 7º, do Regimento Interno",
+        "art. 36, § 7º, do Regimento Interno do TSE",
+    ),
+    ("L10_014_v2", "art. 8º da resolução", "art. 8º da Resolução TCU 344/2022"),
+]
+
+
+@pytest.mark.parametrize(("peticao", "sai", "entra"), RESOLVIDAS)
+def test_a_citacao_resolvida_vale_so_para_a_peticao_dela(
+    peticao: str, sai: str, entra: str
+) -> None:
+    antes, depois = f"Cabe o pedido ({sai}).", f"Cabe o pedido ({entra})."
+    feita = C.resolver(peticao, antes)
+    assert feita.texto == depois
+    assert [(a.trecho, a.novo, a.frase) for a in feita.artigos] == [(sai, entra, depois)]
+    assert C.resolver(peticao, depois).texto == depois  # já completa: não muda
+    assert C.resolver("L01_01", antes).texto == antes
+    assert C.completar(depois).texto == depois
+
+
+def test_sao_as_catorze_do_brief() -> None:
+    lidas = ARQUIVOS.ler_json(citacao_completa.RESOLVIDAS, CitacoesResolvidas).citacoes
+    assert [(x.peticao, x.sai, x.entra) for x in lidas] == RESOLVIDAS
+
+
+def test_a_outra_frase_que_ja_traz_a_lei_nao_muda() -> None:
+    texto = (
+        "O prazo é de 60 dias (art. 144-A, § 1º, do Decreto 6.514/2008).\nVeja o art. 144-A, § 1º."
+    )
+    primeira, segunda = C.resolver("L08_25", texto).texto.split("\n")
+    assert primeira == texto.split("\n")[0]
+    assert segunda == "Veja o art. 144-A, § 1º, do Decreto 6.514/2008."
+
+
+def test_o_codigo_tributario_sozinho_e_o_nacional() -> None:
+    assert C.completar("O Código Tributário diz o mesmo.").texto == (
+        "O Código Tributário – Lei 5.172/66 diz o mesmo."
+    )
+
+
+@pytest.mark.parametrize(
+    "dono",
+    ["do Município", "do município", "Municipal", "municipal", "Estadual", "do Estado", "local"],
+)
+def test_o_codigo_tributario_de_outro_fica_como_esta(dono: str) -> None:
+    texto = f"O art. 12 do Código Tributário {dono} diz o mesmo."
+    assert C.completar(texto).texto == texto
+
+
+def test_a_regra_leva_a_resolvida_ao_banco_e_desfaz(amb: Ambiente, lotes: Lotes) -> None:
+    lotes.por("L08_25", ("C11", "Peço prazo (art. 144-A, § 1º)."))
+    antes = texto_atual(amb, "L08_25")
+    _levar(amb)
+    assert "(art. 144-A, § 1º, do Decreto 6.514/2008)" in texto_atual(amb, "L08_25")
+    assert propagacao.citacoes_a_completar(amb.arquivos) == 0
+    propagacao.desfazer("F0002", amb.servicos)
+    assert texto_atual(amb, "L08_25") == antes
 
 
 # --- 4: as instruções -------------------------------------------------------------------

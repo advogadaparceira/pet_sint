@@ -36,6 +36,10 @@ de norma, a IA só lê as seções que não citam nenhuma. As que o motivo manda
 O que já foi feito é lido do disco, das versões e das linhas gravadas; nada é olhado nem
 pedido duas vezes. Por isso aplicar de novo continua de onde parou, e a petição que entrou
 no banco depois recebe as correções antigas.
+
+Brief 062: `P0001` é o conserto dos erros confirmados nos lotes. Quem o escreve e o aplica é o
+pacote `conserto/`; aqui ele só aparece na página, é desfeito, com a petição inteira de uma vez,
+e não faz a IA ler de novo o trecho que mudou.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ import datetime
 import functools
 import hashlib
 import itertools
+import json
 import math
 import re
 from collections import Counter
@@ -63,6 +68,7 @@ from fabrica.comum.formatos import (
     ROTULO_POR_NOME,
     AtualizacaoTrecho,
     CamadaDaTroca,
+    CamposDaFicha,
     ConferenciaDeTrocas,
     Correcao,
     CorrecaoClassificada,
@@ -220,6 +226,10 @@ class Causa:
         return self.classificada is None or self.classificada.depende_do_caso
 
 
+CONSERTO = Causa(id="P0001", nome="Erros confirmados na revisão dos lotes")  # brief 062
+FICHA = 0  # a parte da ficha, no conserto: as da petição começam em 1
+
+
 def _sem_titulos(texto: str) -> str:
     return "\n".join(li for li in texto.split("\n") if not li.lstrip().startswith("#"))
 
@@ -268,9 +278,14 @@ def completas(
     p: acervo.Peticao, completador: citacao_completa.Completador
 ) -> dict[int, citacao_completa.Completa]:
     """Brief 061: cada trecho da petição, por parte, com as citações completas. É a petição
-    inteira de uma vez: o que se completa num trecho diz a lei do artigo de outro."""
-    feitas = _completar(completador, tuple(t.texto for t in p.trechos), p.normas, p.texto)
-    return {t.parte: f for t, f in zip(p.trechos, feitas, strict=True)}
+    inteira de uma vez: o que se completa num trecho diz a lei do artigo de outro. Brief 062:
+    antes, as citações que o responsável resolveu nesta petição."""
+    resolvidas = [completador.resolver(p.id, t.texto) for t in p.trechos]
+    feitas = _completar(completador, tuple(r.texto for r in resolvidas), p.normas, p.texto)
+    return {
+        t.parte: replace(f, artigos=[*r.artigos, *f.artigos]) if r.artigos else f
+        for t, r, f in zip(p.trechos, resolvidas, feitas, strict=True)
+    }
 
 
 def _inteiro(texto: str) -> str:
@@ -657,6 +672,7 @@ class Feita:
     numero: int
     trecho_antigo: str = ""
     trecho_novo: str = ""
+    ja_lidas: frozenset[str] = frozenset()  # brief 062
 
 
 _ACOES: dict[str, Literal["trocar", "desfazer", "refazer"]] = {
@@ -724,7 +740,13 @@ class Historico:
                     o.trecho_novo,
                 ),
             )
-        for lista in acervo._versoes(arquivos).values():
+        gravadas = acervo.gravadas(arquivos)
+        for das_fichas in gravadas.fichas.values():
+            for f in das_fichas:
+                antiga, nova = f.antiga.model_dump_json(), f.nova.model_dump_json()
+                feita = Feita(f.causa, "conteudo", f.acao, antiga, nova, 1, f.numero)
+                self._somar((f.peticao, FICHA), feita)
+        for lista in gravadas.textos.values():
             for v in lista:
                 self._somar(
                     (v.peticao, v.parte),
@@ -736,6 +758,7 @@ class Historico:
                         v.texto_novo,
                         v.ocorrencias,
                         v.numero,
+                        ja_lidas=frozenset(v.ja_lidas),
                     ),
                 )
         self.linhas: dict[tuple[str, str, int], Propagacao] = {
@@ -781,7 +804,9 @@ class Historico:
         """As trocas que ainda valem no trecho, a mais nova no fim."""
         pilha: list[Feita] = []
         for f in self.feitas.get(onde, []):
-            if f.acao == "desfazer":
+            if f.acao == "desfazer" and f.causa == CONSERTO.id:
+                del pilha[self._fundo_do_conserto(pilha) :]
+            elif f.acao == "desfazer":
                 # Brief 061: a correção é desfeita também com a regra das citações por cima.
                 n = len(pilha) - 1
                 while n > 0 and pilha[n].causa in self._das_citacoes - {f.causa}:
@@ -790,6 +815,43 @@ class Historico:
             else:
                 pilha.append(f)
         return pilha
+
+    def _fundo_do_conserto(self, pilha: Sequence[Feita]) -> int:
+        """Brief 062: onde começa, no alto da pilha, o que o desfazer do conserto tira: todos os
+        consertos seguidos, com a regra das citações entre eles e por cima. Sem conserto no
+        alto, o tamanho da pilha."""
+        fundo = n = len(pilha)
+        while n > 0 and pilha[n - 1].causa in {CONSERTO.id, *self._das_citacoes}:
+            n -= 1
+            if pilha[n].causa == CONSERTO.id:
+                fundo = n
+        return fundo
+
+    def do_conserto(self, onde: Onde) -> list[Feita]:
+        """O que está no alto da pilha a partir do primeiro conserto que ainda vale."""
+        pilha = self.por_cima(onde)
+        return pilha[self._fundo_do_conserto(pilha) :]
+
+    def ja_lidas(self, onde: Onde, texto: str) -> frozenset[str]:
+        """As correções que não alcançavam o trecho antes do conserto, enquanto o texto é o
+        dele: não o leem de novo."""
+        do_conserto = self.do_conserto(onde)
+        if not do_conserto or do_conserto[-1].novo != texto:
+            return frozenset()
+        return next(f.ja_lidas for f in reversed(do_conserto) if f.causa == CONSERTO.id)
+
+    def textos_anteriores(self, onde: Onde, texto: str) -> list[str]:
+        """O que o trecho dizia antes da regra das citações e antes do conserto: a leitura já
+        paga sobre um destes textos continua valendo."""
+        antes = [self.antes_das_citacoes(onde, texto)]
+        do_conserto = self.do_conserto(onde)
+        if do_conserto and do_conserto[-1].novo == texto:
+            pilha = self.por_cima(onde)
+            antes += [f.antigo for f in reversed(do_conserto)]
+            abaixo = pilha[: len(pilha) - len(do_conserto)]
+            if abaixo and abaixo[-1].causa in self._das_citacoes:
+                antes.append(abaixo[-1].antigo)
+        return list(dict.fromkeys(antes))
 
     def antes_das_citacoes(self, onde: Onde, texto: str) -> str:
         """Brief 061: o texto que o trecho tinha antes de a regra completar as citações."""
@@ -1043,15 +1105,20 @@ class Falta:
         t: acervo.Trecho,
         triagens: Mapping[tuple[str, str, str], Triagem],
         reescritas: Mapping[tuple[str, Exato], ReescritaUnica],
-        antes: str,
+        antes: Sequence[str],
     ) -> None:
         """Um trecho para a camada 3, com o que a IA já respondeu sobre o texto dele.
-        `antes`: o texto sem as citações completas (brief 061); a resposta já paga vale."""
-        anterior = replace(t, texto=antes)
+        `antes`: os textos anteriores, o primeiro sem as citações completas (brief 061) e os
+        outros de antes do conserto (brief 062); a leitura já paga vale. A reescrita pronta só
+        vale para o primeiro: a dos outros apagaria o conserto."""
+        anterior = replace(t, texto=antes[0])
         pronta = reescritas.get((self.causa.id, _exato(t)))
         pronta = pronta or reescritas.get((self.causa.id, _exato(anterior)))
-        lida = triagens.get((self.causa.id, _chave(t), p.contexto))
-        lida = lida or triagens.get((self.causa.id, _chave(anterior), p.contexto))
+        lidas = (
+            triagens.get((self.causa.id, _chave(replace(t, texto=x)), p.contexto))
+            for x in (t.texto, *antes)
+        )
+        lida = next((x for x in lidas if x is not None), None)
         if pronta is not None and p.origem != acervo.BASE:
             self.prontos.append((p, t, pronta))
         elif lida is not None:
@@ -1141,8 +1208,11 @@ def _falta(
             novo = sem_ia(causa, p, t, completador, prontas)
             if novo is not None:
                 (falta.iguais if novo.camada == "texto_igual" else falta.formas).add(p.id)
-            elif _candidato(causa, p, t, sem_norma):
-                falta.somar(p, t, triagens, reescritas, historico.antes_das_citacoes(onde, t.texto))
+            elif causa.id not in historico.ja_lidas(onde, t.texto) and _candidato(
+                causa, p, t, sem_norma
+            ):
+                antes = historico.textos_anteriores(onde, t.texto)
+                falta.somar(p, t, triagens, reescritas, antes)
     return falta
 
 
@@ -1274,6 +1344,20 @@ class Levantamento:
             escolhe_norma=causa.escolhe_norma,
         )
 
+    def nao_alcancam(
+        self, lista: Iterable[Causa], p: acervo.Peticao, t: acervo.Trecho
+    ) -> list[str]:
+        """Brief 062: das correções já feitas, as que nada têm a fazer neste trecho como ele
+        está. O conserto não as faz ler o texto novo."""
+        completador = citacao_completa.ler(self.servicos.arquivos)
+        return [
+            causa.id
+            for causa in lista
+            if causa.regra is None
+            and sem_ia(causa, p, t, completador, {}) is None
+            and not _candidato(causa, p, t, self._sem_norma)
+        ]
+
     def da_api(self, causa: Causa, onde: Iterable[Onde]) -> Falta:
         """Brief 057, seção 4: só estes trechos, com o que a API já tiver respondido. Brief
         058: a proposta que ela já escreveu vem antes de tudo."""
@@ -1287,8 +1371,8 @@ class Levantamento:
                 continue
             x = self.historico.linha(causa, (peticao, parte))
             da_api = x is not None and (x.camada, x.quem) == ("conteudo", "api")
-            antes = self.historico.antes_das_citacoes((peticao, parte), t.texto)
-            anterior = replace(t, texto=antes)
+            antes = self.historico.textos_anteriores((peticao, parte), t.texto)
+            anterior = replace(t, texto=antes[0])
             decidida = any((causa.id, _exato(y)) in reescritas for y in (t, anterior))
             if x is not None and da_api and x.proposta and not decidida:
                 falta.propostas.append((p, t, x.proposta))
@@ -2072,7 +2156,9 @@ class _Aplicacao:
         regra = self._das_citacoes
         if regra is None or self.historico.visto(regra, (p.id, t.parte)):
             return novo
-        return self.conferente.completador.completar(novo, p.normas, p.texto).texto
+        completador = self.conferente.completador
+        resolvido = completador.resolver(p.id, novo).texto  # brief 062
+        return completador.completar(resolvido, p.normas, p.texto).texto
 
     def _completo_para(self, pares: Sequence[Par], novo: str) -> str:
         """Num grupo de petições, só o que vale em todas: o nome com o número, e a lei que o
@@ -3039,6 +3125,8 @@ class Volta:
 
 def _causa(id_: str, servicos: Servicos) -> Causa:
     """A causa pelo id; a que já não vale como modelo ainda pode ser desfeita."""
+    if id_ == CONSERTO.id:
+        return CONSERTO
     achada = next((c for c in causas(servicos) if id_ in c.ids), None)
     return achada if achada is not None else Causa(id=id_, nome=id_)
 
@@ -3065,6 +3153,8 @@ def _voltar(
     peticao: str | None,
     parte: int | None,
 ) -> Volta:
+    if id_ == CONSERTO.id:  # os trechos dependem um do outro: `parte` não conta
+        return _voltar_o_conserto(servicos, acao, peticao)
     causa = _causa(id_, servicos)
     banco, historico = acervo.ler(servicos), Historico(servicos.arquivos)
     completador = citacao_completa.ler(servicos.arquivos)
@@ -3114,6 +3204,114 @@ def _voltar(
         mudadas[p.id] = None
     acertar_normas(servicos)  # brief 056: a resposta desfeita leva as normas dela
     return Volta(list(mudadas), nao)
+
+
+def _voltar_o_conserto(
+    servicos: Servicos, acao: Literal["desfazer", "refazer"], peticao: str | None
+) -> Volta:
+    """Brief 062: o conserto volta com a petição inteira, com a ficha, ou não volta. Se outra
+    correção mexeu depois num dos trechos, tudo fica como está."""
+    banco, historico = acervo.ler(servicos), Historico(servicos.arquivos)
+    completador = citacao_completa.ler(servicos.arquivos)
+    fora = dict(banco.fora)
+    por_peticao: dict[str, list[int]] = {}
+    for id_, parte in sorted(historico.feitas):
+        ultima = historico.ultima_da(CONSERTO, (id_, parte))
+        if peticao in (None, id_) and ultima is not None:
+            por_peticao.setdefault(id_, [])
+            if (ultima.acao == "desfazer") == (acao == "refazer"):
+                por_peticao[id_].append(parte)
+    mudadas: list[str] = []
+    nao: list[tuple[str, str]] = []
+    for id_, partes in por_peticao.items():
+        if not partes:
+            continue
+        p = banco.peticoes.get(id_)
+        if p is None:
+            nao.append((id_, fora.get(id_, "a petição não está mais no banco")))
+            continue
+        novos: dict[int, str] = {}
+        ficha = None
+        for parte in partes:
+            volta = _volta_do_conserto(historico, completador, p, parte, acao)
+            if volta is None:
+                nao.append((id_, OUTRA_DEPOIS))
+                break
+            if parte == FICHA:
+                ficha = CamposDaFicha.model_validate_json(volta)
+            else:
+                novos[parte] = volta
+        else:
+            dito = f"{acao} {CONSERTO.id}, a pedido do responsável"
+            banco.trocar_juntas(
+                p,
+                novos,
+                ficha,
+                CONSERTO.id,
+                f"{acao} {servicos.relogio().isoformat()}",
+                acao=acao,
+                justificativas=dict.fromkeys(partes, dito),
+            )
+            mover_os_casos(historico, p, novos)
+            mudadas.append(id_)
+    acertar_normas(servicos)
+    return Volta(mudadas, nao)
+
+
+def _volta_do_conserto(
+    historico: Historico,
+    completador: citacao_completa.Completador,
+    p: acervo.Peticao,
+    parte: int,
+    acao: Literal["desfazer", "refazer"],
+) -> str | None:
+    """O texto a que a parte volta; None se outra correção mexeu nela depois."""
+    trecho = p.trecho(parte)
+    if parte == FICHA:
+        atual = acervo.campos_da_ficha(p.ficha_inteira).model_dump_json()
+    elif trecho is not None:
+        atual = trecho.texto
+    else:
+        return None
+    if acao == "refazer":
+        ultima = historico.ultima_da(CONSERTO, (p.id, parte))
+        return ultima.antigo if ultima is not None and ultima.novo == atual else None
+    do_conserto = historico.do_conserto((p.id, parte))
+    if not do_conserto or do_conserto[-1].novo != atual:
+        return None
+    volta = do_conserto[0].antigo
+    if any(f.causa != CONSERTO.id for f in do_conserto):  # brief 061: a regra continua valendo
+        volta = completador.resolver(p.id, volta).texto
+        volta = completador.completar(volta, p.normas, p.texto).texto
+    return volta
+
+
+def mover_os_casos(historico: Historico, p: acervo.Peticao, novos: Mapping[int, str]) -> None:
+    """Brief 062: o caso difícil de um trecho consertado continua aberto, com o texto novo e sem
+    a proposta, que foi escrita sobre o antigo e apagaria o conserto. No desfazer, ele volta
+    com a proposta que tinha."""
+    abertos = [
+        x
+        for (_, id_, parte), x in historico.linhas.items()
+        if id_ == p.id and parte in novos and x.situacao == "duvida"
+    ]
+    if not abertos:
+        return
+    lidas = historico.arquivos.ler_linhas(PROPAGACAO, Propagacao)
+    for x in abertos:
+        t = p.trecho(x.parte)
+        if t is None or x.texto != t.texto or historico.resolvida(x):
+            continue
+        novo = novos[x.parte]
+        do_texto = [
+            y.proposta
+            for y in lidas
+            if (y.causa, y.peticao, y.parte, y.texto) == (x.causa, x.peticao, x.parte, novo)
+        ]
+        proposta = do_texto[-1] if do_texto else ""
+        linha = x.model_copy(update={"texto": novo, "proposta": proposta})
+        historico.arquivos.acrescentar_linha(PROPAGACAO, linha)
+        historico.linhas[x.causa, x.peticao, x.parte] = linha
 
 
 def _levar_os_casos(
@@ -3197,7 +3395,7 @@ def resultado(servicos: Servicos) -> list[tuple[Causa, list[Item]]]:
     banco._ler_base()
     historico.situar(banco.peticoes.values())
     lista = []
-    for causa in causas(servicos):
+    for causa in [*causas(servicos), CONSERTO]:
         itens = _itens(causa, historico, banco)
         if itens:
             lista.append((causa, itens))
@@ -3212,6 +3410,8 @@ def _itens(causa: Causa, historico: Historico, banco: acervo.Acervo) -> list[Ite
             continue
         desfeita = ultima.acao == "desfazer"
         antes, depois = ultima.antigo, ultima.novo
+        if onde[1] == FICHA:
+            antes, depois = _fichas_lado_a_lado(antes, depois)
         itens.append(
             Item(
                 *onde,
@@ -3241,6 +3441,26 @@ def _itens(causa: Causa, historico: Historico, banco: acervo.Acervo) -> list[Ite
         motivo = a.motivo or a.justificativa
         itens.append(Item(peticao, parte, situacao, "conteudo", t.texto if t else "", "", motivo))
     return sorted(itens, key=lambda i: (i.peticao, i.parte))
+
+
+def _fichas_lado_a_lado(antiga: str, nova: str) -> tuple[str, str]:
+    """Só os campos que mudaram e, nas listas, só as linhas."""
+    antes, depois = json.loads(antiga), json.loads(nova)
+    lados: tuple[list[str], list[str]] = [], []
+    for campo in antes:
+        if antes[campo] == depois[campo]:
+            continue
+        nome = campo.replace("_", " ")
+        for lado, este, outro in zip(
+            lados, (antes, depois), (depois[campo], antes[campo]), strict=True
+        ):
+            valor = este[campo]
+            if isinstance(valor, list):
+                valor = "\n".join(f"- {x}" for x in valor if x not in outro) or "(nada)"
+                lado.append(f"{nome}:\n{valor}")
+            else:
+                lado.append(f"{nome}: {valor}")
+    return "\n\n".join(lados[0]), "\n\n".join(lados[1])
 
 
 # ---------------------------------------------------------------------------

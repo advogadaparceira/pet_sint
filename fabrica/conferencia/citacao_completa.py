@@ -10,6 +10,8 @@ vezes. É o programa que completa, sem IA:
 
 O erro caro é pôr a lei errada num artigo. Na dúvida, o texto fica como está, e a citação vai
 para a lista (`Falta`). Títulos (`#`), linhas de citação (`>`), colchetes e aspas não mudam.
+Brief 062: a citação que ele não resolve e o responsável resolveu está, por petição, em
+`dados/acervo/citacoes_resolvidas.json` (`resolver`).
 Só `ler` lê arquivo.
 """
 
@@ -22,10 +24,18 @@ from dataclasses import dataclass, field
 from typing import Final, Literal
 
 from fabrica.comum.arquivos import Arquivos
-from fabrica.comum.formatos import FormasDeNorma, LeiPeloNome, NomesDasLeis, TabelaNormas
+from fabrica.comum.formatos import (
+    CitacaoDaPeticao,
+    CitacoesResolvidas,
+    FormasDeNorma,
+    LeiPeloNome,
+    NomesDasLeis,
+    TabelaNormas,
+)
 from fabrica.conferencia import citacoes
 
 NOMES: Final = "dados/normas/nomes_das_leis.json"
+RESOLVIDAS: Final = "dados/acervo/citacoes_resolvidas.json"  # brief 062
 
 SEM_NUMERO = "nome de lei sem o número, e a lei não está em nomes_das_leis.json"
 DE_OUTRA = "o nome está ligado a outra lei, ou a outra versão dela; falta o número"
@@ -135,7 +145,10 @@ _GENERICO = re.compile(
     r"(?:\s+(?:d[aeo]s?|às|a))?\s+(?!Federal\b|Estadual\b|Municipal\b|Distrital\b|Complementar\b"
     r"|Delegada\b|Social\b|N[.º°o])[A-ZÀ-Ú]\w+(?:\s+(?:(?:d[aeo]s?|e|às|a)\s+)*[A-ZÀ-Ú]\w+)*"
 )
-_OUTRO_NOME = re.compile(r"\s+(?:d[aeo]s?\s+)?(?!Art|Súmula|É\b)[A-ZÀ-Ú]\w")
+_OUTRO_NOME = re.compile(
+    r"\s+(?:d[aeo]s?\s+)?(?!Art|Súmula|É\b)[A-ZÀ-Ú]\w"
+    r"|\s+(?:(?:d[aeo]s?|dest[ae]|dess[ae])\s+)?(?:munic[ií]p|estad(?:o|ua)|distrit|loca[il])"
+)
 _ANTIGA = re.compile(r"\b(?:antig[oa]|revogad[oa]|anterior|velh[oa]|extint[oa])\s+$", re.I)
 _ANO_DEPOIS = re.compile(r"(?:/(?P<curto>\d{2}(?:\d{2})?)|\s+de\s+(?P<longo>\d{4}))(?!\d)")
 # "Constituição de advogado" e "constituição em mora" não são a lei.
@@ -165,7 +178,21 @@ def _mascarar(linha: str) -> str:
 class Completador:
     """As regras lidas uma vez; `completar` e `faltas` não guardam nada do texto."""
 
-    def __init__(self, nomes: NomesDasLeis, tabela: TabelaNormas, formas: FormasDeNorma) -> None:
+    def __init__(
+        self,
+        nomes: NomesDasLeis,
+        tabela: TabelaNormas,
+        formas: FormasDeNorma,
+        resolvidas: Sequence[CitacaoDaPeticao] = (),
+    ) -> None:
+        self._resolvidas: dict[str, list[tuple[re.Pattern[str], CitacaoDaPeticao]]] = {}
+        for x in resolvidas:
+            # O que já está completo não casa: "art. 28 do Decreto 2.181/1997".
+            seguinte = r"[\w-]|,?\s+(?:n[.º°o]*\s*)?\d|,?\s+d[ao]s?\s+[A-ZÀ-Ú]"
+            if x.entra.startswith(x.sai):
+                seguinte += f"|{re.escape(x.entra.removeprefix(x.sai))}"
+            exato = re.compile(rf"(?<!\w){re.escape(x.sai)}(?!{seguinte})")
+            self._resolvidas.setdefault(x.peticao, []).append((exato, x))
         self._atos = citacoes._expressoes(formas.model_dump_json()).atos
         self._por_nome: dict[str, tuple[LeiPeloNome, Lei]] = {}
         self._citar: dict[Lei, str] = {}
@@ -376,6 +403,22 @@ class Completador:
                 break
         escrita = escritas.get(lei) or _pelo_numero(lei)
         return f"{'da' if lei.startswith(_FEMININAS) else 'do'} {escrita}"
+
+    def resolver(self, peticao: str, texto: str) -> Completa:
+        """Brief 062: as citações desta petição que o responsável resolveu, sem as outras."""
+        feitos: list[Acrescimo] = []
+        for exato, x in self._resolvidas.get(peticao, []):
+            linhas = texto.split("\n")
+            for n, linha in enumerate(linhas):
+                if linha.lstrip().startswith(("#", ">")):
+                    continue
+                nova, quantas = exato.subn(x.entra.replace("\\", r"\\"), linha)
+                if quantas:
+                    linhas[n] = nova
+                    onde = nova.index(x.entra)
+                    feitos += [Acrescimo(x.sai, x.entra, _frase(nova, onde))] * quantas
+            texto = "\n".join(linhas)
+        return Completa(texto, artigos=feitos)
 
     # --- completar -----------------------------------------------------------------
 
@@ -674,18 +717,25 @@ def _com_as_leis(
 
 
 @functools.lru_cache(maxsize=4)
-def _montado(nomes: str, tabela: str, formas: str) -> Completador:
+def _montado(nomes: str, tabela: str, formas: str, resolvidas: str) -> Completador:
     return Completador(
         NomesDasLeis.model_validate_json(nomes),
         TabelaNormas.model_validate_json(tabela),
         FormasDeNorma.model_validate_json(formas),
+        CitacoesResolvidas.model_validate_json(resolvidas).citacoes,
     )
 
 
 def ler(arquivos: Arquivos) -> Completador:
-    """O mesmo objeto enquanto os três arquivos não mudam."""
+    """O mesmo objeto enquanto os quatro arquivos não mudam."""
     normas = citacoes.normas(arquivos, ())
     nomes = arquivos.ler_json(NOMES, NomesDasLeis)
+    resolvidas = CitacoesResolvidas(versao="", citacoes=[])
+    if arquivos.existe(RESOLVIDAS):
+        resolvidas = arquivos.ler_json(RESOLVIDAS, CitacoesResolvidas)
     return _montado(
-        nomes.model_dump_json(), normas.tabela.model_dump_json(), normas.formas.model_dump_json()
+        nomes.model_dump_json(),
+        normas.tabela.model_dump_json(),
+        normas.formas.model_dump_json(),
+        resolvidas.model_dump_json(),
     )

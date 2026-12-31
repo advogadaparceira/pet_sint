@@ -2004,6 +2004,15 @@ class Reprovacao(Modelo):
 CamadaDaTroca = Literal["texto_igual", "troca_de_forma", "conteudo", "resposta"]
 
 
+class Conjunto(Modelo):
+    """Brief 062: as versões que valem juntas ou não valem. A petição consertada muda em vários
+    trechos e na ficha; se uma queda deixou alguma de fora, nenhuma é lida."""
+
+    origem: str  # o que foi aplicado: o pedido que o escreveu, ou o desfazer
+    versoes: list[int]  # os números de `versoes/<id>_r<n>`
+    ficha: int | None  # o número de `fichas/<id>_f<n>`
+
+
 class VersaoAcervo(Modelo):
     """`saida/acervo/versoes/<id>_r<n>.json`: uma troca numa petição dos lotes ou das
     rodadas aprovadas. Gravado por último: é ele que diz que a versão existe."""
@@ -2022,6 +2031,51 @@ class VersaoAcervo(Modelo):
     justificativa: str
     sha256_original: str
     data: datetime.datetime
+    junto: Conjunto | None = None  # brief 062
+    # Brief 062: as correções que não alcançavam o trecho antes desta troca. Elas contam como
+    # já lidas: a troca não provoca leitura paga.
+    ja_lidas: list[str] = []
+
+
+class CamposDaFicha(Modelo):
+    """Brief 062: o que uma correção pode mudar na ficha de uma petição dos lotes."""
+
+    situacao_de_fato: str = ""
+    quando_usar: str = ""
+    quando_nao_usar: str = ""
+    fatos_a_substituir: list[str] = []
+    pedidos: list[str] = []
+    normas: list[str] = []
+
+
+class VersaoFicha(Modelo):
+    """`saida/acervo/fichas/<id>_f<n>.json` (brief 062). A ficha do lote é a `f1` e não muda."""
+
+    peticao: str
+    numero: Annotated[int, Field(ge=2)]
+    causa: str
+    acao: Literal["trocar", "desfazer", "refazer"]
+    antiga: CamposDaFicha
+    nova: CamposDaFicha
+    justificativa: str
+    sha256_original: str  # o da ficha do lote
+    data: datetime.datetime
+    junto: Conjunto
+
+
+class CitacaoDaPeticao(Modelo):
+    """Brief 062: uma citação que só se completa sabendo de que petição ela é."""
+
+    peticao: str
+    sai: str
+    entra: str
+
+
+class CitacoesResolvidas(Modelo):
+    """`dados/acervo/citacoes_resolvidas.json`, lido pela regra das citações completas."""
+
+    versao: str
+    citacoes: list[CitacaoDaPeticao]
 
 
 class Propagacao(Modelo):

@@ -1,0 +1,52 @@
+# Conserto dos erros confirmados nos lotes (brief 062). Os nomes e os preços dos modelos vêm de
+# config/config.toml; aqui ficam só os números desta pasta.
+
+limite_total_dolares = 20                # seção 6: teste, graves e tudo, somados
+fracao_do_preco_em_lote = 0.5            # seção 6: o envio em lote custa metade
+peticoes_do_teste = 10                   # seção 6
+de_conta_no_teste = 2                    # seção 6
+de_pedido_no_teste = 2                   # seção 6
+
+# Alarmes falsos já provados: não vão à IA.
+alarmes_falsos = ["L10_051_v2", "L10_054", "L10_055", "L06_049"]
+
+# O envio, no desenho dos briefs 053 e 060. Uma petição por pedido.
+pedidos_por_onda = 40
+ondas_abertas = 2
+consulta_segundos = 60
+
+# O custo. Caracteres por token: medidos nas leituras do brief 053 (média 1,73; mínimo 1,56).
+caracteres_por_token_provavel = 1.7
+caracteres_por_token_minimo = 1.5
+fracao_provavel_de_voltas = 0.25         # das petições, as que devem voltar uma vez a quem escreve
+
+# O que não pode aparecer no texto novo: recado a quem escreve, e não texto da petição. Compara-se
+# sem maiúsculas. O que já estava na petição não conta.
+recados = [
+    "[indicar", "[inserir", "[incluir", "[conferir", "[ajustar", "[adaptar", "[acrescentar",
+    "[informar", "[descrever", "[se ", "[ou:", "[para citar", "[não citar", "[na seção", "[na ficha",
+    "[no preâmbulo", "[súmula", "[norma", "[dispositivo", "[artigo", "[tema", "[precedente",
+    "se quiser manter", "se for preciso citar", "se não houver súmula", "se não houver norma",
+    "incluir também", "inclua também", "inclua a linha", "inserir após", "inserir antes",
+    "acrescentar após", "conferir na fonte", "confira na fonte", "na fonte oficial",
+    "lista de normas", "retirar a transcendência", "corrija o total", "corrigir o total",
+    "e, no fecho:", "correção proposta", "texto sugerido", "ajustar também", "ajustar o pedido",
+    "na ficha:", "na ficha, trocar", "na ficha, incluir", "campo normas", "na tabela, troque",
+    "na tabela, substitu", "substitua os pedidos", "substituir o pedido", "substituir o parágrafo",
+    'substituir "', 'trocar "', 'incluir em "', "incluir em dos", "incluir nos dos",
+    "incluir nos anexos", "incluir na lista de", "incluir a planilha", "excluir a frase", "excluir o pedido", "excluir ou reformular",
+    "retirar a menção", "retirar a frase", "retirar a citação", "retirar o item",
+    "acrescentar ao quadro", "inserir nos fatos", "o parágrafo fica assim",
+]
+
+[escrever]
+modelo = "sonnet"
+esforco = "medium"
+teto_de_saida = 12000                    # inclui o raciocínio
+saida_provavel = 2500                    # a resposta traz o texto das trocas
+
+[conferir]
+modelo = "opus"
+esforco = "medium"
+teto_de_saida = 8000
+saida_provavel = 1500                    # média medida no brief 053, com esforço maior: 1.437

@@ -446,9 +446,9 @@ def ler_banco(servicos: Servicos) -> tuple[dict[str, Peticao], list[str]]:
         if p.origem == acervo.BASE:
             rodada, caso = acervo.da_base(p.id)
             ficha = atualizacao._ficha(servicos.arquivos, rodada, caso).model_dump_json()
-        elif p.origem == acervo.LOTES and servicos.lotes is not None:
+        elif p.origem == acervo.LOTES:
             lote = lotes[p.id]
-            ficha = servicos.lotes.ler_bytes(f"lote_{lote}/{p.id}.json").decode("utf-8")
+            ficha = p.ficha_inteira  # brief 062: a corrigida, quando há
         peticoes[p.id] = Peticao(
             id=p.id,
             versao=p.numero,

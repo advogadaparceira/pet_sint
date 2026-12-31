@@ -13,6 +13,9 @@ O original dos lotes e das rodadas nunca muda. A versão corrigida é gravada em
 existe, e o `.md` de uma interrupção é aceito se for igual. O `.json` guarda o SHA-256 do
 original; se o original mudar depois, a petição sai do alcance, com o motivo.
 
+Brief 062: a ficha corrigida de uma petição dos lotes está em `saida/acervo/fichas/<id>_f<n>.json`.
+As versões de um conserto são gravadas juntas (`Conjunto`): faltando uma, nenhuma vale.
+
 `versao_atual` devolve o texto mais novo de uma petição: é por ela que se lê o banco.
 """
 
@@ -31,8 +34,16 @@ from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
 from fabrica import atualizacao, elementos, revisao_fabrica, revisao_trechos
-from fabrica.comum.arquivos import Arquivos, ErroArquivo
-from fabrica.comum.formatos import CamadaDaTroca, Diploma, TabelaNormas, VersaoAcervo
+from fabrica.comum.arquivos import Arquivos, ErroArquivo, PastaDeLeitura
+from fabrica.comum.formatos import (
+    CamadaDaTroca,
+    CamposDaFicha,
+    Conjunto,
+    Diploma,
+    TabelaNormas,
+    VersaoAcervo,
+    VersaoFicha,
+)
 from fabrica.conferencia import citacoes
 from fabrica.estado import RefPeca, Servicos
 
@@ -47,6 +58,7 @@ __all__ = [
 ]
 
 VERSOES = "saida/acervo/versoes"
+FICHAS = "saida/acervo/fichas"  # brief 062
 APROVADAS = "saida/aprovadas"
 INDICE = "indice.csv"
 NORMAS = "normas_conferidas.csv"
@@ -87,6 +99,10 @@ class Peticao:
     sha256: str = ""
     ficha: str = ""  # o que o pedido de reescrita leva do caso
     normas: tuple[str, ...] = ()  # brief 056: as da ficha da petição, nos lotes
+    # Brief 062, só nos lotes: a ficha inteira, na versão mais nova.
+    ficha_inteira: str = ""
+    numero_da_ficha: int = 1
+    sha256_da_ficha: str = ""
 
     @property
     def contexto(self) -> str:
@@ -178,14 +194,64 @@ def _csv(conteudo: bytes) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(texto, newline=""), delimiter=";"))
 
 
-def _versoes(arquivos: Arquivos) -> dict[str, list[VersaoAcervo]]:
-    achadas: dict[str, list[VersaoAcervo]] = {}
-    for caminho in arquivos.listar(VERSOES, "*_r*.json"):
+@dataclass
+class Gravadas:
+    """O que está no disco e vale: as versões do texto e as da ficha, por petição."""
+
+    textos: dict[str, list[VersaoAcervo]] = field(default_factory=dict)
+    fichas: dict[str, list[VersaoFicha]] = field(default_factory=dict)
+
+
+def gravadas(arquivos: Arquivos, id_: str = "*") -> Gravadas:
+    """De todas as petições ou de uma. Brief 062: o conjunto que uma queda deixou incompleto
+    não vale."""
+    textos: dict[str, dict[int, VersaoAcervo]] = {}
+    fichas: dict[str, dict[int, VersaoFicha]] = {}
+    for caminho in arquivos.listar(VERSOES, f"{id_}_r*.json"):
         v = arquivos.ler_json(caminho, VersaoAcervo)
-        achadas.setdefault(v.peticao, []).append(v)
-    for lista in achadas.values():
-        lista.sort(key=lambda v: v.numero)
-    return achadas
+        textos.setdefault(v.peticao, {})[v.numero] = v
+    for caminho in arquivos.listar(FICHAS, f"{id_}_f*.json"):
+        f = arquivos.ler_json(caminho, VersaoFicha)
+        fichas.setdefault(f.peticao, {})[f.numero] = f
+
+    def inteiro(x: VersaoAcervo | VersaoFicha) -> bool:
+        junto = x.junto
+        if junto is None:
+            return True
+        dela, da_ficha = textos.get(x.peticao, {}), fichas.get(x.peticao, {})
+        partes = [dela.get(n) for n in junto.versoes]
+        return all(y is not None and y.junto == junto for y in partes) and (
+            junto.ficha is None
+            or ((z := da_ficha.get(junto.ficha)) is not None and z.junto == junto)
+        )
+
+    dos_textos = {k: [d[n] for n in sorted(d) if inteiro(d[n])] for k, d in textos.items()}
+    das_fichas = {k: [d[n] for n in sorted(d) if inteiro(d[n])] for k, d in fichas.items()}
+    return Gravadas(
+        {k: lista for k, lista in dos_textos.items() if lista},
+        {k: lista for k, lista in das_fichas.items() if lista},
+    )
+
+
+def _versoes(arquivos: Arquivos) -> dict[str, list[VersaoAcervo]]:
+    return gravadas(arquivos).textos
+
+
+def campos_da_ficha(ficha: str) -> CamposDaFicha:
+    """O que uma correção pode mudar, da ficha inteira de uma petição dos lotes."""
+    lida = json.loads(ficha)
+    return CamposDaFicha.model_validate(
+        {k: lida[k] for k in CamposDaFicha.model_fields if k in lida}
+    )
+
+
+def _com_a_ficha(ficha: str, nova: CamposDaFicha) -> str:
+    """A ficha inteira com os campos corrigidos; a ordem e os outros campos ficam."""
+    lida = json.loads(ficha)
+    for campo, valor in nova.model_dump().items():
+        if campo in lida or valor:
+            lida[campo] = valor
+    return json.dumps(lida, ensure_ascii=False, indent=2)
 
 
 @dataclass
@@ -195,8 +261,10 @@ class Acervo:
     servicos: Servicos
     peticoes: dict[str, Peticao] = field(default_factory=dict)
     versoes: dict[str, list[VersaoAcervo]] = field(default_factory=dict)
+    fichas: dict[str, list[VersaoFicha]] = field(default_factory=dict)  # brief 062
     fora: list[tuple[str, str]] = field(default_factory=list)  # petição e motivo
     avisos: list[str] = field(default_factory=list)
+    _indice_lido: tuple[bytes, list[dict[str, str]]] | None = None
 
     # --- cada parte do banco --------------------------------------------------
 
@@ -249,38 +317,72 @@ class Acervo:
             onde = self.servicos.config.geral.acervo.pasta_dos_lotes
             self.avisos.append(f"A pasta dos lotes ({onde}) não existe: eles ficaram de fora.")
             return
-        for linha in _csv(pasta.ler_bytes(INDICE)):
-            if linha["situacao"] != CONFERIDA:
-                continue
-            id_, lote = linha["id"], linha["lote"]
-            if not (_NOME_SEGURO.fullmatch(id_) and _NOME_SEGURO.fullmatch(lote)):
-                self.fora.append((id_, "id ou lote que não serve para nome de arquivo"))
-                continue
-            try:
-                original = pasta.ler_bytes(f"lote_{lote}/{id_}.md")
-                ficha = json.loads(pasta.ler_bytes(f"lote_{lote}/{id_}.json"))
-                rito = str(ficha["rito"])
-                normas = tuple(str(n) for n in ficha.get("normas", []))
-            except (ErroArquivo, ValueError, KeyError, TypeError) as erro:
-                self.fora.append((id_, f"não consegui ler: {erro}"))
-                continue
-            campos = ("id", "tipo", "area", "materia", "tese", "rito", "polo", "situacao_de_fato")
-            do_caso = {c: ficha.get(c, "") for c in campos}
-            self._por(
-                Peticao(
-                    id=id_,
-                    origem=LOTES,
-                    tipo=linha["tipo"],
-                    area=linha["area"],
-                    rito=rito,
-                    texto=original.decode("utf-8"),
-                    numero=1,
-                    trechos=(),
-                    sha256=_impressao(original),
-                    ficha=json.dumps(do_caso, ensure_ascii=False, indent=2),
-                    normas=normas,
-                )
+        for linha in self._indice(pasta):
+            if linha["situacao"] == CONFERIDA:
+                self._por_do_lote(pasta, linha)
+
+    def _por_do_lote(self, pasta: PastaDeLeitura, linha: dict[str, str]) -> None:
+        id_, lote = linha["id"], linha["lote"]
+        if not (_NOME_SEGURO.fullmatch(id_) and _NOME_SEGURO.fullmatch(lote)):
+            self.fora.append((id_, "id ou lote que não serve para nome de arquivo"))
+            return
+        try:
+            original = pasta.ler_bytes(f"lote_{lote}/{id_}.md")
+            da_ficha = pasta.ler_bytes(f"lote_{lote}/{id_}.json")
+            inteira = da_ficha.decode("utf-8")
+            sha256 = _impressao(da_ficha)
+            corrigidas = self.fichas.get(id_, [])
+            if any(f.sha256_original != sha256 for f in corrigidas):
+                self.fora.append((id_, MUDOU))
+                return
+            if corrigidas:  # brief 062
+                inteira = _com_a_ficha(inteira, corrigidas[-1].nova)
+            ficha = json.loads(inteira)
+            rito = str(ficha["rito"])
+            normas = tuple(str(n) for n in ficha.get("normas", []))
+        except (ErroArquivo, ValueError, KeyError, TypeError) as erro:
+            self.fora.append((id_, f"não consegui ler: {erro}"))
+            return
+        campos = ("id", "tipo", "area", "materia", "tese", "rito", "polo", "situacao_de_fato")
+        do_caso = {c: ficha.get(c, "") for c in campos}
+        self._por(
+            Peticao(
+                id=id_,
+                origem=LOTES,
+                tipo=linha["tipo"],
+                area=linha["area"],
+                rito=rito,
+                texto=original.decode("utf-8"),
+                numero=1,
+                trechos=(),
+                sha256=_impressao(original),
+                ficha=json.dumps(do_caso, ensure_ascii=False, indent=2),
+                normas=normas,
+                ficha_inteira=inteira,
+                numero_da_ficha=corrigidas[-1].numero if corrigidas else 1,
+                sha256_da_ficha=sha256,
             )
+        )
+
+    def reler_do_lote(self, id_: str) -> Peticao | None:
+        """Brief 062: a petição como está agora no disco, sem ler o banco inteiro; None se saiu
+        do alcance."""
+        agora = gravadas(self.servicos.arquivos, id_)
+        self.versoes[id_] = agora.textos.get(id_, [])
+        self.fichas[id_] = agora.fichas.get(id_, [])
+        self.peticoes.pop(id_, None)
+        pasta = self.servicos.lotes
+        if pasta is not None and pasta.existe():
+            for linha in self._indice(pasta):
+                if linha["id"] == id_ and linha["situacao"] == CONFERIDA:
+                    self._por_do_lote(pasta, linha)
+        return self.peticoes.get(id_)
+
+    def _indice(self, pasta: PastaDeLeitura) -> list[dict[str, str]]:
+        conteudo = pasta.ler_bytes(INDICE)
+        if self._indice_lido is None or self._indice_lido[0] != conteudo:
+            self._indice_lido = conteudo, _csv(conteudo)
+        return self._indice_lido[1]
 
     def _ler_rodadas(self) -> None:
         arquivos = self.servicos.arquivos
@@ -402,11 +504,87 @@ class Acervo:
         self.versoes.setdefault(p.id, []).append(versao)
         self.peticoes[p.id] = self._com_trechos(replace(p, texto=texto, numero=numero))
 
+    def trocar_juntas(
+        self,
+        p: Peticao,
+        novos: Mapping[int, str],
+        ficha: CamposDaFicha | None,
+        causa: str,
+        origem: str,
+        acao: str = "trocar",
+        justificativas: Mapping[int, str] | None = None,
+        ja_lidas: Mapping[int, list[str]] | None = None,
+    ) -> Peticao:
+        """Brief 062: vários trechos (parte → texto novo) e a ficha de uma petição dos lotes, um
+        conjunto só. Uma versão por trecho. Os textos vão antes; as que dizem que a versão existe,
+        depois; e nenhuma vale até a última ser gravada."""
+        assert p.origem == LOTES
+        arquivos, atual = self.servicos.arquivos, p
+        justificativas, ja_lidas = justificativas or {}, ja_lidas or {}
+        passos: list[tuple[int, Trecho, str]] = []
+        for parte in sorted(novos):
+            trecho = atual.trecho(parte)
+            assert trecho is not None
+            texto = _trocar_linhas(atual.texto, trecho, novos[parte])
+            numero = self._gravar_texto(atual, texto)
+            passos.append((numero, trecho, novos[parte]))
+            atual = self._com_trechos(replace(atual, texto=texto, numero=numero))
+        da_ficha = p.numero_da_ficha
+        while ficha is not None:
+            da_ficha += 1
+            if not arquivos.existe(f"{FICHAS}/{p.id}_f{da_ficha}.json"):
+                break
+        junto = Conjunto(
+            origem=origem,
+            versoes=[n for n, _, _ in passos],
+            ficha=da_ficha if ficha is not None else None,
+        )
+        comum = {"peticao": p.id, "causa": causa, "acao": acao, "junto": junto}
+        agora = self.servicos.relogio()
+        for numero, trecho, novo in passos:
+            versao = VersaoAcervo.model_validate(
+                comum
+                | {
+                    "numero": numero,
+                    "camada": "conteudo",
+                    "parte": trecho.parte,
+                    "codigo": trecho.codigo,
+                    "variante": trecho.variante,
+                    "texto_antigo": trecho.texto,
+                    "texto_novo": novo,
+                    "ocorrencias": 1,
+                    "justificativa": justificativas.get(trecho.parte, ""),
+                    "sha256_original": p.sha256,
+                    "data": agora,
+                    "ja_lidas": ja_lidas.get(trecho.parte, []),
+                }
+            )
+            arquivos.gravar_json(f"{VERSOES}/{p.id}_r{numero}.json", versao)
+        if ficha is not None:
+            versao_da_ficha = VersaoFicha.model_validate(
+                comum
+                | {
+                    "numero": da_ficha,
+                    "antiga": campos_da_ficha(p.ficha_inteira),
+                    "nova": ficha,
+                    "justificativa": justificativas.get(0, ""),
+                    "sha256_original": p.sha256_da_ficha,
+                    "data": agora,
+                }
+            )
+            arquivos.gravar_json(f"{FICHAS}/{p.id}_f{da_ficha}.json", versao_da_ficha)
+        nova = self.reler_do_lote(p.id)
+        assert nova is not None
+        return nova
+
     def _gravar_texto(self, p: Peticao, texto: str) -> int:
-        """O `.md` da versão nova; o de uma interrupção serve se for igual."""
+        """O `.md` da versão nova; o de uma interrupção serve se for igual. Brief 062: o número de
+        um conjunto que ficou incompleto não é usado de novo."""
         arquivos = self.servicos.arquivos
         for numero in itertools.count(p.numero + 1):
             caminho = _caminho(p.id, numero)
+            if arquivos.existe(f"{VERSOES}/{p.id}_r{numero}.json"):
+                continue
             if not arquivos.existe(caminho):
                 arquivos.gravar_texto(caminho, texto)
                 return numero
@@ -428,7 +606,8 @@ def da_base(id_: str) -> tuple[str, str]:
 
 
 def ler(servicos: Servicos) -> Acervo:
-    acervo = Acervo(servicos, versoes=_versoes(servicos.arquivos))
+    no_disco = gravadas(servicos.arquivos)
+    acervo = Acervo(servicos, versoes=no_disco.textos, fichas=no_disco.fichas)
     acervo._ler_base()
     acervo._ler_lotes()
     acervo._ler_rodadas()
@@ -441,7 +620,8 @@ def versao_atual(id_: str, servicos: Servicos) -> str:
     if _DA_BASE.match(id_):
         rodada, caso = da_base(id_)
         return atualizacao.versao_atual(servicos.arquivos, rodada, caso).marcada
-    acervo = Acervo(servicos, versoes=_versoes(servicos.arquivos))
+    no_disco = gravadas(servicos.arquivos)
+    acervo = Acervo(servicos, versoes=no_disco.textos, fichas=no_disco.fichas)
     if _DA_RODADA.match(id_):
         acervo._ler_rodadas()
     else:
