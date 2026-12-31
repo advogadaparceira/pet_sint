@@ -194,11 +194,13 @@ uv run python scripts/conferir_normas.py --lotes ~/github/pet_sint_lotes --prece
 
 A última linha de cada um diz onde está o relatório. "Não provada" não quer dizer errada: o programa não conseguiu conferir.
 
-### A lista de componentes e a classificação para o pandora_96 (briefs 050 e 051)
+### A lista de componentes e a classificação para o pandora_96 (briefs 050, 051 e 063)
 
 Só para o responsável. Não gasta API. Os passos 1 e 2 não usam o modelo local; do 3 em diante, usam. A ordem é esta.
 
-1. Conferir as normas da lista na página oficial. Abre cerca de 45 páginas, uma a cada 3 segundos:
+**Os passos 1 e 2 precisam ser rodados de novo** (brief 063). A lista de 31/12/2026, versão 7.1, saiu com 29 campos vazios, porque o programa lia mal algumas páginas. Antes, traga a correção com `git pull origin correcoes-antes-do-ensaio`.
+
+1. Conferir as normas da lista na página oficial. Abre cerca de 45 páginas, uma a cada 3 segundos; no mesmo dia, usa as que já baixou:
 
 ```
 cd ~/github/pet_sint
@@ -208,10 +210,10 @@ uv run python scripts/conferir_normas.py --lista --precedentes "$(ls ~/github/cl
 2. Gerar a lista:
 
 ```
-uv run python -m exportacao lista
+uv run python -m exportacao lista --nova-versao
 ```
 
-A última linha diz onde está o arquivo. Ao lado dele, o `relatorio.md` mostra cada campo que saiu vazio e a norma que faltou. Sem o passo 1, todo campo que cita norma sai vazio. Se o conteúdo mudar depois, o comando avisa e pede `--nova-versao`.
+Sai como versão 7.2. O esperado é `Campos vazios por norma não confirmada: 0`. A última linha diz onde está o arquivo. Ao lado dele, o `relatorio.md` mostra cada campo que saiu vazio e a norma que faltou. Sem o passo 1, todo campo que cita norma sai vazio. Se o conteúdo mudar depois, o comando avisa e pede `--nova-versao`.
 
 3. Classificar uma amostra. **Não rode com um ensaio andando.** O programa pede a vez ao porteiro sozinho; se ela não vier, ele diz por quê e não usa o modelo:
 
