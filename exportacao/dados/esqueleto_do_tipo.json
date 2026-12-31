@@ -1,0 +1,18 @@
+{
+  "versao": "2026-12-31",
+  "origem": "brief 050, versão 2, seção 4",
+  "tipos": [
+    {
+      "tipo": "peticao_inicial_jec",
+      "esqueleto": "inicial"
+    },
+    {
+      "tipo": "embargos_declaracao",
+      "esqueleto": "recurso"
+    },
+    {
+      "tipo": "manifestacao_ar_negativo",
+      "esqueleto": "peticao_do_dia_a_dia"
+    }
+  ]
+}

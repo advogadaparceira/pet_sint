@@ -1,0 +1,227 @@
+{
+  "versao": "2026-12-31",
+  "origem": "brief 050, versão 2, seção 3; proposta 4.1, seção 4",
+  "modelos": [
+    {
+      "id": "C01-juizado",
+      "codigo": "C01",
+      "quando": "Juizado especial cível",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível",
+        "Manifestação sobre Aviso de Recebimento Negativo"
+      ],
+      "texto": "AO JUÍZO DO [Nº] JUIZADO ESPECIAL CÍVEL DA COMARCA DE [CIDADE/UF]",
+      "rito": "juizado"
+    },
+    {
+      "id": "C01-vara-civel",
+      "codigo": "C01",
+      "quando": "Vara cível",
+      "geral": false,
+      "tipos": [
+        "Embargos de Declaração"
+      ],
+      "texto": "AO JUÍZO DA [Nº] VARA CÍVEL DA COMARCA DE [CIDADE/UF]",
+      "rito": "comum"
+    },
+    {
+      "id": "C01-geral",
+      "codigo": "C01",
+      "quando": "Geral",
+      "geral": true,
+      "tipos": [],
+      "texto": "AO [JUÍZO OU TRIBUNAL], [ÓRGÃO JULGADOR], [COMARCA, SEÇÃO OU ESTADO]"
+    },
+    {
+      "id": "C02-processo",
+      "codigo": "C02",
+      "quando": "Toda peça depois da inicial",
+      "geral": true,
+      "tipos": [],
+      "texto": "Processo nº [NÚMERO DO PROCESSO]: [NOME DA AÇÃO], [PROCEDIMENTO]."
+    },
+    {
+      "id": "C03-autora-inicial",
+      "codigo": "C03",
+      "quando": "Autora, na inicial",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "[NOME DA PARTE AUTORA], [QUALIFICAÇÃO DA PARTE AUTORA], inscrito(a) no CPF sob o nº [CPF/CNPJ DA PARTE AUTORA], residente e domiciliado(a) em [ENDEREÇO DA PARTE AUTORA],",
+      "parte": "[NOME DA PARTE AUTORA]"
+    },
+    {
+      "id": "C03-re-inicial",
+      "codigo": "C03",
+      "quando": "Ré, na inicial",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "em face de [NOME DA PARTE RÉ], [QUALIFICAÇÃO DA PARTE RÉ], inscrita no CNPJ sob o nº [CNPJ DA PARTE RÉ], com sede em [ENDEREÇO DA PARTE RÉ], pelos fatos e fundamentos a seguir expostos.",
+      "parte": "[NOME DA PARTE RÉ]"
+    },
+    {
+      "id": "C03-autora-processo",
+      "codigo": "C03",
+      "quando": "Autora, depois da inicial",
+      "geral": false,
+      "tipos": [
+        "Embargos de Declaração",
+        "Manifestação sobre Aviso de Recebimento Negativo"
+      ],
+      "texto": "[NOME DA PARTE AUTORA], já qualificada nos autos da ação que move contra [NOME DA PARTE RÉ], também qualificada,",
+      "parte": "[NOME DA PARTE AUTORA]"
+    },
+    {
+      "id": "C03-re-processo",
+      "codigo": "C03",
+      "quando": "Ré, depois da inicial",
+      "geral": false,
+      "tipos": [
+        "Embargos de Declaração",
+        "Manifestação sobre Aviso de Recebimento Negativo"
+      ],
+      "texto": "[NOME DA PARTE RÉ], já qualificada nos autos da ação que lhe move [NOME DA PARTE AUTORA], também qualificada,",
+      "parte": "[NOME DA PARTE RÉ]"
+    },
+    {
+      "id": "C04-gerais-inicial",
+      "codigo": "C04",
+      "quando": "Poderes gerais, na inicial",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "por seu advogado, constituído por procuração com os poderes gerais do foro (doc. [Nº DO DOCUMENTO]),",
+      "variante": "C04-gerais"
+    },
+    {
+      "id": "C04-especiais-inicial",
+      "codigo": "C04",
+      "quando": "Poderes gerais e especiais, na inicial",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "por seu advogado, conforme procuração anexa (doc. [Nº DO DOCUMENTO]), outorgada com os poderes gerais do foro e com os poderes especiais para transigir, desistir, renunciar, receber e dar quitação,",
+      "variante": "C04-especiais"
+    },
+    {
+      "id": "C04-gerais-processo",
+      "codigo": "C04",
+      "quando": "Poderes gerais, depois da inicial",
+      "geral": false,
+      "tipos": [
+        "Embargos de Declaração",
+        "Manifestação sobre Aviso de Recebimento Negativo"
+      ],
+      "texto": "por seu advogado, constituído por procuração com os poderes gerais do foro, já juntada aos autos,",
+      "variante": "C04-gerais"
+    },
+    {
+      "id": "C04-especiais-processo",
+      "codigo": "C04",
+      "quando": "Poderes gerais e especiais, depois da inicial",
+      "geral": false,
+      "tipos": [
+        "Embargos de Declaração",
+        "Manifestação sobre Aviso de Recebimento Negativo"
+      ],
+      "texto": "por seu advogado, constituído por procuração já juntada aos autos, com os poderes gerais do foro e os poderes especiais para transigir, desistir, renunciar, receber e dar quitação,",
+      "variante": "C04-especiais"
+    },
+    {
+      "id": "C05-inicial-juizado",
+      "codigo": "C05",
+      "quando": "Inicial no juizado",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "vem, com fundamento no art. 14 da Lei 9.099/1995 e no art. 319 do Código de Processo Civil – Lei 13.105/2015, propor [NOME DA AÇÃO]"
+    },
+    {
+      "id": "C05-embargos",
+      "codigo": "C05",
+      "quando": "Embargos de declaração",
+      "geral": false,
+      "tipos": [
+        "Embargos de Declaração"
+      ],
+      "texto": "vem opor EMBARGOS DE DECLARAÇÃO contra [DECISÃO EMBARGADA], com fundamento no art. 1.022, [INCISO], do Código de Processo Civil – Lei 13.105/2015, pelas razões a seguir."
+    },
+    {
+      "id": "C05-manifestacao-ar",
+      "codigo": "C05",
+      "quando": "Manifestação sobre aviso de recebimento",
+      "geral": false,
+      "tipos": [
+        "Manifestação sobre Aviso de Recebimento Negativo"
+      ],
+      "texto": "vem, em cumprimento ao despacho que determinou sua manifestação, apresentar MANIFESTAÇÃO SOBRE AVISO DE RECEBIMENTO NEGATIVO, pelas razões a seguir."
+    },
+    {
+      "id": "C05-geral",
+      "codigo": "C05",
+      "quando": "Geral",
+      "geral": true,
+      "tipos": [],
+      "texto": "vem, com fundamento em [FUNDAMENTO LEGAL], apresentar [NOME DA PEÇA], pelas razões a seguir."
+    },
+    {
+      "id": "C06-inicial",
+      "codigo": "C06",
+      "quando": "Inicial",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "Termos em que pede a procedência dos pedidos."
+    },
+    {
+      "id": "C06-demais",
+      "codigo": "C06",
+      "quando": "Demais peças",
+      "geral": true,
+      "tipos": [],
+      "texto": "Termos em que pede deferimento."
+    },
+    {
+      "id": "C07-local-data",
+      "codigo": "C07",
+      "quando": "Todas",
+      "geral": true,
+      "tipos": [],
+      "texto": "[LOCAL], [DATA]."
+    },
+    {
+      "id": "C08-assinatura",
+      "codigo": "C08",
+      "quando": "Todas",
+      "geral": true,
+      "tipos": [],
+      "texto": "[NOME DO ADVOGADO]\n[OAB/UF Nº]"
+    },
+    {
+      "id": "C09-inicial",
+      "codigo": "C09",
+      "quando": "Inicial",
+      "geral": false,
+      "tipos": [
+        "Petição Inicial em Juizado Especial Cível"
+      ],
+      "texto": "Documentos que acompanham esta inicial: 1. Procuração; 2. [DOCUMENTO DE IDENTIFICAÇÃO DA PARTE]; 3. Comprovante de residência; 4. [DEMAIS DOCUMENTOS, UM POR LINHA]."
+    },
+    {
+      "id": "C10-intimacao",
+      "codigo": "C10",
+      "quando": "Todas",
+      "geral": true,
+      "tipos": [],
+      "texto": "Requer que todas as intimações e publicações relativas a este processo sejam feitas exclusivamente em nome de [NOME DO ADVOGADO], [OAB/UF Nº], sob pena de nulidade."
+    }
+  ]
+}

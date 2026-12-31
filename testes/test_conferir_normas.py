@@ -15,6 +15,10 @@ sys.path.insert(0, str(RAIZ / "scripts"))
 
 import conferir_normas as cn  # noqa: E402
 
+from exportacao import __main__ as exportacao  # noqa: E402
+from exportacao import lista  # noqa: E402
+from fabrica.comum.arquivos import Arquivos  # noqa: E402
+
 HOJE = datetime.date(2026, 12, 25)
 CPC = "https://www.planalto.gov.br/cpc.htm"
 CP = "https://www.planalto.gov.br/cp.htm"
@@ -309,3 +313,116 @@ def test_nao_muda_as_peticoes(raiz: Path) -> None:
     antes = {p: p.read_bytes() for p in pasta.rglob("*") if p.is_file()}
     rodar(raiz, Rede(), "--lotes", str(pasta))
     assert {p: p.read_bytes() for p in pasta.rglob("*") if p.is_file()} == antes
+
+
+# O relatório em dados e --lista (brief 050) --------------------------------------------
+
+
+def _dados(raiz: Path, nome: str = "relatorio.json") -> lista.RelatorioDasNormas:
+    texto = (raiz / "saida/normas_oficiais/2026-12-25" / nome).read_text("utf-8")
+    return lista.RelatorioDasNormas.model_validate_json(texto)
+
+
+def test_o_json_tem_as_mesmas_listas_com_link_data_e_texto(raiz: Path) -> None:
+    _tabela(raiz, ("300", "§ 1º", "Para a concessão", CPC), ("999", "caput", "Não há.", CPC))
+    rodar(raiz, Rede(), "--tabela")
+    rodar(raiz, Rede(), "--tabela")
+    dados = _dados(raiz, "relatorio_2.json")
+    assert dados == _dados(raiz)
+    assert (dados.escopo, list(dados.listas)) == (["tabela"], list(cn.LISTAS))
+    [certa] = dados.listas["confirmada"]
+    assert (certa.link, certa.data) == (CPC, HOJE)
+    assert certa.texto_oficial == "Para a concessão, o juiz pode exigir caução."
+    [errada] = dados.listas["não existe"]
+    assert "999" in errada.norma and errada.texto_oficial == ""
+
+
+LEIS = {
+    "https://www.planalto.gov.br/l13105.htm": ("LEI Nº 13.105, DE 16 DE MARÇO DE 2015.", 1100),
+    "https://www.planalto.gov.br/l9099.htm": ("LEI Nº 9.099, DE 26 DE SETEMBRO DE 1995.", 97),
+    # O endereço que os lotes dão para a Lei 8.245/1991 abre outra lei.
+    "https://www.planalto.gov.br/l8245.htm": ("LEI Nº 8.009, DE 29 DE MARÇO DE 1990.", 90),
+}
+
+
+def _com_a_lista(raiz: Path, rede: Rede) -> Path:
+    """Os dados de verdade, com páginas de lei inventadas."""
+    shutil.copytree(RAIZ / "dados", raiz / "dados", dirs_exist_ok=True)
+    shutil.copytree(RAIZ / "config", raiz / "config")
+    for endereco, (titulo, ultimo) in LEIS.items():
+        artigos = "".join(
+            f"<p>Art. {n}. Texto {n}:</p>"
+            + "".join(f"<p>{x} - inciso;</p>" for x in ("I", "II", "III", "IV", "V", "VI", "VII"))
+            + "".join(f"<p>§ {p}º Parágrafo {p}.</p>" for p in range(1, 4))
+            for n in range(1, ultimo)
+        )
+        rede.paginas[endereco] = f"<p>{titulo}</p><p>Vide Lei nº 1, de 2020</p>{artigos}".encode()
+    lotes = raiz / "lotes"
+    lotes.mkdir()
+    linhas = ["diploma;dispositivo;fonte;data_da_consulta;o_que_diz"]
+    linhas += [
+        f"{nome};art. 1;https://www.planalto.gov.br/{pagina}.htm;2026-12-20;x"
+        for nome, pagina in (("CPC", "l13105"), ("Lei 9.099/1995", "l9099"))
+    ]
+    linhas.append("Lei 8.245/1991;art. 1;https://www.planalto.gov.br/l8245.htm;2026-12-20;x")
+    linhas.append("Lei 5.478/1968;art. 2;https://www.exemplo.com/l5478.htm;2026-12-20;x")
+    (lotes / "normas_conferidas.csv").write_text("\n".join(linhas) + "\n", "utf-8")
+    config = raiz / "config/config.toml"
+    texto = config.read_text("utf-8")
+    assert "~/github/pet_sint_lotes" in texto
+    config.write_text(texto.replace("~/github/pet_sint_lotes", str(lotes)), "utf-8")
+    return lotes
+
+
+def test_lista_confere_os_campos_e_o_comando_lista_usa(raiz: Path) -> None:
+    rede = Rede()
+    _com_a_lista(raiz, rede)
+    argumentos = ("--lista", "--precedentes", str(_precedentes(raiz)))
+    assert rodar(raiz, rede, *argumentos)[0] == 1
+    dados = _dados(raiz)
+    assert dados.escopo == ["lista"]
+    situacao_ = {x.norma: (s, x) for s, linhas in dados.listas.items() for x in linhas}
+    achada, linha = situacao_["Lei 13.105/2015, art. 319, III"]
+    assert achada == "confirmada" and "C11.fundamento" in linha.onde
+    assert linha.link.endswith("/l13105.htm") and linha.texto_oficial == "inciso;"
+    assert situacao_["Lei 8.245/1991, art. 59"][1].motivo == cn.OUTRA_LEI
+    assert situacao_["Lei 5.478/1968, art. 2º"][1].motivo == cn.SEM_ENDERECO  # não é oficial
+    assert not any("exemplo.com" in x for x in rede.pedidos)
+    assert situacao_["Súmula 309 do STJ"][0] == "não existe"  # não está na exportação falsa
+    assert all(not x.chave for x in dados.listas["não provada"] if "sem dizer" in x.norma)
+    # Do relatório para a lista: campo todo confirmado sai inteiro; os outros, vazios.
+    tela: list[str] = []
+    assert exportacao.executar(["lista"], Arquivos(raiz), tela.append) == 0, tela
+    [arquivo] = (raiz / "saida/exportacoes").glob("lista_*/componentes_petition.yaml")
+    elementos = {e["codigo"]: e for e in json.loads(arquivo.read_text("utf-8"))["elementos"]}
+    assert elementos["C15"]["fundamento"] == "CPC – Lei 13.105/2015, art. 319, VI"
+    assert elementos["C29"]["fundamento"] == ""
+    assert elementos["C29"]["campos_retirados"] == ["fundamento"]
+
+
+def test_lista_sem_a_pasta_dos_lotes_avisa(raiz: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    lotes = _com_a_lista(raiz, Rede())
+    (lotes / "normas_conferidas.csv").unlink()
+    assert rodar(raiz, Rede(), "--lista")[0] == 0
+    assert "não achei" in capsys.readouterr().out
+    assert _dados(raiz).listas["confirmada"] == []
+
+
+@pytest.mark.parametrize(
+    ("cabecalho", "lei", "serve"),
+    [
+        ("DECRETO-LEI N.º 5.452, DE 1º DE MAIO DE 1943", "decreto-lei 5452 1943", True),
+        ("Casa Civil<br>LEI COMPLEMENTAR Nº 64,<br>DE 18 DE MAIO DE 1990", "lei 64 1990", False),
+        ("LEI COMPLEMENTAR Nº 64, DE<br>18 DE MAIO DE 1990", "lei complementar 64 1990", True),
+        (
+            "CONSTITUIÇÃO DA REPÚBLICA FEDERATIVA DO BRASIL DE 1988",
+            "constituicao federal de 1988",
+            True,
+        ),
+        ("LEI Nº 8.078, DE 11 DE MAIO DE 1990. Vide Lei 9.099, de 1995", "lei 9099 1995", False),
+        ("Página não encontrada", "lei 9099 1995", False),
+    ],
+)
+def test_a_pagina_tem_de_ser_a_da_lei(cabecalho: str, lei: str, serve: bool) -> None:
+    pagina = cn.ler_pagina(f"<p>{cabecalho}</p><p>Art. 1º Texto.</p>".encode())
+    assert cn.e_da_lei(pagina, lei) is serve

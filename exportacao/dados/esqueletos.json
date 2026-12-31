@@ -1,0 +1,602 @@
+{
+  "versao": "2026-12-31",
+  "origem": "brief 050, versão 2, seção 4; catálogo v7, seção 4",
+  "esqueletos": [
+    {
+      "id": "inicial",
+      "nome": "Petição inicial cível",
+      "passos": [
+        {
+          "texto": "endereçamento",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "qualificação das partes",
+          "codigo": "C03",
+          "se_houver": false
+        },
+        {
+          "texto": "representação",
+          "codigo": "C04",
+          "se_houver": false
+        },
+        {
+          "texto": "nome da peça",
+          "codigo": "C05",
+          "se_houver": false
+        },
+        {
+          "texto": "fatos",
+          "codigo": "C11",
+          "se_houver": false
+        },
+        {
+          "texto": "fundamentos",
+          "codigo": "C12",
+          "se_houver": false
+        },
+        {
+          "texto": "tutela provisória",
+          "codigo": "C22",
+          "se_houver": true
+        },
+        {
+          "texto": "pedidos",
+          "codigo": "C13",
+          "se_houver": false
+        },
+        {
+          "texto": "valor da causa",
+          "codigo": "C14",
+          "se_houver": false
+        },
+        {
+          "texto": "provas",
+          "codigo": "C15",
+          "se_houver": false
+        },
+        {
+          "texto": "opção pela audiência",
+          "codigo": "C16",
+          "se_houver": true
+        },
+        {
+          "texto": "gratuidade",
+          "codigo": "C19",
+          "se_houver": true
+        },
+        {
+          "texto": "prioridade",
+          "codigo": "C20",
+          "se_houver": true
+        },
+        {
+          "texto": "segredo",
+          "codigo": "C21",
+          "se_houver": true
+        },
+        {
+          "texto": "fecho",
+          "codigo": "C06",
+          "se_houver": false
+        },
+        {
+          "texto": "local e data",
+          "codigo": "C07",
+          "se_houver": false
+        },
+        {
+          "texto": "assinatura",
+          "codigo": "C08",
+          "se_houver": false
+        },
+        {
+          "texto": "documentos",
+          "codigo": "C09",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "reclamacao_trabalhista",
+      "nome": "Reclamação trabalhista",
+      "passos": [
+        {
+          "texto": "endereçamento à vara do trabalho",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "qualificação das partes",
+          "codigo": "C03",
+          "se_houver": false
+        },
+        {
+          "texto": "representação",
+          "codigo": "C04",
+          "se_houver": false
+        },
+        {
+          "texto": "nome da peça",
+          "codigo": "C05",
+          "se_houver": false
+        },
+        {
+          "texto": "breve exposição dos fatos",
+          "codigo": "C11",
+          "se_houver": false
+        },
+        {
+          "texto": "fundamentos por verba",
+          "codigo": "C12",
+          "se_houver": false
+        },
+        {
+          "texto": "pedidos líquidos, com o valor de cada verba",
+          "codigo": "C26",
+          "se_houver": false
+        },
+        {
+          "texto": "valor da causa",
+          "codigo": "C14",
+          "se_houver": false
+        },
+        {
+          "texto": "gratuidade",
+          "codigo": "C19",
+          "se_houver": true
+        },
+        {
+          "texto": "honorários de sucumbência",
+          "codigo": null,
+          "se_houver": true
+        },
+        {
+          "texto": "assinatura",
+          "codigo": "C08",
+          "se_houver": false
+        },
+        {
+          "texto": "documentos",
+          "codigo": "C09",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "denuncia_ou_queixa",
+      "nome": "Denúncia ou queixa",
+      "passos": [
+        {
+          "texto": "endereçamento",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "qualificação do acusado",
+          "codigo": "C03",
+          "se_houver": false
+        },
+        {
+          "texto": "imputação",
+          "codigo": "C33",
+          "se_houver": false
+        },
+        {
+          "texto": "classificação",
+          "codigo": "C34",
+          "se_houver": false
+        },
+        {
+          "texto": "pedido de recebimento e citação",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "rol de testemunhas",
+          "codigo": "C35",
+          "se_houver": false
+        },
+        {
+          "texto": "assinatura",
+          "codigo": "C08",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "resposta_a_acusacao",
+      "nome": "Resposta à acusação",
+      "passos": [
+        {
+          "texto": "endereçamento",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "processo",
+          "codigo": "C02",
+          "se_houver": false
+        },
+        {
+          "texto": "qualificação das partes",
+          "codigo": "C03",
+          "se_houver": false
+        },
+        {
+          "texto": "representação",
+          "codigo": "C04",
+          "se_houver": false
+        },
+        {
+          "texto": "nome da peça",
+          "codigo": "C05",
+          "se_houver": false
+        },
+        {
+          "texto": "preliminares e nulidades",
+          "codigo": "D01",
+          "se_houver": false
+        },
+        {
+          "texto": "teses de absolvição sumária",
+          "codigo": "J14",
+          "se_houver": false
+        },
+        {
+          "texto": "mérito, se for estratégico antecipar",
+          "codigo": null,
+          "se_houver": true
+        },
+        {
+          "texto": "documentos e justificações",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "provas e rol de até 8 testemunhas",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "pedidos",
+          "codigo": "C13",
+          "se_houver": false
+        },
+        {
+          "texto": "assinatura",
+          "codigo": "C08",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "contestacao",
+      "nome": "Contestação",
+      "passos": [
+        {
+          "texto": "endereçamento",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "processo",
+          "codigo": "C02",
+          "se_houver": false
+        },
+        {
+          "texto": "qualificação das partes",
+          "codigo": "C03",
+          "se_houver": false
+        },
+        {
+          "texto": "representação",
+          "codigo": "C04",
+          "se_houver": false
+        },
+        {
+          "texto": "nome da peça",
+          "codigo": "C05",
+          "se_houver": false
+        },
+        {
+          "texto": "preliminares",
+          "codigo": "D01",
+          "se_houver": false
+        },
+        {
+          "texto": "convenção de arbitragem",
+          "codigo": "D02",
+          "se_houver": true
+        },
+        {
+          "texto": "impugnação ao valor",
+          "codigo": "D10",
+          "se_houver": true
+        },
+        {
+          "texto": "impugnação à gratuidade",
+          "codigo": "D11",
+          "se_houver": true
+        },
+        {
+          "texto": "prejudiciais",
+          "codigo": "D03",
+          "se_houver": false
+        },
+        {
+          "texto": "impugnação específica dos fatos",
+          "codigo": "D04",
+          "se_houver": false
+        },
+        {
+          "texto": "defesa de mérito",
+          "codigo": "D05",
+          "se_houver": false
+        },
+        {
+          "texto": "impugnação de documentos",
+          "codigo": "D06",
+          "se_houver": false
+        },
+        {
+          "texto": "provas",
+          "codigo": "D07",
+          "se_houver": false
+        },
+        {
+          "texto": "pedidos",
+          "codigo": "D08",
+          "se_houver": false
+        },
+        {
+          "texto": "pedido reconvencional em capítulo próprio",
+          "codigo": "D09",
+          "se_houver": true
+        }
+      ]
+    },
+    {
+      "id": "tutela_antecedente",
+      "nome": "Tutela antecedente",
+      "passos": [
+        {
+          "texto": "lide e direito",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "perigo",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "medida pedida",
+          "codigo": "E02",
+          "se_houver": false
+        },
+        {
+          "texto": "pedido final que virá",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "valor da causa",
+          "codigo": "C14",
+          "se_houver": false
+        },
+        {
+          "texto": "declaração de uso do benefício",
+          "codigo": null,
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "cumprimento_e_execucao",
+      "nome": "Cumprimento e execução",
+      "passos": [
+        {
+          "texto": "título",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "demonstrativo",
+          "codigo": "G03",
+          "se_houver": false
+        },
+        {
+          "texto": "pedido de intimação ou citação",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "bens à penhora",
+          "codigo": "G09",
+          "se_houver": false
+        },
+        {
+          "texto": "requerimentos de constrição",
+          "codigo": "G10",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "defesas_do_executado",
+      "nome": "Defesas do executado",
+      "passos": [
+        {
+          "texto": "tempestividade",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "matérias admitidas",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "excesso com valor correto",
+          "codigo": "G12",
+          "se_houver": false
+        },
+        {
+          "texto": "efeito suspensivo com garantia",
+          "codigo": "G14",
+          "se_houver": true
+        }
+      ]
+    },
+    {
+      "id": "recurso",
+      "nome": "Recurso",
+      "passos": [
+        {
+          "texto": "endereçamento",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "cabimento",
+          "codigo": "H01",
+          "se_houver": false
+        },
+        {
+          "texto": "tempestividade",
+          "codigo": "H02",
+          "se_houver": false
+        },
+        {
+          "texto": "preparo",
+          "codigo": "H04",
+          "se_houver": false
+        },
+        {
+          "texto": "depósito",
+          "codigo": "H06",
+          "se_houver": true
+        },
+        {
+          "texto": "legitimidade e interesse",
+          "codigo": "H03",
+          "se_houver": false
+        },
+        {
+          "texto": "repercussão geral",
+          "codigo": "H15",
+          "se_houver": true
+        },
+        {
+          "texto": "relevância",
+          "codigo": "H16",
+          "se_houver": true
+        },
+        {
+          "texto": "transcendência",
+          "codigo": "H18",
+          "se_houver": true
+        },
+        {
+          "texto": "prequestionamento",
+          "codigo": "H13",
+          "se_houver": true
+        },
+        {
+          "texto": "delimitação no agravo de petição",
+          "codigo": "H20",
+          "se_houver": true
+        },
+        {
+          "texto": "impugnação dos fundamentos",
+          "codigo": "H07",
+          "se_houver": false
+        },
+        {
+          "texto": "efeito suspensivo",
+          "codigo": "H09",
+          "se_houver": true
+        },
+        {
+          "texto": "pedido de reforma ou anulação",
+          "codigo": "H08",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "acao_autonoma",
+      "nome": "Ação autônoma",
+      "passos": [
+        {
+          "texto": "cabimento e prazo",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "legitimidade",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "requisito próprio (depósito, prova pré-constituída, cidadania)",
+          "codigo": null,
+          "se_houver": false
+        },
+        {
+          "texto": "fatos",
+          "codigo": "C11",
+          "se_houver": false
+        },
+        {
+          "texto": "fundamentos",
+          "codigo": "C12",
+          "se_houver": false
+        },
+        {
+          "texto": "liminar",
+          "codigo": null,
+          "se_houver": true
+        },
+        {
+          "texto": "pedidos",
+          "codigo": "C13",
+          "se_houver": false
+        }
+      ]
+    },
+    {
+      "id": "peticao_do_dia_a_dia",
+      "nome": "Petição do dia a dia",
+      "passos": [
+        {
+          "texto": "endereçamento",
+          "codigo": "C01",
+          "se_houver": false
+        },
+        {
+          "texto": "processo",
+          "codigo": "C02",
+          "se_houver": false
+        },
+        {
+          "texto": "referência ao ato ou despacho",
+          "codigo": "K27",
+          "se_houver": false
+        },
+        {
+          "texto": "pedido objetivo",
+          "codigo": "C13",
+          "se_houver": false
+        },
+        {
+          "texto": "fecho",
+          "codigo": "C06",
+          "se_houver": false
+        }
+      ]
+    }
+  ]
+}

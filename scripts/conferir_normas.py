@@ -2,16 +2,20 @@
 
     uv run python scripts/conferir_normas.py --tabela
     uv run python scripts/conferir_normas.py --lotes <pasta> [--precedentes <arquivo.jsonl>]
+    uv run python scripts/conferir_normas.py --lista [--precedentes <arquivo.jsonl>]
 
 `--tabela`: cada dispositivo de `dados/normas/tabela_normas.json` existe na página oficial
 (campo `fonte`), e cada pedaço do texto conferido está nela. `--lotes`: o artigo, o
 parágrafo, o inciso e a alínea citados nas petições `conferida` existem na página oficial.
+`--lista` (brief 050): as normas dos campos da lista de componentes; o comando
+`python -m exportacao lista` só entrega o campo com todas as normas confirmadas aqui.
 `--precedentes`: cada súmula e tema está na exportação do claw_precedentes, em vigor.
 
 Não usa a API nem o modelo local, não muda petição e não faz parte da fábrica. Baixa uma
 página por vez, com 3 segundos entre elas, e guarda a cópia do dia. O relatório sai em
-`saida/normas_oficiais/<data>/`. Na dúvida, o resultado é "não provada", nunca
-"confirmada". Termina com 1 quando há norma que não existe, revogada ou cancelada.
+`saida/normas_oficiais/<data>/`, em texto e em `relatorio.json`. Na dúvida, o resultado é
+"não provada", nunca "confirmada". Termina com 1 quando há norma que não existe, revogada ou
+cancelada.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ import sys
 import time
 import urllib.request
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -35,6 +39,9 @@ RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:  # rodado como arquivo, fora do pacote
     sys.path.insert(0, str(RAIZ))
 
+from exportacao import lista  # noqa: E402
+from fabrica.comum import config  # noqa: E402
+from fabrica.comum.arquivos import Arquivos, ErroArquivo  # noqa: E402
 from fabrica.comum.formatos import Diploma, FormasDeNorma, TabelaNormas  # noqa: E402
 from fabrica.conferencia import citacoes  # noqa: E402
 
@@ -206,8 +213,8 @@ class Citada:
         return texto + (f", {self.alinea}" if self.alinea else "")
 
 
-def _nos_artigos(artigos: Artigos, c: Citada) -> str:
-    """`CONFIRMADA`, `REVOGADA` ou `NAO_EXISTE`, no texto de um artigo."""
+def _nos_artigos(artigos: Artigos, c: Citada) -> tuple[str, str]:
+    """`CONFIRMADA`, `REVOGADA` ou `NAO_EXISTE`, e o texto do que foi citado."""
     situacao = NAO_EXISTE
     for partes in artigos.get(c.artigo, []):
         caput = partes["caput"]
@@ -227,8 +234,8 @@ def _nos_artigos(artigos: Artigos, c: Citada) -> str:
         if any(n is not None and _REVOGADO.match(n) for n in niveis):
             situacao = REVOGADA
         elif dentro is not None:
-            return CONFIRMADA
-    return situacao
+            return CONFIRMADA, " ".join(dentro.split())
+    return situacao, ""
 
 
 _NOTA = re.compile(
@@ -270,14 +277,23 @@ class Pagina:
     def situacao(self, c: Citada) -> tuple[str, str]:
         if not self.com_riscado:
             return NAO_PROVADA, "a página não pôde ser dividida em artigos"
-        achada = _nos_artigos(self.artigos, c)
+        achada, _ = _nos_artigos(self.artigos, c)
         if achada == REVOGADA:
             return achada, "a página diz que foi revogado ou vetado"
         if achada == NAO_EXISTE:
-            if _nos_artigos(self.com_riscado, c) != NAO_EXISTE:
+            if _nos_artigos(self.com_riscado, c)[0] != NAO_EXISTE:
                 return REVOGADA, "só aparece riscado na página: é redação antiga"
             return achada, "não está na página oficial"
         return achada, ""
+
+    def texto(self, c: Citada) -> str:
+        """O texto oficial do que foi citado, sem o número."""
+        return _nos_artigos(self.artigos, c)[1]
+
+    @property
+    def cabecalho(self) -> str:
+        """O que vem antes do primeiro artigo, numa linha: a espécie, o número e a data."""
+        return " ".join(_dividir(_ARTIGO, self.limpo)[0].split())
 
     def tem_o_texto(self, pedaco: str) -> bool:
         return _comparavel(pedaco) in _comparavel(self.limpo)
@@ -358,6 +374,32 @@ class Linha:
     motivo: str = ""
     fonte: str = ""
     peticoes: set[str] = field(default_factory=set)
+    chave: str = ""  # como a lista de componentes identifica a norma
+    link: str = ""  # quando a fonte é outra, como o código do claw_precedentes
+    texto: str = ""
+    onde: list[str] = field(default_factory=list)
+
+
+def em_dados(
+    linhas: Sequence[Linha], quando: datetime.date, escopo: list[str]
+) -> lista.RelatorioDasNormas:
+    """O mesmo relatório, para programa ler."""
+    listas: dict[str, list[lista.NormaConferida]] = {s: [] for s in LISTAS}
+    for x in linhas:
+        link = x.link or (x.fonte if x.fonte.startswith("http") else "")
+        listas[x.situacao].append(
+            lista.NormaConferida(
+                norma=x.norma,
+                chave=x.chave,
+                motivo=x.motivo,
+                link=link,
+                data=quando,
+                texto_oficial=x.texto,
+                peticoes=sorted(x.peticoes),
+                onde=x.onde,
+            )
+        )
+    return lista.RelatorioDasNormas(data=quando, escopo=escopo, listas=listas)
 
 
 def relatorio(linhas: Sequence[Linha], quando: datetime.date, oque: str, nao_lidas: int) -> str:
@@ -375,28 +417,37 @@ def relatorio(linhas: Sequence[Linha], quando: datetime.date, oque: str, nao_lid
             continue
         confirmada = s == CONFIRMADA
         texto += ["| Norma | Fonte |", "|---|---|"] if confirmada else []
+        onde = "Petições e campos da lista" if any(x.onde for x in linhas) else "Petições"
         texto += (
-            [] if confirmada else ["| Norma | Por quê | Fonte | Petições |", "|---|---|---|---|"]
+            [] if confirmada else [f"| Norma | Por quê | Fonte | {onde} |", "|---|---|---|---|"]
         )
         for x in sorted(por_lista[s], key=lambda x: (-len(x.peticoes), x.norma)):
             norma = x.norma.replace("|", "/")
             if confirmada:
                 texto.append(f"| {norma} | {x.fonte} |")
             else:
-                quais = ", ".join(sorted(x.peticoes)) or "—"
+                quais = ", ".join([*sorted(x.peticoes), *x.onde]) or "—"
                 texto.append(f"| {norma} | {x.motivo} | {x.fonte} | {quais} |")
     return "\n".join(texto) + "\n"
 
 
-def gravar(pasta: Path, texto: str) -> Path:
-    """`relatorio.md`; na segunda vez do dia, `relatorio_2.md`: nada é sobrescrito."""
+def gravar(pasta: Path, texto: str, dados: lista.RelatorioDasNormas) -> Path:
+    """`relatorio.md` e `relatorio.json`; na segunda vez do dia, `relatorio_2`: nada é
+    sobrescrito."""
     pasta.mkdir(parents=True, exist_ok=True)
     n = 1
-    while (caminho := pasta / f"relatorio{f'_{n}' if n > 1 else ''}.md").exists():
+    while any(
+        (caminho := pasta / f"relatorio{f'_{n}' if n > 1 else ''}{fim}").exists()
+        for fim in (".json", ".md")
+    ):
         n += 1
-    temporario = caminho.with_suffix(".tmp")
-    temporario.write_text(texto, encoding="utf-8")
-    temporario.replace(caminho)
+    for destino, conteudo in (
+        (caminho.with_suffix(".json"), dados.model_dump_json(indent=2) + "\n"),
+        (caminho, texto),
+    ):
+        temporario = destino.with_suffix(".tmp")
+        temporario.write_text(conteudo, encoding="utf-8")
+        temporario.replace(destino)
     return caminho
 
 
@@ -421,9 +472,10 @@ def conferir_tabela(tabela: TabelaNormas, paginas: Paginas) -> list[Linha]:
             if situacao == CONFIRMADA and faltam:
                 situacao = NAO_EXISTE
                 motivo = f'o texto da tabela não está na página: "{faltam[0][:80]}"'
-        linhas.append(
-            Linha(f"{nomes.get(d.diploma, d.diploma)}, {c} (`{d.id}`)", situacao, motivo, d.fonte)
-        )
+        linha = Linha(f"{nomes.get(d.diploma, d.diploma)}, {c} (`{d.id}`)", situacao, motivo)
+        linha.fonte = d.fonte
+        linha.texto = "" if isinstance(pagina, str) else pagina.texto(c)
+        linhas.append(linha)
     return linhas
 
 
@@ -483,6 +535,7 @@ def _na_fonte(diploma: str, c: Citada, fontes: Sequence[str], paginas: Paginas) 
         pagina = paginas.ler(fonte, adct=diploma == "ADCT")
         situacao, motivo = (NAO_PROVADA, pagina) if isinstance(pagina, str) else pagina.situacao(c)
         achadas.append(Linha(f"{diploma}, {c}", situacao, motivo, fonte))
+        achadas[-1].texto = "" if isinstance(pagina, str) else pagina.texto(c)
         if situacao == CONFIRMADA:
             return achadas[-1]
     # Uma página que não abriu pode ter o que falta nas outras: não dá para dizer que não existe.
@@ -527,18 +580,30 @@ def precedentes_do_texto(texto: str) -> list[tuple[str, str]]:
     return lidos
 
 
-def ler_precedentes(caminho: Path) -> dict[str, str | None]:
-    """Identificador → a situação convertida."""
-    lidos: dict[str, str | None] = {}
+@dataclass(frozen=True)
+class Enunciado:
+    situacao: str | None  # a convertida pelo claw_precedentes
+    texto: str
+    link: str
+
+
+def ler_precedentes(caminho: Path) -> dict[str, Enunciado]:
+    """Pelo identificador."""
+    lidos: dict[str, Enunciado] = {}
     with caminho.open(encoding="utf-8") as arquivo:
         for linha in arquivo:
             if linha.strip():
                 dados = json.loads(linha)
-                lidos[dados["external_id"]] = (dados.get("situacao") or {}).get("convertida")
+                origem = dados.get("origem") or {}
+                lidos[dados["external_id"]] = Enunciado(
+                    (dados.get("situacao") or {}).get("convertida"),
+                    dados.get("texto") or "",
+                    origem.get("url_pagina") or origem.get("url") or "",
+                )
     return lidos
 
 
-def conferir_precedente(nome: str, id_: str, exportacao: dict[str, str | None] | None) -> Linha:
+def conferir_precedente(nome: str, id_: str, exportacao: Mapping[str, Enunciado] | None) -> Linha:
     if exportacao is None:
         return Linha(nome, NAO_PROVADA, "rode com --precedentes para conferir súmula e tema")
     if not id_:
@@ -548,12 +613,15 @@ def conferir_precedente(nome: str, id_: str, exportacao: dict[str, str | None] |
         return Linha(nome, NAO_PROVADA, "a exportação não cobre este tribunal", id_)
     if id_ not in exportacao:
         return Linha(nome, NAO_EXISTE, "não está na exportação do claw_precedentes", id_)
-    situacao = exportacao[id_]
-    if situacao in ("vigente", "alterado"):
-        return Linha(nome, CONFIRMADA, "", id_)
-    if situacao in ("cancelado", "superado"):
-        return Linha(nome, REVOGADA, f"situação: {situacao}", id_)
-    return Linha(nome, NAO_PROVADA, f"situação: {situacao or 'sem registro'}", id_)
+    achado = exportacao[id_]
+    linha = Linha(nome, NAO_PROVADA, "", id_, link=achado.link, texto=achado.texto)
+    if achado.situacao in ("vigente", "alterado"):
+        linha.situacao = CONFIRMADA
+    else:
+        linha.motivo = f"situação: {achado.situacao or 'sem registro'}"
+        if achado.situacao in ("cancelado", "superado"):
+            linha.situacao = REVOGADA
+    return linha
 
 
 _E_PRECEDENTE = re.compile(r"(?i:s[úu]mula|tema)|SV\b")
@@ -566,7 +634,7 @@ def conferir_lotes(
     tabela: TabelaNormas,
     formas: FormasDeNorma,
     paginas: Paginas,
-    exportacao: dict[str, str | None] | None = None,
+    exportacao: Mapping[str, Enunciado] | None = None,
 ) -> tuple[list[Linha], int, int]:
     """As linhas, quantas petições foram lidas e quantas não tinham arquivo legível."""
     diplomas, fontes = diplomas_dos_lotes(_csv(pasta / "normas_conferidas.csv"), tabela)
@@ -610,6 +678,107 @@ def conferir_lotes(
 
 
 # ---------------------------------------------------------------------------
+# --lista
+# ---------------------------------------------------------------------------
+
+_OFICIAL = re.compile(r"https?://[^/]+\.(?:gov|jus|leg|mp)\.br/")
+_ATO_NO_CABECALHO = re.compile(
+    r"\b(?P<especie>LEI COMPLEMENTAR|DECRETO-LEI|LEI|DECRETO|RESOLU[ÇC][ÃA]O)\b\D{0,60}?"
+    r"(?P<numero>\d[\d.]*\d|\d)\b.{0,60}?\b(?P<ano>1[89]\d\d|20\d\d)\b",
+    re.I,
+)
+_CONSTITUICAO = re.compile(r"CONSTITUI[ÇC][ÃA]O DA REP[ÚU]BLICA FEDERATIVA DO BRASIL DE 1988", re.I)
+OUTRA_LEI = "a página não é a desta lei"
+SEM_ENDERECO = "o programa não tem o endereço oficial desta lei"
+
+
+def e_da_lei(pagina: Pagina, lei: str) -> bool:
+    """O endereço vem de uma lista: antes de confirmar, a página tem de dizer de que lei é."""
+    if lei.startswith("constituicao federal") or lei == "adct":
+        return _CONSTITUICAO.search(pagina.cabecalho) is not None
+    ato = _ATO_NO_CABECALHO.search(pagina.cabecalho)
+    if ato is None:
+        return False
+    especie = citacoes.dobrar(ato["especie"]).lower()
+    return lei == f"{especie} {ato['numero'].replace('.', '')} {ato['ano']}"
+
+
+def paginas_das_leis(
+    leitor: lista.Leitor, tabela: TabelaNormas, linhas: Sequence[dict[str, str]]
+) -> dict[str, list[str]]:
+    """Lei → os endereços oficiais dela: o da tabela da fábrica primeiro, depois os que os lotes
+    usaram. Dos lotes só se lê a lista de normas."""
+    paginas: dict[str, list[str]] = defaultdict(list)
+    for d in tabela.diplomas:
+        do_diploma = Counter(
+            x.fonte.split("#")[0] for x in tabela.dispositivos if x.diploma == d.id
+        )
+        paginas[leitor.lei([d.nome, *d.formas])] += [f for f, _ in do_diploma.most_common()]
+    diplomas, fontes = diplomas_dos_lotes(linhas, tabela)
+    for d in diplomas:
+        paginas[leitor.lei(d.formas)] += fontes[d.nome]
+    return {
+        lei: list(dict.fromkeys(e for e in enderecos if _OFICIAL.match(e)))
+        for lei, enderecos in paginas.items()
+        if lei
+    }
+
+
+def _da_lista(n: lista.NormaCitada, enderecos: Sequence[str], paginas: Paginas) -> Linha:
+    """Uma norma de lei, na primeira página que a confirma."""
+    c = Citada(n.artigo, n.paragrafo, n.inciso, n.alinea)
+    achadas: list[Linha] = []
+    for endereco in enderecos:
+        pagina = paginas.ler(endereco, adct=n.lei == "adct")
+        linha = Linha(n.norma, NAO_PROVADA, "", endereco)
+        if isinstance(pagina, str):
+            linha.motivo = pagina
+        elif not e_da_lei(pagina, n.lei):
+            linha.motivo = OUTRA_LEI
+        elif n.artigo:
+            linha.situacao, linha.motivo = pagina.situacao(c)
+            linha.texto = pagina.texto(c)
+        elif pagina.artigos:  # a lei inteira
+            linha.situacao, linha.texto = CONFIRMADA, pagina.cabecalho
+        else:
+            linha.motivo = "a página não pôde ser dividida em artigos"
+        achadas.append(linha)
+        if linha.situacao == CONFIRMADA:
+            return linha
+    for s in (REVOGADA, NAO_PROVADA, NAO_EXISTE):
+        for linha in achadas:
+            if linha.situacao == s:
+                return linha
+    return Linha(n.norma, NAO_PROVADA, SEM_ENDERECO)
+
+
+def conferir_lista(
+    arquivos: Arquivos,
+    tabela: TabelaNormas,
+    paginas: Paginas,
+    exportacao: Mapping[str, Enunciado] | None,
+    avisar: Callable[[str], None],
+) -> list[Linha]:
+    leitor = lista.Leitor(arquivos)
+    acervo = Path(config.carregar(arquivos).geral.acervo.pasta_dos_lotes).expanduser()
+    dos_lotes = acervo / "normas_conferidas.csv"
+    if not dos_lotes.is_file():
+        avisar(f"não achei {dos_lotes}: só tenho o endereço das leis da tabela da fábrica")
+    enderecos = paginas_das_leis(leitor, tabela, _csv(dos_lotes) if dos_lotes.is_file() else [])
+    linhas = []
+    for n, onde in lista.normas_da_lista(arquivos).items():
+        if not n.chave:
+            linha = Linha(n.norma, NAO_PROVADA, "o programa não sabe que norma é")
+        elif n.lei:
+            linha = _da_lista(n, enderecos.get(n.lei, []), paginas)
+        else:
+            linha = conferir_precedente(n.norma, n.chave, exportacao)
+        linha.chave, linha.onde = n.chave, onde
+        linhas.append(linha)
+    return linhas
+
+
+# ---------------------------------------------------------------------------
 # O comando
 # ---------------------------------------------------------------------------
 
@@ -624,16 +793,17 @@ def executar(
     leitor = argparse.ArgumentParser(prog="conferir_normas.py", description=__doc__)
     leitor.add_argument("--tabela", action="store_true")
     leitor.add_argument("--lotes", type=Path)
+    leitor.add_argument("--lista", action="store_true")
     leitor.add_argument("--precedentes", type=Path)
     try:
         opcoes = leitor.parse_args(argumentos)
     except SystemExit as saida:
         return int(saida.code or 0)
-    if not opcoes.tabela and opcoes.lotes is None:
+    if not opcoes.tabela and not opcoes.lista and opcoes.lotes is None:
         leitor.print_usage(sys.stderr)
         return 2
-    if opcoes.precedentes is not None and opcoes.lotes is None:
-        print("--precedentes só vale junto com --lotes", file=sys.stderr)
+    if opcoes.precedentes is not None and opcoes.lotes is None and not opcoes.lista:
+        print("--precedentes só vale junto com --lotes ou --lista", file=sys.stderr)
         return 2
     lidos = [
         *(
@@ -658,14 +828,24 @@ def executar(
     if opcoes.tabela:
         linhas += conferir_tabela(tabela, paginas)
         oque.append(f"Tabela da fábrica, versão {tabela.versao}.")
+    exportacao = ler_precedentes(opcoes.precedentes) if opcoes.precedentes else None
+    if opcoes.lista:
+        try:
+            da_lista = conferir_lista(Arquivos(raiz), tabela, paginas, exportacao, print)
+        except (lista.ErroDaLista, ErroArquivo, config.ErroConfiguracao) as erro:
+            print(f"a lista não pôde ser lida: {erro}", file=sys.stderr)
+            return 2
+        linhas += da_lista
+        oque.append(f"Normas da lista de componentes: {len(da_lista)}.")
     if opcoes.lotes is not None:
-        exportacao = ler_precedentes(opcoes.precedentes) if opcoes.precedentes else None
         dos_lotes, lidas, nao_lidas = conferir_lotes(
             opcoes.lotes, tabela, formas, paginas, exportacao
         )
         linhas += dos_lotes
         oque.append(f"Petições dos lotes lidas: {lidas}.")
-    caminho = gravar(pasta, relatorio(linhas, dia, " ".join(oque), nao_lidas))
+    escopo = [n for n in ("tabela", lista.DA_LISTA, "lotes") if getattr(opcoes, n)]
+    texto = relatorio(linhas, dia, " ".join(oque), nao_lidas)
+    caminho = gravar(pasta, texto, em_dados(linhas, dia, escopo))
     contagem = Counter(x.situacao for x in linhas)
     print("; ".join(f"{s}: {contagem[s]}" for s in LISTAS))
     print(f"relatório: {caminho}")
