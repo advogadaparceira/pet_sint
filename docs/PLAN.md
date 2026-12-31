@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 062 · Conserto dos erros confirmados nos lotes, e as 25 citações que faltavam; espera o responsável rodar `conserto teste` · concluído · ver o relatório do 062 · 2026-12-31
 - 061 · Lei com o número em toda citação, e todos os números das petições na lista que vai à IA; espera o clique em "Levar ao banco o que já foi decidido" · concluído · ver o relatório do 061 · 2026-12-27
 - 060 · Campos com nome no lugar dos dados do caso, e resumo para busca: comando `python -m campos`; espera o responsável rodar a amostra e escolher o modelo · concluído · ver o relatório do 060 · 2026-12-27
 - 059 · Guardrails aprovados pelo responsável, e correção só nesta petição · concluído · ver o relatório do 059 · 2026-12-27

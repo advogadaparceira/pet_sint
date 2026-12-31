@@ -72,9 +72,37 @@ cd ~/github/pet_sint
 git pull origin correcoes-antes-do-ensaio
 ```
 
-Abra a página de revisão e clique em "Levar ao banco o que já foi decidido". Ela mostra 1.274 petições e custo zero; confirme. Leva cerca de um minuto. Nenhum trecho aprovado volta para "a revisar". Para voltar atrás: aba "Banco inteiro", "Desfazer em todas".
+Abra a página de revisão e clique em "Levar ao banco o que já foi decidido". Ela mostra cerca de 1.280 petições e custo zero; confirme. Leva cerca de um minuto. Nenhum trecho aprovado volta para "a revisar". Para voltar atrás: aba "Banco inteiro", "Desfazer em todas".
 
-As 26 citações que o programa não completou ficam em `saida/acervo/citacoes_a_completar.md`. Não precisam de resposta.
+A citação que o programa não completou fica em `saida/acervo/citacoes_a_completar.md`: é a da `L18_084`, do estatuto de uma associação. Não precisa de resposta.
+
+### O conserto dos erros confirmados nos lotes (brief 062)
+
+Só para o responsável. Usa a API, com limite total de US$ 20. **Faça depois do passo anterior e antes da amostra dos campos:** a petição que muda depois de um pedido é paga de novo.
+
+Feche a página de revisão e rode:
+
+```
+cd ~/github/pet_sint
+uv run python -m conserto teste
+```
+
+O programa mostra o custo e pergunta `Seguir? (s/n)`. O teste usa 10 petições, custo provável de US$ 0,65, e **não muda o banco**. O resultado fica em `saida/conserto/teste_<data e hora>.md`, com o problema, o antes, o depois e a conferência. Se estiver bom:
+
+```
+uv run python -m conserto graves
+uv run python -m conserto tudo
+```
+
+| Comando | Petições | Custo provável | Custo máximo |
+|---|---|---|---|
+| `teste` | 10 | US$ 0,65 | US$ 6,12 |
+| `graves` | 80, com as do teste já pagas | US$ 5,31, com o teste | o limite de US$ 20 |
+| `tudo` | 291, com as anteriores já pagas | US$ 19,12, com os anteriores | o limite de US$ 20 |
+
+O total provável fica perto do limite. Se ele chegar antes do fim, o programa para, diz quantas faltam, e nada se perde. O limite é `limite_total_dolares`, em `conserto/config.toml`.
+
+Pode fechar o Terminal no meio: o mesmo comando continua de onde parou, sem pagar de novo. `uv run python -m conserto situacao` mostra em que pé está, sem gastar. Para voltar atrás numa petição: página, aba "Banco inteiro", "Erros confirmados na revisão dos lotes", "Desfazer nesta".
 
 ### Os campos com nome e o resumo (briefs 060 e 061)
 
