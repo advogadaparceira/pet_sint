@@ -194,6 +194,25 @@ uv run python scripts/conferir_normas.py --lotes ~/github/pet_sint_lotes --prece
 
 A última linha de cada um diz onde está o relatório. "Não provada" não quer dizer errada: o programa não conseguiu conferir.
 
+### A lista de componentes para o pandora_96 (brief 050)
+
+Só para o responsável. Não gasta API nem usa o modelo local.
+
+1. Conferir as normas da lista na página oficial. Abre cerca de 30 páginas, uma a cada 3 segundos:
+
+```
+cd ~/github/pet_sint
+uv run python scripts/conferir_normas.py --lista --precedentes "$(ls ~/github/claw_precedentes/dados/exportacoes/canonico_*.jsonl | tail -1)"
+```
+
+2. Gerar a lista:
+
+```
+uv run python -m exportacao lista
+```
+
+A última linha diz onde está o arquivo. Ao lado dele, o `relatorio.md` mostra cada campo que saiu vazio e a norma que faltou. Sem o passo 1, todo campo que cita norma sai vazio. Se o conteúdo mudar depois, o comando avisa e pede `--nova-versao`.
+
 ## Valores do `config/config.toml`
 
 | Ponto | Provisório em uso | Brief |

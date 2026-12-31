@@ -241,6 +241,7 @@ pet_sint/
 │   └── variantes.py               (variantes de elemento, 7.10)
 ├── campos/                        (campos com nome e resumo para busca, brief 060; 7.12)
 ├── conserto/                      (conserto dos erros confirmados nos lotes, brief 062; 7.14)
+├── exportacao/                    (o que sai para outro programa: a lista de componentes, brief 050; 7.15)
 │   ├── __init__.py                (`mapa_atual` e `texto_para_o_agente`, para quem consome)
 │   ├── __main__.py                (`amostra`, `tudo` e `situacao`)
 │   ├── candidatos.py, mapa.py, contas.py, equivalencias.py, api.py, relatorio.py, formatos.py
@@ -299,6 +300,8 @@ pet_sint/
 │   ├── test_campos_candidatos.py, test_campos_mapa.py, test_campos_comandos.py   (briefs 060 e 061)
 │   ├── test_conserto_montar.py, test_conserto_conferir.py, test_conserto_aplicar.py,
 │   │                               test_conserto_comandos.py   (brief 062)
+│   ├── test_exportacao_lista.py, test_exportacao_modelos.py,
+│   │                               test_exportacao_dispositivos.py   (brief 050)
 │   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
 │   ├── test_enderecamento.py               (brief 043)
 │   ├── test_pendencia.py                   (brief 044)
@@ -323,6 +326,8 @@ pet_sint/
     │                               normas do responsável, 7.11)
     ├── correcoes/                 (correções, atualizações, "a refazer" e aplicações, 7.7 e 7.8)
     ├── elementos/                 (sugestões, complemento do catálogo e variantes, 7.9 e 7.10)
+    ├── exportacoes/               (as listas de componentes e as versões delas, 7.15)
+    ├── normas_oficiais/<data>/    (a conferência das normas na página oficial, em texto e em JSON)
     ├── medicoes/                  (da medição do modelo local)
     ├── registro/
     │   ├── chamadas.jsonl
@@ -380,7 +385,7 @@ __pycache__/
 
 **`.claude/settings.json`** — A trava: um gancho que roda antes de cada comando de terminal do executor e chama `scripts/trava_git.sh`. O script lê o comando pedido e o bloqueia se for git de escrita (`add`, `commit`, `push`, `rm`, `mv`, `reset`, `checkout`, `switch`, `restore`, `rebase`, `merge`, `tag`, `stash`, `branch` com troca ou remoção) digitado direto. Leitura (`status`, `diff`, `log`, `show`) passa. `scripts/entregar.sh` passa.
 
-**`scripts/verificar.sh`** — O gate, na ordem: `ruff check`, `ruff format --check`, `mypy fabrica revisao_lotes campos conserto`, `pytest testes`. Sai com erro na primeira falha. Acha cada ferramenta no `.venv/bin`, no caminho de busca do terminal ou por `uv run`, nessa ordem; sem nenhuma, para e manda rodar `uv sync` (brief 030). Nenhum teste chama a API da Claude ou o Ollama de verdade: os três clientes externos são trocados por falsos.
+**`scripts/verificar.sh`** — O gate, na ordem: `ruff check`, `ruff format --check`, `mypy fabrica revisao_lotes campos conserto exportacao`, `pytest testes`. Sai com erro na primeira falha. Acha cada ferramenta no `.venv/bin`, no caminho de busca do terminal ou por `uv run`, nessa ordem; sem nenhuma, para e manda rodar `uv sync` (brief 030). Nenhum teste chama a API da Claude ou o Ollama de verdade: os três clientes externos são trocados por falsos.
 
 **`scripts/entregar.sh <NNN>`** — O único caminho de commit. Lê o relatório `docs/docs/doc_<NNN>_*.md`, tira dele o bloco "Lista de arquivos para `git add` e texto do commit" (o manifesto, com uma linha por arquivo, e a palavra `remover:` antes do caminho de arquivo a remover), roda `scripts/verificar.sh` e para se o gate não estiver verde, roda `git status --porcelain` e para se houver arquivo alterado ou novo fora do manifesto, adiciona arquivo por arquivo (`git add <arquivo>`; `git rm <arquivo>` nas remoções), commita com o texto do manifesto e faz push se o repositório tiver remoto. Nunca usa `git add -A` nem `git add .`. Desde o brief 030, faz dois commits: o dos arquivos que não são documentos, com "(código)" no fim do título, e depois o dos documentos (todo arquivo em `docs/` e todo `.md` da raiz), com "(documentos)"; com uma espécie só, um commit sem sufixo. `instrucoes/` conta como código. **`scripts/entregar.sh --documentos "<texto>"`** commita todas as mudanças pendentes se todas forem documentos (senão recusa e lista os arquivos), depois do gate, e envia o ramo.
 
@@ -565,6 +570,7 @@ Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente
 - **`test_guardrails.py`** e **`test_so_esta_peticao.py`** (brief 059) — a regra que só vale depois de aprovada, em todas as portas; as propostas dos lotes; a conferência norma por norma; a correção que fica numa petição; e os dois avisos antes de salvar.
 - **`test_campos_candidatos.py`**, **`test_campos_mapa.py`** e **`test_campos_comandos.py`** (brief 060) — os números que são candidatos e os que ficam fora; a B07 inteira; a conferência da resposta, a conta e o resumo; o envio, o limite, a queda, a petição corrigida e a amostra.
 - **`test_conserto_montar.py`**, **`test_conserto_conferir.py`**, **`test_conserto_aplicar.py`** e **`test_conserto_comandos.py`** (brief 062) — o que vai no pedido; o que o programa e a outra IA barram, com as correções reais da `L10_055`, da `L14_057` e da `L06_034`; a queda no meio da gravação, a ficha nova, o desfazer da petição inteira e a leitura que não se repete; os quatro comandos, o limite e a retomada.
+- **`test_exportacao_lista.py`**, **`test_exportacao_modelos.py`** e **`test_exportacao_dispositivos.py`** (brief 050) — a lista inteira a partir dos dados; o campo que sai vazio e o que sai inteiro; a versão; um só modelo por componente formal; e cada forma de citar artigo, parágrafo, inciso e alínea.
 - **`test_citacao_completa.py`** (brief 061) — cada nome da tabela, o que já é completo e o que não se mexe, as 24 citações da base, duas aplicações iguais a uma, o leitor antes e depois, o banco, o desfazer, a petição nova, a peça da rodada e a rodada aberta antes.
 - **`test_acervo.py`** e **`test_propagacao.py`** (brief 054) — o banco inteiro, com lotes e rodada falsos: o alcance, as três camadas, o limite de gasto, a queda em cada gravação, o desfazer, as dúvidas e as rotas da página.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
@@ -778,7 +784,7 @@ Monta o pedido na ordem fixa (seção 7), com estrutura, ficha e trecho da tabel
 - **`citacoes.py`** encontra cada citação de lei, inclusive as compostas (múltipla, com parte do artigo, por intervalo e elíptica), e toda menção a norma sem artigo (lei, decreto, resolução, súmula, tema, enunciado, julgado, "jurisprudência pacífica"). Regra do responsável, de 25/12/2026 (brief 047): **é totalmente proibido súmula ou legislação inventada.** A peça só cita norma da tabela, e o que o programa não consegue confirmar reprova, nunca vira só um aviso. Reprovam: a norma fora da tabela; o inciso ou a alínea que não está no texto conferido do dispositivo; e o artigo sem o nome da lei, que continua indo também para o checklist como pergunta. **A lista impede a IA de inventar; não limita o responsável** (decisão de 26/12/2026, brief 056): a norma que ele escreve numa correção e que não está na tabela entra em `saida/acervo/normas_do_responsavel.jsonl` e passa a valer com a tabela, exatamente como ele a citou (o art. 39, III, não libera o inciso X; o artigo sem inciso vale o caput; súmula, tema e julgado valem pelo texto igual). `citacoes.normas(arquivos)` é o ponto único que junta as duas. A tabela não muda, e aprovar um trecho da IA não acrescenta norma.
   - **As portas.** Norma fora da lista não entra por porta nenhuma: petição nova, correção na página ou no formulário, trecho atualizado, banco de exemplos, pedido à IA e publicação. O artigo sem o nome da lei reprova só a petição nova e a publicação: não impede o responsável de aprovar ou corrigir trecho, porque há petições já aprovadas com esse caso.
   - **O que a IA recebe.** A ficha do elemento vai para o pedido sem a linha "Fundamento" e sem as frases, em "Consequência" e "Erros comuns", com norma que não se confirma. A página mostra a ficha inteira.
-  - **Prova sem IA.** `scripts/conferir_normas.py`, fora da fábrica, compara a tabela e as citações dos lotes com a página oficial da lei. Quem roda é o responsável.
+  - **Prova sem IA.** `scripts/conferir_normas.py`, fora da fábrica, compara a tabela, as citações dos lotes e, desde o brief 050, as da lista de componentes (`--lista`, 7.15) com a página oficial da lei. Grava o relatório em texto e em `relatorio.json`. Quem roda é o responsável.
 - **`dados_reais.py`** aplica a detecção de 5.2. Qualquer achado reprova. A linha toda em maiúsculas que começa por "AÇÃO" é o nome da ação e fica fora só da busca de nomes (brief 046).
 - **`checklist.py`** grava o pedido ao Haiku com os itens que se aplicam ao tipo e, quando a resposta chega, grava o resultado item por item e as notas de estilo.
 - **`local.py`** envia a peça ao modelo local pelos serviços de `modelo_local.py` e grava a resposta, ou o resultado "indisponível". Não decide o que acontece depois: isso é de `estado.py`. O modelo local confere todas as peças de risco médio e alto e 20% das de risco baixo: 2 das 10 manifestações, sorteadas pela semente. No teste dos conferentes, cada cópia segue a sua original: se a original passou pelo modelo local, a cópia também passa.
@@ -1258,6 +1264,17 @@ Os problemas estão em `revisao_api/problemas_confirmados.csv`, na pasta dos lot
 7. **À espera de norma:** `esperam_norma.csv`. O resultado guarda a lista de normas que valia. Se a norma dita entra em `normas_conferidas.csv` (ou qualquer uma, quando não se sabe qual), o comando seguinte manda só esse problema de novo.
 8. **Comandos:** `python -m conserto teste | graves | tudo | situacao`. O `teste` não muda o banco, e o que ele pagou serve ao `graves`. Escreve o Sonnet, confere o Opus, os dois com esforço médio. Limite total de US$ 20, com reserva do pior caso, retomada depois de queda e um terminal por vez, como na 7.12. A petição que não foi consertada só vai de novo se mudarem a instrução, o modelo ou a lista de recados.
 9. **Arquivos,** só em `saida/conserto/`: `pedidos/`, `respostas/`, `gasto.jsonl`, `resultados.jsonl`, `normas_vistas/` e os `teste_*.md`, só acrescentados; `relatorio.md` e `esperam_norma.csv` são refeitos.
+
+### 7.15 Lista de componentes para o pandora_96 (`exportacao/`, brief 050)
+
+`python -m exportacao lista` junta o catálogo, o complemento, as variantes, os tipos de peça, os esqueletos e os modelos formais num arquivo só. Não usa a API, o modelo local nem a internet. `exportacao/` importa `fabrica/`; o contrário é proibido.
+
+1. **O arquivo.** `saida/exportacoes/lista_<data e hora>/componentes_petition.yaml`, escrito em JSON, que também é YAML, e um `relatorio.md`. Elemento, tipo, esqueleto ou modelo novo entra só pelos dados. Código ou id repetido, e referência ao que não existe, são recusados.
+2. **Norma só com prova.** Cada norma de um campo tem de estar confirmada no `relatorio.json` mais recente que conferiu a lista. Faltando uma, o campo inteiro sai vazio, o elemento ganha `campos_retirados`, e o relatório diz qual faltou. `funcao` vazia vira o nome do elemento. Vale também para `ordem_tipica` e para as variantes. Sem conferência, todo campo com norma sai vazio, com aviso.
+3. **A leitura das normas** (`lista.Leitor` e `dispositivos.py`) é mais estrita que a da fábrica: cada parágrafo, inciso e alínea é uma norma a conferir. O que o programa não sabe ler, o artigo sem lei, a lei sem número e o "[conferir]" do catálogo nunca são confirmados. O artigo sem lei só recebe a que o `fundamento` do próprio elemento lhe dá.
+4. **A conferência** (`scripts/conferir_normas.py --lista`). Os endereços vêm da tabela de normas e da lista de normas dos lotes, só de páginas oficiais. Antes de confirmar, a página tem de dizer no cabeçalho a espécie, o número e o ano da lei. Súmula e tema vêm da exportação do claw_precedentes (`--precedentes`).
+5. **Versão.** A do catálogo, um ponto e um número. `versoes_da_lista.json` guarda a versão e o SHA-256 do conteúdo. Conteúdo novo só é gravado com `--nova-versao`.
+6. **Modelos formais** (`exportacao/dados/modelos_formais.json`): 22, com campos entre colchetes. `modelo_do_componente` escolhe um pelo rito, pela parte que fala, pela variante ou pelo tipo; sem um específico, o geral; sem geral, diz que não há, e nunca escolhe um parecido. Modelo que cita norma fora da tabela e não confirmada é recusado.
 
 ---
 
