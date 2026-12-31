@@ -40,9 +40,10 @@ if str(RAIZ) not in sys.path:  # rodado como arquivo, fora do pacote
     sys.path.insert(0, str(RAIZ))
 
 from exportacao import lista  # noqa: E402
+from exportacao.modelos import DADOS  # noqa: E402
 from fabrica.comum import config  # noqa: E402
 from fabrica.comum.arquivos import Arquivos, ErroArquivo  # noqa: E402
-from fabrica.comum.formatos import Diploma, FormasDeNorma, TabelaNormas  # noqa: E402
+from fabrica.comum.formatos import Diploma, FormasDeNorma, Modelo, TabelaNormas  # noqa: E402
 from fabrica.conferencia import citacoes  # noqa: E402
 
 PAUSA_SEGUNDOS = 3
@@ -681,6 +682,24 @@ def conferir_lotes(
 # --lista
 # ---------------------------------------------------------------------------
 
+ENDERECOS = DADOS / "enderecos_oficiais.json"
+
+
+class EnderecoOficial(Modelo):
+    lei: str
+    endereco: str
+    data: datetime.date  # quando foi aberto ou achado
+
+
+class EnderecosOficiais(Modelo):
+    """Brief 051: as leis que a tabela e os lotes não têm. O endereço não confirma nada
+    sozinho: a página ainda tem de dizer de que lei é."""
+
+    versao: str
+    origem: str
+    enderecos: list[EnderecoOficial]
+
+
 _OFICIAL = re.compile(r"https?://[^/]+\.(?:gov|jus|leg|mp)\.br/")
 _ATO_NO_CABECALHO = re.compile(
     r"\b(?P<especie>LEI COMPLEMENTAR|DECRETO-LEI|LEI|DECRETO|RESOLU[ÇC][ÃA]O)\b\D{0,60}?"
@@ -704,10 +723,13 @@ def e_da_lei(pagina: Pagina, lei: str) -> bool:
 
 
 def paginas_das_leis(
-    leitor: lista.Leitor, tabela: TabelaNormas, linhas: Sequence[dict[str, str]]
+    leitor: lista.Leitor,
+    tabela: TabelaNormas,
+    linhas: Sequence[dict[str, str]],
+    avulsos: Sequence[EnderecoOficial] = (),
 ) -> dict[str, list[str]]:
     """Lei → os endereços oficiais dela: o da tabela da fábrica primeiro, depois os que os lotes
-    usaram. Dos lotes só se lê a lista de normas."""
+    usaram e, por último, os `avulsos`. Dos lotes só se lê a lista de normas."""
     paginas: dict[str, list[str]] = defaultdict(list)
     for d in tabela.diplomas:
         do_diploma = Counter(
@@ -717,6 +739,8 @@ def paginas_das_leis(
     diplomas, fontes = diplomas_dos_lotes(linhas, tabela)
     for d in diplomas:
         paginas[leitor.lei(d.formas)] += fontes[d.nome]
+    for x in avulsos:
+        paginas[leitor.lei([x.lei])].append(x.endereco)
     return {
         lei: list(dict.fromkeys(e for e in enderecos if _OFICIAL.match(e)))
         for lei, enderecos in paginas.items()
@@ -763,8 +787,10 @@ def conferir_lista(
     acervo = Path(config.carregar(arquivos).geral.acervo.pasta_dos_lotes).expanduser()
     dos_lotes = acervo / "normas_conferidas.csv"
     if not dos_lotes.is_file():
-        avisar(f"não achei {dos_lotes}: só tenho o endereço das leis da tabela da fábrica")
-    enderecos = paginas_das_leis(leitor, tabela, _csv(dos_lotes) if dos_lotes.is_file() else [])
+        avisar(f"não achei {dos_lotes}: ficam sem página as leis que só os lotes trazem")
+    avulsos = EnderecosOficiais.model_validate_json(ENDERECOS.read_text("utf-8")).enderecos
+    linhas_dos_lotes = _csv(dos_lotes) if dos_lotes.is_file() else []
+    enderecos = paginas_das_leis(leitor, tabela, linhas_dos_lotes, avulsos)
     linhas = []
     for n, onde in lista.normas_da_lista(arquivos).items():
         if not n.chave:

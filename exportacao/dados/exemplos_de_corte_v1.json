@@ -1,0 +1,406 @@
+{
+  "versao_da_regra": "1",
+  "exemplos": [
+    {
+      "id": "texto_curto",
+      "texto": "A loja não respondeu à cliente.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 31
+        }
+      ]
+    },
+    {
+      "id": "exatos_800",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        }
+      ]
+    },
+    {
+      "id": "exatos_801",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 801
+        }
+      ]
+    },
+    {
+      "id": "duas_janelas",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de tr",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1400
+        }
+      ]
+    },
+    {
+      "id": "tres_janelas",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loj",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1500
+        },
+        {
+          "inicio": 1400,
+          "fim": 2000
+        }
+      ]
+    },
+    {
+      "id": "ultima_janela_menor_que_100",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos ped                                                                      A loja entregou o aparelho com defeito e não atendeu aos ped",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1500
+        },
+        {
+          "inicio": 1460,
+          "fim": 1520
+        }
+      ]
+    },
+    {
+      "id": "ultima_janela_so_com_a_repeticao_e_mais_um",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca fe",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1500
+        },
+        {
+          "inicio": 1400,
+          "fim": 1501
+        }
+      ]
+    },
+    {
+      "id": "dois_artigos",
+      "texto": "Art. 1º A entrega será feita no prazo combinado entre as partes.\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 64
+        },
+        {
+          "inicio": 65,
+          "fim": 125
+        }
+      ]
+    },
+    {
+      "id": "um_so_artigo",
+      "texto": "A regra é esta:\nArt. 1º A entrega será feita no prazo combinado entre as partes.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 80
+        }
+      ]
+    },
+    {
+      "id": "um_so_artigo_longo",
+      "texto": "Art. 1º A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atend",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1008
+        }
+      ]
+    },
+    {
+      "id": "abertura_curta_antes_do_primeiro_artigo",
+      "texto": "Diz o regulamento:\nArt. 1º A entrega será feita no prazo combinado entre as partes.\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 83
+        },
+        {
+          "inicio": 84,
+          "fim": 144
+        }
+      ]
+    },
+    {
+      "id": "abertura_com_50_antes_do_primeiro_artigo",
+      "texto": "A loja entregou o aparelho com defeito e não aten.\nArt. 1º A entrega será feita no prazo combinado entre as partes.\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 50
+        },
+        {
+          "inicio": 51,
+          "fim": 115
+        },
+        {
+          "inicio": 116,
+          "fim": 176
+        }
+      ]
+    },
+    {
+      "id": "artigo_curto_nao_se_junta",
+      "texto": "Art. 1º Fica assim.\nArt. 2º Vale já.\nArt. 3º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 19
+        },
+        {
+          "inicio": 20,
+          "fim": 36
+        },
+        {
+          "inicio": 37,
+          "fim": 97
+        }
+      ]
+    },
+    {
+      "id": "artigo_longo_com_dois_paragrafos",
+      "texto": "Art. 1º O caso é este: A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A.\n§ 1º O prazo conta da entrega. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente.\n§ 2º O prazo conta da entrega. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente.\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 500
+        },
+        {
+          "inicio": 501,
+          "fim": 1101
+        },
+        {
+          "inicio": 1102,
+          "fim": 1702
+        },
+        {
+          "inicio": 1703,
+          "fim": 1763
+        }
+      ]
+    },
+    {
+      "id": "artigo_longo_com_um_paragrafo",
+      "texto": "Art. 1º O caso é este: A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o apar\n§ 1º O prazo conta da entrega. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja en\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1500
+        },
+        {
+          "inicio": 1400,
+          "fim": 1701
+        },
+        {
+          "inicio": 1702,
+          "fim": 1762
+        }
+      ]
+    },
+    {
+      "id": "artigo_longo_sem_paragrafo",
+      "texto": "Art. 1º O caso é este: A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedid\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 700,
+          "fim": 1500
+        },
+        {
+          "inicio": 1400,
+          "fim": 1700
+        },
+        {
+          "inicio": 1701,
+          "fim": 1761
+        }
+      ]
+    },
+    {
+      "id": "artigo_de_1500_fica_inteiro",
+      "texto": "Art. 1º O caso é este: A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 1500
+        },
+        {
+          "inicio": 1501,
+          "fim": 1561
+        }
+      ]
+    },
+    {
+      "id": "paragrafo_de_lei_longo_fica_inteiro",
+      "texto": "Art. 1º O caso é este: A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos p\n§ 1º O prazo conta da entrega. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu a\n§ 2º O prazo conta da entrega. A loja entregou o aparelho com defeito e não atendeu aos pedidos de t\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 200
+        },
+        {
+          "inicio": 201,
+          "fim": 1901
+        },
+        {
+          "inicio": 1902,
+          "fim": 2002
+        },
+        {
+          "inicio": 2003,
+          "fim": 2063
+        }
+      ]
+    },
+    {
+      "id": "espaco_e_linha_em_branco_nas_pontas",
+      "texto": " \n\n  A loja não respondeu.\n\n \n",
+      "paragrafos": [
+        {
+          "inicio": 5,
+          "fim": 26
+        }
+      ]
+    },
+    {
+      "id": "espaco_nas_pontas_e_dois_artigos",
+      "texto": "\n\n Art. 1º A entrega será feita no prazo combinado entre as partes.\n\n\nArt. 2º A troca do produto não terá custo para quem comprou.\n \n",
+      "paragrafos": [
+        {
+          "inicio": 3,
+          "fim": 67
+        },
+        {
+          "inicio": 70,
+          "fim": 130
+        }
+      ]
+    },
+    {
+      "id": "espaco_no_corte_da_janela",
+      "texto": "A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelh                    A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não atendeu aos pedidos de troca feitos pela cliente. A loja entregou o aparelho com defeito e não.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 710,
+          "fim": 1500
+        },
+        {
+          "inicio": 1400,
+          "fim": 1610
+        }
+      ]
+    },
+    {
+      "id": "linha_em_branco_antes_do_artigo",
+      "texto": "Art. 1º A entrega será feita no prazo combinado entre as partes.\n\n\nArt. 2º A troca do produto não terá custo para quem comprou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 64
+        },
+        {
+          "inicio": 67,
+          "fim": 127
+        }
+      ]
+    },
+    {
+      "id": "letra_acentuada",
+      "texto": "ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. ação, coração, título, você, à, É, Ü e ç. Fim.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 800
+        },
+        {
+          "inicio": 701,
+          "fim": 1264
+        }
+      ]
+    },
+    {
+      "id": "artigo_no_meio_da_frase",
+      "texto": "O pedido segue o que diz o\nArtigo 5 do regulamento da loja e também o\nartigo 9, que trata da troca de produto.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 69
+        },
+        {
+          "inicio": 70,
+          "fim": 110
+        }
+      ]
+    },
+    {
+      "id": "so_um_artigo_no_comeco_da_linha",
+      "texto": "O pedido segue o que diz o\nArtigo 5 do regulamento da loja, e não o artigo 9.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 77
+        }
+      ]
+    },
+    {
+      "id": "titulo_e_texto",
+      "texto": "## Dos fatos\n\nA cliente comprou um aparelho.\n\nO aparelho não ligou.",
+      "paragrafos": [
+        {
+          "inicio": 0,
+          "fim": 67
+        }
+      ]
+    },
+    {
+      "id": "so_espaco",
+      "texto": " \n \n",
+      "paragrafos": []
+    }
+  ]
+}

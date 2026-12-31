@@ -1,0 +1,86 @@
+{
+  "versao": "1",
+  "origem": "brief 051, versão 2, seção 5: páginas abertas em 31/12/2026; a do CNJ, achada em busca",
+  "enderecos": [
+    {
+      "lei": "Lei 4.717/1965",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/l4717.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 8.437/1992",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/l8437.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 9.494/1997",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/l9494.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 9.507/1997",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/l9507.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 9.868/1999",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/l9868.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 9.882/1999",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/l9882.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 12.016/2009",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12016.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 12.891/2013",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2013/lei/l12891.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 13.300/2016",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/lei/l13300.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 13.964/2019",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2019/lei/l13964.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 14.230/2021",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2021/lei/l14230.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 14.843/2024",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2024/lei/l14843.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei 15.484/2026",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/_ato2023-2026/2026/lei/l15484.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Lei Complementar 64/1990",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp64.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Decreto-Lei 1.002/1969",
+      "endereco": "https://www.planalto.gov.br/ccivil_03/decreto-lei/del1002.htm",
+      "data": "2026-12-31"
+    },
+    {
+      "lei": "Resolução CNJ 65/2008",
+      "endereco": "https://atos.cnj.jus.br/atos/detalhar/119",
+      "data": "2026-12-31"
+    }
+  ]
+}

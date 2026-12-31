@@ -1,0 +1,22 @@
+# A classificação dos parágrafos com o modelo local (brief 051, seção 3): os valores que o
+# pandora_96 usa para parágrafo, conferidos em 31/12/2026. Mudar o digest, uma opção ou um pedido
+# faz perguntar tudo de novo.
+
+[modelo]
+nome = "gemma4:12b-mlx"
+digest = "ded7a27350032202d9e9b2a6071e8aa89959ab156771b5228f30863c741c4970"
+porta = 11434                            # o Ollama.app, o mesmo da fábrica
+espera_pela_vez_minutos = 15             # na fila do porteiro, como em config/config.toml
+
+[opcoes]
+num_ctx = 8192
+temperature = 0.0
+seed = 20261204
+num_predict = 1024
+think = false
+
+[perguntas]
+pedido_de_area = "m03_class_v002.txt"        # em instrucoes/, copiados do pandora_96 sem mudança
+pedido_de_assunto = "m03_element_v002.txt"
+tentativas = 3                               # ao todo; a semente aumenta em um a cada nova
+fracao_maxima_da_janela = 0.98               # tokens lidos a partir daqui: o pedido foi cortado

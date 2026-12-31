@@ -1,0 +1,222 @@
+{
+  "versao": "1",
+  "origem": "brief 051, versão 2, seção 6",
+  "trocas": [
+    {
+      "elemento": "C18",
+      "campo": "fundamento",
+      "sai": "o art. 319 não exige requerimento",
+      "entra": "o art. 319 do CPC não exige requerimento"
+    },
+    {
+      "elemento": "C18",
+      "campo": "erros_comuns",
+      "sai": "regra do CPC de 1973 (art. 282, VII)",
+      "entra": "regra do código anterior, que não vale mais"
+    },
+    {
+      "elemento": "C27",
+      "campo": "fundamento",
+      "sai": "STF, RE 631.240 (Tema 350)",
+      "entra": "Tema 350 do STF"
+    },
+    {
+      "elemento": "D10",
+      "campo": "conteudo",
+      "sai": "critério do art. 292",
+      "entra": "critério do art. 292 do CPC"
+    },
+    {
+      "elemento": "D10",
+      "campo": "erros_comuns",
+      "sai": "(forma do CPC de 1973)",
+      "entra": "(era a forma do código anterior)"
+    },
+    {
+      "elemento": "E02",
+      "campo": "erros_comuns",
+      "sai": "a declaração do § 5º",
+      "entra": "a declaração do art. 303, § 5º, do CPC"
+    },
+    {
+      "elemento": "E05",
+      "campo": "erros_comuns",
+      "sai": "nos incisos I ou IV",
+      "entra": "no art. 311, I ou IV, do CPC"
+    },
+    {
+      "elemento": "G08",
+      "campo": "conteudo",
+      "sai": "(art. 6º, III)",
+      "entra": "(art. 6º, III, da Lei 6.830/1980)"
+    },
+    {
+      "elemento": "G08",
+      "campo": "erros_comuns",
+      "sai": "art. 2º, § 5º",
+      "entra": "art. 2º, § 5º, da Lei 6.830/1980"
+    },
+    {
+      "elemento": "G09",
+      "campo": "conteudo",
+      "sai": "ordem do art. 835",
+      "entra": "ordem do art. 835 do CPC"
+    },
+    {
+      "elemento": "G27",
+      "campo": "conteudo",
+      "sai": "matérias do § 1º",
+      "entra": "matérias do art. 884, § 1º, da CLT"
+    },
+    {
+      "elemento": "H01",
+      "campo": "erros_comuns",
+      "sai": "art. 1.009, § 1º",
+      "entra": "art. 1.009, § 1º, do CPC"
+    },
+    {
+      "elemento": "H08",
+      "campo": "erros_comuns",
+      "sai": "(art. 1.013, § 3º)",
+      "entra": "(art. 1.013, § 3º, do CPC)"
+    },
+    {
+      "elemento": "H11",
+      "campo": "conteudo",
+      "sai": "(§ 5º)",
+      "entra": "(art. 1.017, § 5º, do CPC)"
+    },
+    {
+      "elemento": "H16",
+      "campo": "fundamento",
+      "sai": "regra de transição no art. 4º",
+      "entra": "regra de transição no art. 4º da Lei 15.484/2026"
+    },
+    {
+      "elemento": "H17",
+      "campo": "onde_aparece",
+      "sai": "pela alínea c",
+      "entra": "por divergência (CF, art. 105, III, c)"
+    },
+    {
+      "elemento": "I02",
+      "campo": "conteudo",
+      "sai": "(prova nova, § 2º)",
+      "entra": "(prova nova, art. 975, § 2º, do CPC)"
+    },
+    {
+      "elemento": "I08",
+      "campo": "fundamento",
+      "sai": " (declarado constitucional na ADC 4)",
+      "entra": ""
+    },
+    {
+      "elemento": "I08",
+      "campo": "fundamento",
+      "sai": "[conferir o alcance delas depois da ADI 4296]",
+      "entra": "(antes de usar, confira nas decisões do STF o alcance dessas restrições)"
+    },
+    {
+      "elemento": "I08",
+      "campo": "erros_comuns",
+      "sai": "(ADI 4296, 2021)",
+      "entra": "em 2021"
+    },
+    {
+      "elemento": "I17",
+      "campo": "conteudo",
+      "sai": "(dispensável, § 4º)",
+      "entra": "(dispensável, art. 5º, § 4º, da Lei 7.347/1985)"
+    },
+    {
+      "elemento": "I19",
+      "campo": "fundamento",
+      "sai": " [conferir]",
+      "entra": ""
+    },
+    {
+      "elemento": "I20",
+      "campo": "conteudo",
+      "sai": "(§ 5º, II)",
+      "entra": "(art. 988, § 5º, II, do CPC)"
+    },
+    {
+      "elemento": "J02",
+      "campo": "fundamento",
+      "sai": "arts. 322 a 350",
+      "entra": "arts. 322 a 350 do CPP"
+    },
+    {
+      "elemento": "J14",
+      "campo": "conteudo",
+      "sai": "(art. 397)",
+      "entra": "(art. 397 do CPP)"
+    },
+    {
+      "elemento": "J15",
+      "campo": "conteudo",
+      "sai": "(art. 4º, I a V)",
+      "entra": "(art. 4º, I a V, da Lei 12.850/2013)"
+    },
+    {
+      "elemento": "J26",
+      "campo": "fundamento",
+      "sai": "(revogação contestada no STF na ADI 7665)",
+      "entra": "(revogação contestada no STF: antes de usar, confira a situação)"
+    },
+    {
+      "elemento": "J30",
+      "campo": "fundamento",
+      "sai": "CPPM, arts. 77 e 78",
+      "entra": "arts. 77 e 78 do Código de Processo Penal Militar – Decreto-Lei 1.002/1969"
+    },
+    {
+      "elemento": "J30",
+      "campo": "conteudo",
+      "sai": "(art. 77, parágrafo único)",
+      "entra": "(art. 77, parágrafo único, do Código de Processo Penal Militar – Decreto-Lei 1.002/1969)"
+    },
+    {
+      "elemento": "J30",
+      "campo": "erros_comuns",
+      "sai": "verificar o CPPM",
+      "entra": "verificar o Código de Processo Penal Militar – Decreto-Lei 1.002/1969"
+    },
+    {
+      "elemento": "K03",
+      "campo": "conteudo",
+      "sai": "(art. 22, XVI)",
+      "entra": "(art. 22, XVI, da Lei Complementar 64/1990)"
+    },
+    {
+      "elemento": "K08",
+      "campo": "fundamento",
+      "sai": "; resolução do TSE vigente [conferir]",
+      "entra": ""
+    },
+    {
+      "elemento": "C37",
+      "campo": "fundamento",
+      "sai": "Lei 9.099/1995: art. 2º (",
+      "entra": "art. 2º da Lei 9.099/1995 ("
+    },
+    {
+      "elemento": "C37",
+      "campo": "fundamento",
+      "sai": "art. 16 (",
+      "entra": "art. 16 da Lei 9.099/1995 ("
+    },
+    {
+      "elemento": "C37",
+      "campo": "fundamento",
+      "sai": "arts. 21 e 22 (",
+      "entra": "arts. 21 e 22 da Lei 9.099/1995 ("
+    },
+    {
+      "elemento": "C37",
+      "campo": "fundamento",
+      "sai": "art. 51, I (",
+      "entra": "art. 51, I, da Lei 9.099/1995 ("
+    }
+  ]
+}

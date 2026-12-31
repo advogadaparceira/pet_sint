@@ -426,3 +426,49 @@ def test_lista_sem_a_pasta_dos_lotes_avisa(raiz: Path, capsys: pytest.CaptureFix
 def test_a_pagina_tem_de_ser_a_da_lei(cabecalho: str, lei: str, serve: bool) -> None:
     pagina = cn.ler_pagina(f"<p>{cabecalho}</p><p>Art. 1º Texto.</p>".encode())
     assert cn.e_da_lei(pagina, lei) is serve
+
+
+# Brief 051: os endereços das leis que faltavam ----------------------------------------------------
+
+LEI_DA_ACAO_POPULAR = "https://www.planalto.gov.br/ccivil_03/leis/l4717.htm"
+
+
+def test_os_enderecos_novos_vem_depois_dos_que_ja_existiam(raiz: Path) -> None:
+    lotes = _com_a_lista(raiz, Rede())
+    avulsos = cn.EnderecosOficiais.model_validate_json(cn.ENDERECOS.read_text("utf-8")).enderecos
+    assert len({x.lei for x in avulsos}) == len(avulsos) == 16
+    leitor = lista.Leitor(Arquivos(raiz))
+    tabela = cn.TabelaNormas.model_validate_json(
+        (raiz / "dados/normas/tabela_normas.json").read_text("utf-8")
+    )
+    linhas = cn._csv(lotes / "normas_conferidas.csv")
+    antes = cn.paginas_das_leis(leitor, tabela, linhas)
+    repetido = cn.EnderecoOficial(lei="Lei 9.099/1995", endereco=CP, data=HOJE)
+    depois = cn.paginas_das_leis(leitor, tabela, linhas, [*avulsos, repetido])
+    assert all(depois[lei][: len(paginas)] == paginas for lei, paginas in antes.items())
+    assert depois["lei 9099 1995"] == [*antes["lei 9099 1995"], CP]
+    assert all(depois[leitor.lei([x.lei])] == [x.endereco] for x in avulsos)
+
+
+def test_o_endereco_novo_nao_confirma_sozinho(raiz: Path) -> None:
+    """Aceite 12: com a página da lei, confirma; com a de outra ou sem abrir, não prova."""
+
+    def situacao_da_lei(rede: Rede) -> dict[str, str]:
+        rodar(raiz, rede, "--lista")
+        nome = max((raiz / "saida/normas_oficiais/2026-12-25").glob("*.json")).name
+        shutil.rmtree(raiz / "saida/normas_oficiais/2026-12-25/paginas")
+        return {
+            x.motivo: s
+            for s, linhas in _dados(raiz, nome).listas.items()
+            for x in linhas
+            if x.chave.startswith("lei 4717 1965")
+        }
+
+    rede = Rede()
+    _com_a_lista(raiz, rede)
+    assert situacao_da_lei(rede) == {"a página não abriu (OSError)": "não provada"}
+    artigos = "".join(f"<p>Art. {n}. Texto.</p><p>§ 3º Outro.</p>" for n in range(1, 30))
+    rede.paginas[LEI_DA_ACAO_POPULAR] = f"<p>LEI Nº 4.348, DE 1964.</p>{artigos}".encode()
+    assert situacao_da_lei(rede) == {cn.OUTRA_LEI: "não provada"}
+    rede.paginas[LEI_DA_ACAO_POPULAR] = f"<p>LEI Nº 4.717, DE 1965.</p>{artigos}".encode()
+    assert situacao_da_lei(rede) == {"": "confirmada"}

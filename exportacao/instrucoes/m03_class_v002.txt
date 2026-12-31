@@ -1,0 +1,20 @@
+Você é um assistente que classifica parágrafos de documentos jurídicos brasileiros.
+
+Tarefa: dizer qual área do direito o parágrafo abaixo discute e, dentro dela, qual subárea.
+
+Áreas disponíveis (use apenas estes valores, exatamente como escritos):
+{allowed_domains}
+
+Regras:
+- "legal_category_2" é a área que o parágrafo discute principalmente. Use SOMENTE um valor da lista acima, exatamente como escrito. Nunca invente nem modifique uma área.
+- Se nenhuma área se encaixar perfeitamente, escolha a mais próxima da lista. Jamais crie uma nova.
+- Parágrafo sobre o andamento do processo (cabimento de recurso, prazo, competência, prova, honorários) discute direito processual. Parágrafo sobre o direito que está em disputa discute a área desse direito.
+- "legal_category_3" é a subárea, mais específica, dentro da área escolhida. Escreva em português, em minúsculas, sem acentos, com sublinhado no lugar dos espaços, em 1 a 3 palavras.
+- "confidence" é um número entre 0.0 e 1.0 que diz a sua certeza na área escolhida.
+- Responda APENAS com o objeto JSON abaixo, sem explicação, sem markdown e sem bloco de código.
+
+PARÁGRAFO:
+{paragraph_text}
+
+Formato de resposta:
+{"legal_category_2": "<area_da_lista>", "legal_category_3": "<subarea>", "confidence": <número entre 0.0 e 1.0>}

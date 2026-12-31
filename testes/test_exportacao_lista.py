@@ -388,6 +388,76 @@ def test_nenhuma_lei_sai_sem_o_numero(bancada: Bancada) -> None:
     assert sum(bool(leitor.normas(t)) for t in textos) > 150
 
 
+# Brief 051: os textos que só mudam na lista ---------------------------------------------------
+
+
+def _so_estas_trocas(bancada: Bancada, *trocas: tuple[str, str, str, str]) -> None:
+    nomes = ("elemento", "campo", "sai", "entra")
+    feitas = [dict(zip(nomes, t, strict=True)) for t in trocas]
+    bancada.mudar(bancada.dados / lista.TEXTOS_DA_LISTA, lambda d: d.update(trocas=feitas))
+
+
+def test_a_troca_vem_antes_das_citacoes_e_nao_muda_o_catalogo(bancada: Bancada) -> None:
+    bancada.aprovar(
+        bancada.elemento("K90", fundamento="Regra do art. 319", subelementos="Um (art. 5º), dois")
+    )
+    _so_estas_trocas(
+        bancada,
+        ("K90", "fundamento", "art. 319", "art. 319 do CPC"),
+        ("K90", "conteudo", " (art. 5º)", ""),
+    )
+    bancada.confirmar("art. 319 do CPC")
+    antes = {c: (bancada.raiz / c).read_bytes() for c in (CATALOGO, COMPLEMENTO)}
+    assert bancada.rodar() == 0
+    assert bancada.do_codigo("K90")["fundamento"] == "Regra do art. 319 do CPC – Lei 13.105/2015"
+    assert bancada.do_codigo("K90")["conteudo"] == "Um, dois"
+    assert {c: (bancada.raiz / c).read_bytes() for c in antes} == antes
+    citadas = lista.normas_da_lista(bancada.arquivos, bancada.dados)
+    [norma] = [n for n, onde in citadas.items() if "K90.fundamento" in onde]
+    assert norma.chave  # a conferência das normas vê o texto trocado
+    assert "Aviso" not in "\n".join(bancada.tela)
+
+
+def test_troca_que_nao_acha_o_texto_avisa_e_nao_derruba(bancada: Bancada) -> None:
+    bancada.aprovar(bancada.elemento("K90", fundamento="Um e um"))
+    _so_estas_trocas(
+        bancada,
+        ("K90", "fundamento", "dois", "três"),
+        ("K90", "fundamento", "Um e", "Dois e"),
+        ("K90", "conteudo", "e", "x"),
+        ("K91", "fundamento", "x", "y"),
+    )
+    assert bancada.rodar() == 0
+    assert "trocas de texto que não foram feitas: 3" in "\n".join(bancada.tela)
+    assert bancada.do_codigo("K90")["fundamento"] == "Dois e um"
+    assert bancada.do_codigo("K90")["conteudo"] == "Texto simples"
+    relatorio = bancada.relatorio()
+    assert 'K90, fundamento, "dois": não achei o texto' in relatorio
+    assert 'K90, conteudo, "e": o texto aparece 2 vezes' in relatorio
+    assert 'K91, fundamento, "x": o elemento não existe aqui' in relatorio
+
+
+def test_mudar_os_textos_muda_a_versao(bancada: Bancada) -> None:
+    assert bancada.rodar() == 0
+    _so_estas_trocas(bancada, ("C01", "funcao", "Identificar", "Dizer"))
+    bancada.mudar(CATALOGO, lambda d: d["elementos"][0].update(funcao="Identificar o juízo"))
+    assert bancada.rodar() == 1 and "--nova-versao" in bancada.tela[-1]
+
+
+def test_com_tudo_confirmado_nenhum_campo_do_catalogo_sai_vazio(bancada: Bancada) -> None:
+    """Aceite 11, com o catálogo; os elementos aprovados pelo responsável só existem no
+    computador dele, e a prova com eles está no relatório do brief."""
+    fontes = lista.ler_fontes(bancada.arquivos, bancada.dados)
+    trocas = json.loads((bancada.dados / lista.TEXTOS_DA_LISTA).read_text("utf-8"))["trocas"]
+    assert len(trocas) == 36
+    assert [x.partition(",")[0] for x in fontes.nao_trocados] == ["C37"] * 4
+    citadas = lista.normas_da_lista(bancada.arquivos, bancada.dados)
+    assert [n.norma for n in citadas if not n.chave] == []
+    leitor = lista.Leitor(bancada.arquivos)
+    montada = lista.montar(fontes, leitor, {n.chave for n in citadas})
+    assert montada.retirados == [] and montada.incompletas == []
+
+
 # 5: a versão ----------------------------------------------------------------------------------
 
 

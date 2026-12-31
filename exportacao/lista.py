@@ -42,6 +42,7 @@ from fabrica.conferencia import citacao_completa, citacoes
 
 ESQUELETOS = "esqueletos.json"
 ESQUELETO_DO_TIPO = "esqueleto_do_tipo.json"
+TEXTOS_DA_LISTA = "textos_da_lista.json"
 GRUPOS = "dados/elementos/grupos_de_leitura.json"
 VARIANTES = "dados/elementos/variantes_aprovadas.json"
 EXPORTACOES = "saida/exportacoes"
@@ -116,6 +117,21 @@ class TipoDoMapa(Modelo):
 class MapaAberto(Modelo):
     versao_catalogo: str
     tipos: list[TipoDoMapa]
+
+
+class TrocaDeTexto(Modelo):
+    elemento: CodigoElemento
+    campo: str  # o nome na lista, um dos de `CAMPOS`
+    sai: str
+    entra: str
+
+
+class TextosDaLista(Modelo):
+    """Brief 051: trocas que valem só na lista exportada; o catálogo não muda."""
+
+    versao: str
+    origem: str
+    trocas: list[TrocaDeTexto]
 
 
 class NormaConferida(Modelo):
@@ -321,6 +337,7 @@ class Fontes:
     esqueleto_do_tipo: dict[str, str]
     esqueletos: list[Esqueleto]
     modelos: list[ModeloFormal]
+    nao_trocados: list[str]  # brief 051: as trocas de texto que não acharam o que trocar
 
 
 def _dos_dados[M: Modelo](pasta: Path, nome: str, formato: type[M]) -> M:
@@ -351,6 +368,28 @@ def _ler_tipos(arquivos: Arquivos, versao: str) -> list[TipoDoMapa]:
             f"{caminho} é da versão {mapa.versao_catalogo}, e o catálogo, da versão {versao}"
         )
     return mapa.tipos
+
+
+def trocar_textos(
+    catalogo: Sequence[ElementoCatalogo], trocas: Sequence[TrocaDeTexto]
+) -> tuple[list[ElementoCatalogo], list[str]]:
+    """Os elementos com os textos da lista, e as trocas que não foram feitas, com o motivo: o
+    catálogo pode ter mudado, ou o elemento pode não existir neste computador."""
+    por_codigo = {e.codigo: e for e in catalogo}
+    avisos = []
+    for t in trocas:
+        if t.campo not in CAMPOS:
+            raise ErroDaLista(f"{TEXTOS_DA_LISTA}: campo que a lista não tem: {t.campo}")
+        e, campo = por_codigo.get(t.elemento), CAMPOS[t.campo]
+        vezes = getattr(e, campo).count(t.sai) if e is not None else 0
+        if e is not None and vezes == 1:
+            novo = getattr(e, campo).replace(t.sai, t.entra)
+            por_codigo[t.elemento] = e.model_copy(update={campo: novo})
+            continue
+        motivo = f"o texto aparece {vezes} vezes" if vezes else "não achei o texto"
+        motivo = motivo if e is not None else "o elemento não existe aqui"
+        avisos.append(f'{t.elemento}, {t.campo}, "{t.sai.strip()}": {motivo}')
+    return list(por_codigo.values()), avisos
 
 
 def ler_fontes(arquivos: Arquivos, pasta: Path = DADOS) -> Fontes:
@@ -390,9 +429,11 @@ def ler_fontes(arquivos: Arquivos, pasta: Path = DADOS) -> Fontes:
     for m in modelos:
         _existem(f"o modelo {m.id}", [m.codigo], codigos)
         _existem(f"o modelo {m.id}", m.tipos, set(rotulos.values()))
+    trocas = _dos_dados(pasta, TEXTOS_DA_LISTA, TextosDaLista).trocas
+    com_os_textos, nao_trocados = trocar_textos(catalogo.elementos, trocas)
     return Fontes(
         catalogo.versao,
-        catalogo.elementos,
+        com_os_textos,
         set(grupos.formal),
         variantes,
         tipos,
@@ -400,6 +441,7 @@ def ler_fontes(arquivos: Arquivos, pasta: Path = DADOS) -> Fontes:
         {t.tipo: t.esqueleto for t in dos_tipos},
         esqueletos,
         modelos,
+        nao_trocados,
     )
 
 
@@ -614,6 +656,7 @@ class Gravada:
     versao: str
     montada: Montada
     relatorio_das_normas: str | None
+    nao_trocados: list[str]
 
 
 def gravar(arquivos: Arquivos, nova_versao: bool = False, pasta: Path = DADOS) -> Gravada:
@@ -639,7 +682,8 @@ def gravar(arquivos: Arquivos, nova_versao: bool = False, pasta: Path = DADOS) -
         )
     montada.conteudo["versao"] = versao
     destino = f"{EXPORTACOES}/lista_{agora.astimezone().strftime('%Y%m%d-%H%M%S')}"
-    gravada = Gravada(destino, versao, montada, relatorio[0] if relatorio is not None else None)
+    das_normas = relatorio[0] if relatorio is not None else None
+    gravada = Gravada(destino, versao, montada, das_normas, fontes.nao_trocados)
     texto = json.dumps(montada.conteudo, ensure_ascii=False, indent=2) + "\n"
     arquivos.gravar_texto(f"{destino}/relatorio.md", em_markdown(gravada))
     arquivos.gravar_texto(f"{destino}/{ARQUIVO}", texto)
@@ -670,6 +714,11 @@ def resumo(g: Gravada) -> list[str]:
         linhas.append(f"Normas conferidas em {g.relatorio_das_normas}.")
     linhas.append(f"Campos vazios por norma não confirmada: {len(g.montada.retirados)}.")
     linhas.append(f"Citações que o programa não completou: {len(g.montada.incompletas)}.")
+    if g.nao_trocados:
+        linhas.append(
+            f"Aviso: trocas de texto que não foram feitas: {len(g.nao_trocados)}. "
+            "O relatorio.md diz quais."
+        )
     return linhas
 
 
@@ -697,4 +746,6 @@ def em_markdown(g: Gravada) -> str:
         ]
     else:
         linhas.append("Nenhuma.")
+    linhas += ["", "## Trocas de texto que não foram feitas", ""]
+    linhas += [f"- {celula(x)}" for x in g.nao_trocados] or ["Nenhuma."]
     return "\n".join(linhas) + "\n"
