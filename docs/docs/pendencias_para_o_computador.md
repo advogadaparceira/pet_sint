@@ -194,11 +194,11 @@ uv run python scripts/conferir_normas.py --lotes ~/github/pet_sint_lotes --prece
 
 A última linha de cada um diz onde está o relatório. "Não provada" não quer dizer errada: o programa não conseguiu conferir.
 
-### A lista de componentes para o pandora_96 (brief 050)
+### A lista de componentes e a classificação para o pandora_96 (briefs 050 e 051)
 
-Só para o responsável. Não gasta API nem usa o modelo local.
+Só para o responsável. Não gasta API. Os passos 1 e 2 não usam o modelo local; do 3 em diante, usam. A ordem é esta.
 
-1. Conferir as normas da lista na página oficial. Abre cerca de 30 páginas, uma a cada 3 segundos:
+1. Conferir as normas da lista na página oficial. Abre cerca de 45 páginas, uma a cada 3 segundos:
 
 ```
 cd ~/github/pet_sint
@@ -212,6 +212,28 @@ uv run python -m exportacao lista
 ```
 
 A última linha diz onde está o arquivo. Ao lado dele, o `relatorio.md` mostra cada campo que saiu vazio e a norma que faltou. Sem o passo 1, todo campo que cita norma sai vazio. Se o conteúdo mudar depois, o comando avisa e pede `--nova-versao`.
+
+3. Classificar uma amostra. **Não rode com um ensaio andando.** O programa pede a vez ao porteiro sozinho; se ela não vier, ele diz por quê e não usa o modelo:
+
+```
+uv run python -m exportacao classificar --de todas --amostra 40
+```
+
+A última linha diz onde está o arquivo. Leia nele a área e o assunto de cada parágrafo, e a tabela com o tempo previsto para o resto.
+
+4. Se a amostra estiver boa, classificar a base (344 textos, 688 perguntas):
+
+```
+uv run python -m exportacao classificar
+```
+
+5. Os lotes, **só depois de `conserto tudo`** (ver "O conserto dos erros confirmados nos lotes"), porque parágrafo mudado é perguntado de novo. São perto de 15 mil textos:
+
+```
+uv run python -m exportacao classificar --de lotes
+```
+
+Pode fechar com Ctrl+C: o mesmo comando continua de onde parou. `--so-contar` mostra quanto falta, sem usar o modelo. Se algum parágrafo falhar, repita o comando com `--refazer-falhas`.
 
 ## Valores do `config/config.toml`
 

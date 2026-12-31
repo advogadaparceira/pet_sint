@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 051 · Componentes, parágrafos e classificação para o pandora_96, e os textos e endereços que faltavam na lista; espera o responsável conferir as normas, gerar a lista e classificar · concluído · ver o relatório do 051 · 2026-12-31
 - 050 · Lista de componentes e modelos formais para o pandora_96; espera o responsável conferir as normas e gerar a lista · concluído · ver o relatório do 050 · 2026-12-31
 - 062 · Conserto dos erros confirmados nos lotes, e as 25 citações que faltavam; espera o responsável rodar `conserto teste` · concluído · ver o relatório do 062 · 2026-12-31
 - 061 · Lei com o número em toda citação, e todos os números das petições na lista que vai à IA; espera o clique em "Levar ao banco o que já foi decidido" · concluído · ver o relatório do 061 · 2026-12-27

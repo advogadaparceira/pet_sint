@@ -241,7 +241,7 @@ pet_sint/
 │   └── variantes.py               (variantes de elemento, 7.10)
 ├── campos/                        (campos com nome e resumo para busca, brief 060; 7.12)
 ├── conserto/                      (conserto dos erros confirmados nos lotes, brief 062; 7.14)
-├── exportacao/                    (o que sai para outro programa: a lista de componentes, brief 050; 7.15)
+├── exportacao/                    (o que sai para outro programa: a lista de componentes, brief 050; os componentes, os parágrafos e a classificação, brief 051; 7.15 e 7.16)
 │   ├── __init__.py                (`mapa_atual` e `texto_para_o_agente`, para quem consome)
 │   ├── __main__.py                (`amostra`, `tudo` e `situacao`)
 │   ├── candidatos.py, mapa.py, contas.py, equivalencias.py, api.py, relatorio.py, formatos.py
@@ -302,6 +302,8 @@ pet_sint/
 │   │                               test_conserto_comandos.py   (brief 062)
 │   ├── test_exportacao_lista.py, test_exportacao_modelos.py,
 │   │                               test_exportacao_dispositivos.py   (brief 050)
+│   ├── test_exportacao_componentes.py, test_exportacao_paragrafos.py,
+│   │                               test_exportacao_classificacao.py   (brief 051)
 │   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
 │   ├── test_enderecamento.py               (brief 043)
 │   ├── test_pendencia.py                   (brief 044)
@@ -571,6 +573,7 @@ Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente
 - **`test_campos_candidatos.py`**, **`test_campos_mapa.py`** e **`test_campos_comandos.py`** (brief 060) — os números que são candidatos e os que ficam fora; a B07 inteira; a conferência da resposta, a conta e o resumo; o envio, o limite, a queda, a petição corrigida e a amostra.
 - **`test_conserto_montar.py`**, **`test_conserto_conferir.py`**, **`test_conserto_aplicar.py`** e **`test_conserto_comandos.py`** (brief 062) — o que vai no pedido; o que o programa e a outra IA barram, com as correções reais da `L10_055`, da `L14_057` e da `L06_034`; a queda no meio da gravação, a ficha nova, o desfazer da petição inteira e a leitura que não se repete; os quatro comandos, o limite e a retomada.
 - **`test_exportacao_lista.py`**, **`test_exportacao_modelos.py`** e **`test_exportacao_dispositivos.py`** (brief 050) — a lista inteira a partir dos dados; o campo que sai vazio e o que sai inteiro; a versão; um só modelo por componente formal; e cada forma de citar artigo, parágrafo, inciso e alínea.
+- **`test_exportacao_componentes.py`**, **`test_exportacao_paragrafos.py`** e **`test_exportacao_classificacao.py`** (brief 051) — as posições, a cobertura e o trecho sem código; os 27 exemplos de corte; as três tentativas, a chave, a vez do porteiro, a interrupção, a amostra e o comando.
 - **`test_citacao_completa.py`** (brief 061) — cada nome da tabela, o que já é completo e o que não se mexe, as 24 citações da base, duas aplicações iguais a uma, o leitor antes e depois, o banco, o desfazer, a petição nova, a peça da rodada e a rodada aberta antes.
 - **`test_acervo.py`** e **`test_propagacao.py`** (brief 054) — o banco inteiro, com lotes e rodada falsos: o alcance, as três camadas, o limite de gasto, a queda em cada gravação, o desfazer, as dúvidas e as rotas da página.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
@@ -1272,9 +1275,22 @@ Os problemas estão em `revisao_api/problemas_confirmados.csv`, na pasta dos lot
 1. **O arquivo.** `saida/exportacoes/lista_<data e hora>/componentes_petition.yaml`, escrito em JSON, que também é YAML, e um `relatorio.md`. Elemento, tipo, esqueleto ou modelo novo entra só pelos dados. Código ou id repetido, e referência ao que não existe, são recusados.
 2. **Norma só com prova.** Cada norma de um campo tem de estar confirmada no `relatorio.json` mais recente que conferiu a lista. Faltando uma, o campo inteiro sai vazio, o elemento ganha `campos_retirados`, e o relatório diz qual faltou. `funcao` vazia vira o nome do elemento. Vale também para `ordem_tipica` e para as variantes. Sem conferência, todo campo com norma sai vazio, com aviso.
 3. **A leitura das normas** (`lista.Leitor` e `dispositivos.py`) é mais estrita que a da fábrica: cada parágrafo, inciso e alínea é uma norma a conferir. O que o programa não sabe ler, o artigo sem lei, a lei sem número e o "[conferir]" do catálogo nunca são confirmados. O artigo sem lei só recebe a que o `fundamento` do próprio elemento lhe dá.
-4. **A conferência** (`scripts/conferir_normas.py --lista`). Os endereços vêm da tabela de normas e da lista de normas dos lotes, só de páginas oficiais. Antes de confirmar, a página tem de dizer no cabeçalho a espécie, o número e o ano da lei. Súmula e tema vêm da exportação do claw_precedentes (`--precedentes`).
+4. **A conferência** (`scripts/conferir_normas.py --lista`). Os endereços vêm da tabela de normas, da lista de normas dos lotes e, por último, de `exportacao/dados/enderecos_oficiais.json` (16 leis, brief 051), só de páginas oficiais. Antes de confirmar, a página tem de dizer no cabeçalho a espécie, o número e o ano da lei. Súmula e tema vêm da exportação do claw_precedentes (`--precedentes`).
 5. **Versão.** A do catálogo, um ponto e um número. `versoes_da_lista.json` guarda a versão e o SHA-256 do conteúdo. Conteúdo novo só é gravado com `--nova-versao`.
 6. **Modelos formais** (`exportacao/dados/modelos_formais.json`): 22, com campos entre colchetes. `modelo_do_componente` escolhe um pelo rito, pela parte que fala, pela variante ou pelo tipo; sem um específico, o geral; sem geral, diz que não há, e nunca escolhe um parecido. Modelo que cita norma fora da tabela e não confirmada é recusado.
+7. **Textos que só mudam na lista** (`exportacao/dados/textos_da_lista.json`, brief 051): 36 trocas, a maior parte para escrever a lei que o catálogo não diz. São feitas antes de completar as citações, na lista e na conferência das normas; o catálogo não muda. A troca só é feita se o texto aparece uma vez no campo; senão, o comando avisa, o `relatorio.md` diz qual, e a lista sai.
+
+### 7.16 Componentes, parágrafos e classificação (`exportacao/`, brief 051)
+
+Prepara as petições para o pandora_96. As posições são de caracteres no texto sem marcadores, em NFC, com `\n` como quebra de linha e a linha da marca no começo.
+
+1. **Componentes** (`componentes.py`). Os trechos do acervo, com o elemento que o responsável atribuiu. O título logo antes do marcador é do trecho seguinte; cada `### ` abre outro componente com o mesmo código, salvo o que vem logo depois do título. Trecho `sem_codigo` fica sem código. A linha da marca é um componente à parte.
+2. **Parágrafos** (`paragrafos.py`). Cada componente é cortado sozinho, com a mesma regra do pandora_96: até 800 caracteres, um só; acima, por artigo ou por janelas. `exemplos_de_corte_v1.json` guarda 27 exemplos com o resultado do programa de lá. Mudou a regra lá, mudam os exemplos aqui.
+3. **Classificação** (`classificacao.py`). Duas perguntas por texto diferente ao modelo local: área com subárea, e assunto. Modelo, digest, opções e pedidos são os do pandora_96 e ficam em `exportacao/config.toml` e `exportacao/instrucoes/`, fora do congelamento da fábrica. Área fora da lista das 46, ou resposta fora do formato, tem três tentativas, cada uma com outra semente; depois, `falhou`, com o motivo, e nunca um valor de reserva.
+4. **Sem repetição.** `saida/exportacoes/classificacao/paragrafos.jsonl`, só com acréscimo. A chave é o SHA-256 do texto, dos pedidos, das áreas, do digest e das opções.
+5. **A vez do porteiro.** Sem a vez, ou sem a fila, nenhum pedido sai. Depois de cada parágrafo o programa vê se tem de devolver a vez; devolve, espera e continua. Ctrl+C devolve a vez e não perde o que já foi gravado.
+6. **O comando:** `python -m exportacao classificar [--de base|lotes|rodadas|todas] [--amostra N] [--so-contar] [--refazer-falhas]`. Sem `--de`, só a base.
+7. **Para a exportação das petições** (brief 052): `classificacao.da_peticao` devolve cada parágrafo com a etiqueta e as confianças, ou diz quais faltam.
 
 ---
 
