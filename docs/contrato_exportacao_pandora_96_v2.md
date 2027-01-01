@@ -134,7 +134,8 @@ DOCUMENTO SINTÉTICO — FICTÍCIO
 - **Norma que a página mostra que não existe** impede a petição de sair.
 - **`main_text`** pode ter "(...)" onde a página tem um trecho riscado. Aí `texto_integral` é `false`, e cada pedaço está contínuo na página.
 - **`source_url`** vazio: não há link que o pandora_96 aceite para esse tipo. Se há um oficial em outro site (CARF, CRPS), ele vai em `link_oficial`.
-- **`external_id`**: só em súmula e tema achados no claw_precedentes.
+- **`external_id`** da norma: só em súmula, tema e orientação jurisprudencial achados no claw_precedentes. A súmula do CARF e o enunciado do CRPS saem confirmados sem ele (brief 065).
+- **Fonte em PDF** (brief 065): o texto que passa de uma folha para a outra vem sem o número da página, e por isso não aparece contínuo no arquivo.
 - **Ato das Disposições Constitucionais Transitórias** e enunciado do CRPS saem como `outra`, com o nome em `document_title`: nenhum dos tipos da lista os distingue.
 
 ## 6. Um parágrafo

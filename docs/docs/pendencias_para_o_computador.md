@@ -229,6 +229,14 @@ uv run python -m exportacao classificar --de lotes
 
 Pode fechar com Ctrl+C: o mesmo comando continua de onde parou. `--so-contar` mostra quanto falta, sem usar o modelo. Se algum parágrafo falhar, repita o comando com `--refazer-falhas`.
 
+### O primeiro lote: um comando só (brief 065)
+
+Só para o responsável. Substitui os passos da seção seguinte e o `campos tudo` da seção dos campos. **Gasta API:** pouco, no Sonnet, só com as 9 petições sem campos; o programa mostra o custo e pergunta antes. Não usa o modelo local. É uma linha só:
+
+```
+cd ~/github/pet_sint && git pull origin correcoes-antes-do-ensaio && caffeinate -i uv run python -m campos tudo --modelo sonnet; caffeinate -i uv run --with pypdf python scripts/conferir_normas.py --peticoes --precedentes "$(ls ~/github/claw_precedentes/dados/exportacoes/canonico_*.jsonl | tail -1)"; uv run python -m exportacao exportar --de todas --lote-de-teste
+```
+
 ### As petições para o pandora_96 (brief 052)
 
 Só para o responsável. Não gasta API nem usa o modelo local. Precisa da lista gerada, da classificação e dos mapas de campos. A ordem é esta.
