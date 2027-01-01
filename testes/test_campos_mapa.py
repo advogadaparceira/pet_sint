@@ -510,6 +510,70 @@ def test_nome_que_a_resposta_nao_deu_nao_ganha_colchetes(buscador: Buscador) -> 
     assert [(f.campo, f.conta) for f in lido.contas_fora] == [("[TOTAL]", conta)]
 
 
+# Brief 065, seção 4: o nome arrumado ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("escrito", "certo"),
+    [
+        ("[DESPESA COM ROUPAS, TRANSPORTE E LAZER]", "[DESPESA COM ROUPAS TRANSPORTE E LAZER]"),
+        ("VALOR DAS CONTAS DE ÁGUA, LUZ E GÁS", "[VALOR DAS CONTAS DE ÁGUA LUZ E GÁS]"),
+        ("[VALOR DO TRIBUTO NA DENÚNCIA SEM R$]", "[VALOR DO TRIBUTO NA DENÚNCIA SEM]"),
+        ("[PERCENTUAL DO ACRÉSCIMO DO ART. 467]", "[PERCENTUAL DO ACRÉSCIMO]"),
+        ("[MULTA DA ART 523-A PEDIDA]", "[MULTA PEDIDA]"),
+        ("[MULTA ART. 1.022-B]", "[MULTA]"),
+        ("[VALOR  DA   CAUSA]", "[VALOR DA CAUSA]"),
+        ("[TOTAL DO ALUGUEL DO GALPÃO 1 NO PERÍODO]", "[TOTAL DO ALUGUEL DO GALPÃO 1 NO PERÍODO]"),
+        ("[PERDAS DA LINHA 12 NO ANO ANTERIOR]", "[PERDAS DA LINHA 12 NO ANO ANTERIOR]"),
+        ("[VALOR DA PARTE]", "[VALOR DA PARTE]"),
+    ],
+)
+def test_o_programa_arruma_o_nome(buscador: Buscador, escrito: str, certo: str) -> None:
+    lido = _conferir(buscador, _item(buscador, "Dá R$ 5,00."), _resposta([(escrito, [1], "")]))
+    assert [c.nome for c in lido.campos] == [certo]
+
+
+@pytest.mark.parametrize("nome", ["[TOTAL DE 100 DIAS]", "[1 GALPÃO]", "[12]", "[VALOR: TOTAL]"])
+def test_nome_que_continua_fora_do_formato(buscador: Buscador, nome: str) -> None:
+    assert "não segue o formato" in _motivos(buscador, "Dá R$ 5,00.", _resposta([(nome, [1], "")]))
+
+
+def test_a_conta_segue_o_nome_arrumado(buscador: Buscador) -> None:
+    texto = "Deve R$ 10,00 e R$ 4,00, no total de R$ 14,00."
+    agua, multa = "[ÁGUA, LUZ E GÁS]", "MULTA DO ART. 467"
+    campos = [(agua, [1], ""), (multa, [2], ""), ("TOTAL", [3], f"{agua} + {multa}")]
+    lido = _conferir(buscador, _item(buscador, texto), _resposta(campos))
+    assert lido.contas_fora == []
+    assert lido.campos[2].conta == "[ÁGUA LUZ E GÁS] + [MULTA]"
+
+
+def test_dois_nomes_que_ficam_iguais_sao_recusados(buscador: Buscador) -> None:
+    texto = "Deve R$ 10,00 e R$ 4,00."
+    campos = [("[MULTA DO ART. 467]", [1], ""), ("[MULTA DO ART. 477]", [2], "")]
+    assert "mais de um campo" in _motivos(buscador, texto, _resposta(campos))
+
+
+def test_o_nome_que_ja_esta_no_texto_nao_e_arrumado(buscador: Buscador) -> None:
+    """O papel aponta para o nome como a petição o escreve; só o que não é dela se arruma."""
+    nome = "[NOME DA RECORRENTE, IGUAL AO DO AUTO]"
+    item = _item(buscador, f"{nome} recorre.", dependem=(nome,))
+    papel = {"campo": nome, "papel": "polo_ativo", "ordem": 1}
+    lido = _conferir(buscador, item, _resposta([], papeis=[papel]))
+    assert [p.campo for p in lido.papeis] == [nome]
+    item = _item(buscador, "[NOME DO REQUERIDO] recorre.", dependem=("[NOME DO REQUERIDO]",))
+    lido = _conferir(
+        buscador, item, _resposta([], papeis=[papel | {"campo": "NOME  DO REQUERIDO,"}])
+    )
+    assert [p.campo for p in lido.papeis] == ["[NOME DO REQUERIDO]"]
+
+
+def test_a_instrucao_diz_como_e_o_nome() -> None:
+    instrucao = (RAIZ / "campos/instrucoes/mapear.md").read_text("utf-8")
+    [linha] = [x for x in instrucao.splitlines() if "sem vírgula" in x]
+    assert "sem R$" in linha and "artigo de lei" in linha
+    assert "GALPÃO 1" in linha and "GALPÃO 2" in linha
+
+
 # 4 do brief, o papel que depende da petição -------------------------------------------------
 
 

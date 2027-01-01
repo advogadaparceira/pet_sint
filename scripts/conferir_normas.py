@@ -14,6 +14,10 @@ parágrafo, o inciso e a alínea citados nas petições `conferida` existem na p
 `python -m exportacao exportar` só deixa sair a petição com todas as normas vistas aqui.
 `--precedentes`: cada súmula e tema está na exportação do claw_precedentes, em vigor.
 
+A súmula do CARF e o enunciado do CRPS, que o claw_precedentes não tem, são lidos na página
+oficial deles (brief 065). Fonte em PDF só é lida com o `pypdf`, que não é do projeto:
+`uv run --with pypdf python scripts/conferir_normas.py …`. Sem ele, fica "não provada".
+
 Não usa a API nem o modelo local, não muda petição e não faz parte da fábrica. Baixa uma
 página por vez, com 3 segundos entre elas, e guarda a cópia do dia. O relatório sai em
 `saida/normas_oficiais/<data>/`, em texto e em `relatorio.json`. Na dúvida, o resultado é
@@ -27,6 +31,8 @@ import argparse
 import csv
 import datetime
 import hashlib
+import importlib
+import io
 import json
 import re
 import sys
@@ -154,6 +160,8 @@ class _Texto(HTMLParser):
 
 
 def _decodificar(conteudo: bytes) -> str:
+    if conteudo.startswith((b"\xff\xfe", b"\xfe\xff")):  # a marca do UTF-16 (brief 065)
+        return conteudo.decode("utf-16", errors="replace")
     try:
         return conteudo.decode("utf-8")
     except UnicodeDecodeError:
@@ -186,7 +194,7 @@ _ARTIGO = re.compile(
     re.M,
 )
 _PARAGRAFO = re.compile(
-    rf"^(?:§\s*(\d+){_ORDINAL}(?:\s*[-–]([A-Z])(?![a-zA-Z]))?|(Par[áa]grafo\s+[úu]nico))",
+    rf"^(?:§\s*(\d+){_ORDINAL}(?:\s*[-–]([A-Z])(?![a-zA-Z]))?|(Par[áa]grafo[\s-]+[úu]nico))",
     re.M | re.I,
 )
 _ROMANO = r"[IVXLCDM]+(?:-[A-Z])?"
@@ -216,16 +224,23 @@ def _dividir(padrao: re.Pattern[str], texto: str) -> tuple[str, list[tuple[re.Ma
 Artigos = dict[str, list[dict[str, str]]]
 
 
+def _numero_do_artigo(m: re.Match[str]) -> str:
+    return m[1].replace(".", "") + (f"-{m[2]}" if m[2] else "")
+
+
+def _nome_do_paragrafo(m: re.Match[str]) -> str:
+    return "unico" if m[3] else m[1] + (f"-{m[2].upper()}" if m[2] else "")
+
+
 def _artigos(texto: str) -> Artigos:
     """Artigo → os textos com esse número na página, cada um por parágrafo."""
     lidos: Artigos = defaultdict(list)
     for m, corpo in _dividir(_ARTIGO, texto)[1]:
-        numero = m[1].replace(".", "") + (f"-{m[2]}" if m[2] else "")
+        numero = _numero_do_artigo(m)
         caput, paragrafos = _dividir(_PARAGRAFO, corpo)
         partes = {"caput": caput}
         for p, dentro in paragrafos:
-            nome = "unico" if p[3] else p[1] + (f"-{p[2].upper()}" if p[2] else "")
-            partes.setdefault(nome, dentro)
+            partes.setdefault(_nome_do_paragrafo(p), dentro)
         lidos[numero].append(partes)
     return dict(lidos)
 
@@ -274,8 +289,52 @@ def _nos_artigos(artigos: Artigos, c: Citada) -> tuple[str, str]:
         if any(n is not None and _REVOGADO.match(n) for n in niveis):
             situacao = REVOGADA
         elif dentro is not None:
-            return CONFIRMADA, " ".join(dentro.split())
+            return CONFIRMADA, dentro
     return situacao, ""
+
+
+# O título da divisão seguinte, a rubrica do artigo seguinte e os avisos de vigência não são do
+# artigo (brief 065). "Capítulo I do Título X, no que couber" é citação, e fica.
+_DIVISAO = re.compile(
+    r"(?:LIVRO|PARTE|T[ÍI]TULO|SUBT[ÍI]TULO|CAP[ÍI]TULO|SE[ÇC][ÃA]O|SUBSE[ÇC][ÃA]O)\s+"
+    r"(?:[IVXLCDM]+(?:-[A-Z])?|[ÚU]NIC[OA])(?![\w-])(?!\s*,|\s+[a-zà-ÿ]+\s)",
+    re.I,
+)
+_VIGENCIA = re.compile(r"\(?(?:Produção de efeitos?|Vigência)\)?", re.I)
+_VIGENCIA_NO_FIM = re.compile(r"(?<=[.;:)])\s*(?:Produção de efeitos?|Vigência)$")
+_NAO_E_RUBRICA = re.compile(
+    rf"Pena\b|Art(?:igo)?\b|§|Par[áa]grafo\b|{_ROMANO}\s*[-–—]|[a-z]\s?\)|[^A-ZÀ-Ý]"
+)
+_CONTINUA = re.compile(r"(?:,|\b(?:[oae]|ou|d[oae]s?|n[oa]s?|aos?|às?|pel[oa]s?|em|com|por))$")
+MAIOR_RUBRICA = 120
+
+
+def _sem_o_titulo_seguinte(texto: str) -> str:
+    """O texto de uma parte do artigo sem o que é do artigo seguinte. Só tira do fim."""
+    linhas = [x for x in texto.split("\n") if x.strip()]
+
+    def sobra(quantas: int) -> bool:
+        return re.search(r"\w", "".join(linhas[:quantas])) is not None
+
+    for i in range(1, len(linhas)):
+        if _DIVISAO.match(linhas[i]) and sobra(i) and not _CONTINUA.search(linhas[i - 1]):
+            del linhas[i:]
+            break
+    while linhas:
+        ultima = linhas[-1].strip()
+        rubrica = (
+            len(ultima) <= MAIOR_RUBRICA
+            and ultima[-1].isalnum()
+            and not _NAO_E_RUBRICA.match(ultima)
+            and not (len(linhas) > 1 and _CONTINUA.search(linhas[-2]))
+        )
+        if (rubrica or _VIGENCIA.fullmatch(ultima)) and sobra(len(linhas) - 1):
+            linhas.pop()
+        elif re.search(r"\w", sem := _VIGENCIA_NO_FIM.sub("", ultima)) and sem != ultima:
+            linhas[-1] = sem  # "(Incluído pela Lei nº 1, de 2012) Vigência" numa linha só
+        else:
+            break
+    return "\n".join(linhas)
 
 
 _NOTA = re.compile(
@@ -301,6 +360,7 @@ class Pagina:
     inteiro: str
     adct: bool = False
     marcado: str = ""
+    completa: bool = False  # veio inteira: o que não está nela não existe
     artigos: Artigos = field(init=False)
     com_riscado: Artigos = field(init=False)
     com_marca: Artigos = field(init=False)
@@ -335,13 +395,21 @@ class Pagina:
         """O texto oficial do que foi citado, sem o número, e com "(...)" onde a leitura pulou
         um trecho riscado: fora daí, ele está contínuo na página."""
         return self._com_reticencias(
-            _nos_artigos(self.artigos, c)[1], _nos_artigos(self.com_marca, c)[1]
+            _sem_o_titulo_seguinte(_nos_artigos(self.artigos, c)[1]),
+            _nos_artigos(self.com_marca, c)[1],
         )
 
     @staticmethod
     def _com_reticencias(limpo: str, marcado: str) -> str:
         """A marca nunca muda o que foi lido: se as duas leituras não dão o mesmo texto, vale a
-        sem ela."""
+        sem ela. Do fim da marcada sai o que já saiu da limpa."""
+        limpo, marcado = " ".join(limpo.split()), " ".join(marcado.split())
+        letras = len("".join(limpo.split()))
+        vistas = fim = 0
+        while fim < len(marcado) and vistas < letras:
+            vistas += marcado[fim] not in f"{_PULOU} "
+            fim += 1
+        marcado = marcado[:fim]
         if "".join(marcado.replace(_PULOU, "").split()) != "".join(limpo.split()):
             return limpo
         texto = marcado.strip(f"{_PULOU} ")
@@ -354,21 +422,160 @@ class Pagina:
 
     @property
     def texto_do_cabecalho(self) -> str:
-        """O cabeçalho, com "(...)" onde a leitura pulou um trecho riscado."""
-        marcado = " ".join(_dividir(_ARTIGO, self.marcado)[0].split())
-        return self._com_reticencias(self.cabecalho, marcado)
+        """O cabeçalho sem o título da primeira divisão, com "(...)" onde a leitura pulou um
+        trecho riscado."""
+        limpo = _sem_o_titulo_seguinte(_dividir(_ARTIGO, self.limpo)[0])
+        if (titulo := _TITULO_DO_ATO.search(limpo)) is not None:
+            return " ".join(limpo[titulo.start() :].split())  # sem o menu do site
+        return self._com_reticencias(limpo, _dividir(_ARTIGO, self.marcado)[0])
 
     def tem_o_texto(self, pedaco: str) -> bool:
         return _comparavel(pedaco) in _comparavel(self.limpo)
 
 
-def ler_pagina(conteudo: bytes, adct: bool = False) -> Pagina:
+class PaginaDePdf(Pagina):
+    """No PDF não se vê o que está riscado. Se o que foi citado aparece com duas redações, não se
+    sabe qual vale, e a norma não é provada (brief 065)."""
+
+    def situacao(self, c: Citada) -> tuple[str, str]:
+        return self._achar(c)[:2]
+
+    def texto(self, c: Citada) -> str:
+        return " ".join(_sem_o_titulo_seguinte(self._achar(c)[2]).split())
+
+    def _achar(self, c: Citada) -> tuple[str, str, str]:
+        if not self.artigos:
+            return NAO_PROVADA, "a página não pôde ser dividida em artigos", ""
+        redacoes = self._redacoes(c)
+        achadas = [x for x in redacoes if x is not None]
+        if not achadas:
+            if self.completa:
+                return NAO_EXISTE, "não está na página oficial", ""
+            return NAO_PROVADA, PDF_COM_IMAGEM, ""
+        if None in redacoes or len({"".join(x.split()) for _, x in achadas}) > 1:
+            return NAO_PROVADA, DUAS_REDACOES, ""
+        if achadas[0][0]:
+            return REVOGADA, "a página diz que foi revogado ou vetado", ""
+        return CONFIRMADA, "", achadas[0][1]
+
+    def _redacoes(self, c: Citada) -> list[tuple[bool, str] | None]:
+        """Cada redação do que foi citado, e se a página a diz revogada; None no artigo de mesmo
+        número que não o tem."""
+        lidas: list[tuple[bool, str] | None] = []
+        for m, corpo in _dividir(_ARTIGO, self.limpo)[1]:
+            if _numero_do_artigo(m) != c.artigo:
+                continue
+            caput, paragrafos = _dividir(_PARAGRAFO, corpo)
+            morto = _revogado_no_fim(caput) and not paragrafos
+            partes = [caput]
+            if c.paragrafo != "caput":
+                partes = [x for p, x in paragrafos if _nome_do_paragrafo(p) == c.paragrafo]
+            do_artigo = [(morto or _revogado_no_fim(x), x) for x in partes]
+            for padrao, qual in ((_INCISO, c.inciso), (_ALINEA, c.alinea)):
+                if qual is not None:
+                    do_artigo = [
+                        (revogada or _revogado_no_fim(dentro), dentro)
+                        for revogada, parte in do_artigo
+                        for x, dentro in _dividir(padrao, parte)[1]
+                        if next(g for g in x.groups() if g).lower() == qual.lower()
+                    ]
+            lidas += do_artigo or [None]
+        return lidas
+
+
+_NOTA_DE_REVOGADO = re.compile(r"\(\s*(?:revogad|vetad)[oa]\b[^()]*\)[\s.;]*$", re.I)
+
+
+def _revogado_no_fim(parte: str) -> bool:
+    """A nota fica no fim do texto que ela revoga; o inciso tem a dele."""
+    em_si = _dividir(_INCISO, parte)[0]
+    return bool(_REVOGADO.match(em_si) or _NOTA_DE_REVOGADO.search(em_si))
+
+
+# ---------------------------------------------------------------------------
+# O PDF (brief 065)
+# ---------------------------------------------------------------------------
+
+SEM_LEITOR = "falta o leitor de PDF"
+PDF_RUIM = "o PDF não pôde ser lido"
+PDF_COM_IMAGEM = "não está no texto do PDF, que tem página sem texto"
+DUAS_REDACOES = "o PDF traz mais de uma redação, e não mostra qual está riscada"
+
+_NUMERO_DA_PAGINA = re.compile(r"(?:P[áa]gina\s+)?\d{1,4}(?:\s*(?:de|/)\s*\d{1,4})?", re.I)
+_DO_SUMARIO = re.compile(r"(?:\.\s?){4,}\s*\d+$")
+_PONTO_FINAL = re.compile(r"[.;:)”\"]$")
+# Começam sempre uma linha nova.
+_COMECA = re.compile(
+    rf"Art(?:igo)?\.?\s*\d|(?:§\s*\d+{_ORDINAL}|Par[áa]grafo\s+[úu]nico)(?:\s*[-–.])*\s*[A-ZÀ-Ý(]"
+    rf"|{_ROMANO}\s*[-–—]|ENUNCIADO\b"
+    r"|(?:DESPACHO|RESOLUÇÃO|PORTARIA|INSTRUÇÃO|ATO|EDITAL)\b.*\bN[º°o.]"
+)
+# Começam, se a linha de antes acabou.
+_TALVEZ_COMECE = re.compile(r"[A-ZÀ-Ý§(“\"]|[a-z]\s?\)")
+_ARTIGO_NO_TITULO = re.compile(r"(?<=[A-ZÀ-Ý]{2}) (?=Art\.\s*\d)")
+
+
+def _do_pdf(paginas: Sequence[str]) -> str:
+    """O texto do PDF, com as linhas partidas juntas e sem o que se repete em toda página, o
+    número da página e o sumário."""
+    folhas = [[" ".join(x.split()) for x in p.split("\n") if x.strip()] for p in paginas]
+    # Na ponta da página, e nunca o que começa um artigo: "ENUNCIADO 1" também se repete.
+    vezes = Counter(y for f in folhas for y in {re.sub(r"\d+", "0", x) for x in [*f[:4], *f[-4:]]})
+    de_toda_pagina = {x for x, n in vezes.items() if n > 1 and n > len(folhas) / 2}
+    juntas: list[str] = []
+    for folha in folhas:
+        for x in folha:
+            repetida = re.sub(r"\d+", "0", x) in de_toda_pagina and not _COMECA.match(x)
+            if repetida or _NUMERO_DA_PAGINA.fullmatch(x) or _DO_SUMARIO.search(x):
+                continue
+            antes = juntas[-1] if juntas else ""
+            if not antes or _comeca_outra(antes, x):
+                juntas.append(x)
+            else:
+                partida = re.search(r"\w-$", antes) is not None
+                juntas[-1] = antes + ("" if partida else " ") + x
+    return _ARTIGO_NO_TITULO.sub("\n", "\n".join(juntas))
+
+
+def _comeca_outra(antes: str, linha: str) -> bool:
+    if _DIVISAO.match(linha):
+        return not _CONTINUA.search(antes)
+    if _COMECA.match(linha):
+        # "nos termos do / Art. 5º da Lei": a frase não acabou. O inciso vem depois da vírgula.
+        return antes.endswith(",") or not _CONTINUA.search(re.sub(r"; (?:e|ou)$", ";", antes))
+    acabou = _PONTO_FINAL.search(antes) or re.search(r"[;,] (?:e|ou)$", antes)
+    return acabou is not None and _TALVEZ_COMECE.match(linha) is not None
+
+
+def _ler_pdf(conteudo: bytes) -> Pagina | str:
+    """O `pypdf` não é do projeto: quem confere o traz no comando (`uv run --with pypdf`)."""
+    try:
+        pypdf = importlib.import_module("pypdf")
+    except ImportError:
+        return SEM_LEITOR
+    try:
+        paginas = [x.extract_text() or "" for x in pypdf.PdfReader(io.BytesIO(conteudo)).pages]
+    except Exception:  # noqa: BLE001 - arquivo de fora, e cada defeito dele dá um erro próprio
+        return PDF_RUIM
+    texto = _do_pdf(paginas).replace("\xad", "").replace("\xa0", " ")
+    texto = texto.replace("ﬁ", "fi").replace("ﬂ", "fl")  # letras que o PDF guarda juntas
+    return PaginaDePdf(texto, texto, marcado=texto, completa=all(x.strip() for x in paginas))
+
+
+def ler_pagina(conteudo: bytes, adct: bool = False) -> Pagina | str:
+    """A página, ou por que não foi lida."""
+    if conteudo.startswith(b"%PDF"):
+        return _ler_pdf(conteudo)
+    html = _decodificar(conteudo)
     leitor = _Texto()
-    if not conteudo.startswith(b"%PDF"):
-        leitor.feed(_decodificar(conteudo))
-        leitor.close()
+    leitor.feed(html)
+    leitor.close()
     return Pagina(
-        _linhas(leitor.limpo), _linhas(leitor.inteiro), adct, _linhas_marcadas(leitor.marcado)
+        _linhas(leitor.limpo),
+        _linhas(leitor.inteiro),
+        adct,
+        _linhas_marcadas(leitor.marcado),
+        completa="</html" in html.lower(),
     )
 
 
@@ -603,12 +810,19 @@ def _na_fonte(diploma: str, c: Citada, fontes: Sequence[str], paginas: Paginas) 
         achadas[-1].texto = "" if isinstance(pagina, str) else pagina.texto(c)
         if situacao == CONFIRMADA:
             return achadas[-1]
-    # Uma página que não abriu pode ter o que falta nas outras: não dá para dizer que não existe.
+    return _sem_confirmar(achadas) or Linha(
+        f"{diploma}, {c}", NAO_PROVADA, "sem página na lista dos lotes"
+    )
+
+
+def _sem_confirmar(achadas: Sequence[Linha]) -> Linha | None:
+    """Uma página que não abriu pode ter o que falta nas outras: não dá para dizer que não
+    existe."""
     for s in (REVOGADA, NAO_PROVADA, NAO_EXISTE):
         for linha in achadas:
             if linha.situacao == s:
                 return linha
-    return Linha(f"{diploma}, {c}", NAO_PROVADA, "sem página na lista dos lotes")
+    return None
 
 
 @dataclass(frozen=True)
@@ -741,15 +955,68 @@ OUTRA_LEI = "a página não é a desta lei"
 SEM_ENDERECO = "o programa não tem o endereço oficial desta lei"
 
 
-def e_da_lei(pagina: Pagina, lei: str) -> bool:
-    """O endereço vem de uma lista: antes de confirmar, a página tem de dizer de que lei é."""
+# Brief 065: a espécie, o número e a data no título do ato, com o nome do órgão no meio. A nota
+# "redação dada pela Resolução n. 617/2025", que vem antes do título, não tem esta forma.
+_ORGAO_NO_TITULO = r"(?:(?:\s*[-–/]\s*|\s+)(?:E\s+)?[A-ZÀ-Ý]{2,}\b)*"
+_TITULO_DO_ATO = re.compile(
+    r"^(?P<especie>EMENDA\s+CONSTITUCIONAL|PORTARIA|INSTRU[ÇC][ÃA]O\s+NORMATIVA|RESOLU[ÇC][ÃA]O)"
+    rf"(?P<conjunta>\s+CONJUNTA)?{_ORGAO_NO_TITULO}\s*N\s*[.º°o]*\s*(?P<numero>\d[\d.]*\d|\d)"
+    rf"{_ORGAO_NO_TITULO}\s*,?\s*DE\s+(?:\d{{1,2}}\s*[º°o]?\s+DE\s+[A-ZÇ]+\s+DE\s+)?"
+    r"(?P<ano>1[89]\d\d|20\d\d)\b",
+    re.M | re.I,
+)
+_ORGAOS = {
+    "CNJ": "Conselho Nacional de Justiça",
+    "CNMP": "Conselho Nacional do Ministério Público",
+    "TCU": "Tribunal de Contas da União",
+    "TSE": "Tribunal Superior Eleitoral",
+    "INSS": "Instituto Nacional do Seguro Social",
+    "MDS": "Assistência Social, Família e Combate à Fome",
+}
+_SIGLA_NA_CITACAO = re.compile(r"\b[A-Z]{3,}\b")
+_REGIMENTOS = {
+    "regimento interno do crps": "regimento interno do conselho de recursos da previdencia social"
+}
+
+
+def _liso(texto: str) -> str:
+    return " ".join(citacoes.dobrar(texto).lower().split())
+
+
+def e_da_lei(pagina: Pagina, lei: str, norma: str = "", endereco: str = "") -> bool:
+    """O endereço vem de uma lista: antes de confirmar, a página tem de dizer de que lei é. Em
+    `norma`, a citação como está escrita: o órgão dela tem de estar no cabeçalho ou no endereço."""
     if lei.startswith("constituicao federal") or lei == "adct":
         return _CONSTITUICAO.search(pagina.cabecalho) is not None
+    if lei in _REGIMENTOS:
+        return _REGIMENTOS[lei] in _liso(pagina.cabecalho)
+    titulo = _TITULO_DO_ATO.search(_dividir(_ARTIGO, pagina.limpo)[0])
+    if titulo is not None and _e_o_ato(titulo, lei, norma):
+        return _e_do_orgao(pagina, norma, endereco)
     ato = _ATO_NO_CABECALHO.search(pagina.cabecalho)
-    if ato is None:
+    if ato is None or lei != _ato_do_cabecalho(ato):
         return False
-    especie = citacoes.dobrar(ato["especie"]).lower()
-    return lei == f"{especie} {ato['numero'].replace('.', '')} {ato['ano']}"
+    return not lei.startswith("resolucao") or _e_do_orgao(pagina, norma, endereco)
+
+
+def _ato_do_cabecalho(m: re.Match[str]) -> str:
+    return f"{_liso(m['especie'])} {m['numero'].replace('.', '')} {m['ano']}"
+
+
+def _e_o_ato(titulo: re.Match[str], lei: str, norma: str) -> bool:
+    """O ato conjunto tem numeração própria: "Instrução Normativa 1/2026" não é a conjunta."""
+    conjunta = "conjunta" in f"{lei} {_liso(norma)}"
+    mesmo = _ato_do_cabecalho(titulo) == lei.replace("portaria conjunta", "portaria")
+    return mesmo and conjunta == (titulo["conjunta"] is not None)
+
+
+def _e_do_orgao(pagina: Pagina, norma: str, endereco: str) -> bool:
+    cabecalho = _liso(pagina.cabecalho)
+    onde = set(re.findall(r"\w+", f"{cabecalho} {endereco.lower()}"))
+    return all(
+        sigla.lower() in onde or _liso(_ORGAOS.get(sigla, sigla)) in cabecalho
+        for sigla in _SIGLA_NA_CITACAO.findall(norma.partition(", art.")[0])
+    )
 
 
 def paginas_das_leis(
@@ -781,13 +1048,14 @@ def paginas_das_leis(
 def _da_lista(n: lista.NormaCitada, enderecos: Sequence[str], paginas: Paginas) -> Linha:
     """Uma norma de lei, na primeira página que a confirma."""
     c = Citada(n.artigo, n.paragrafo, n.inciso, n.alinea)
+    lei = normas.com_adct(n).lei
     achadas: list[Linha] = []
     for endereco in enderecos:
-        pagina = paginas.ler(endereco, adct=n.lei == "adct")
+        pagina = paginas.ler(endereco, adct=lei == "adct")
         linha = Linha(n.norma, NAO_PROVADA, "", endereco)
         if isinstance(pagina, str):
             linha.motivo = pagina
-        elif not e_da_lei(pagina, n.lei):
+        elif not e_da_lei(pagina, lei, n.norma, endereco):
             linha.motivo = OUTRA_LEI
         elif n.artigo:
             linha.situacao, linha.motivo = pagina.situacao(c)
@@ -799,11 +1067,7 @@ def _da_lista(n: lista.NormaCitada, enderecos: Sequence[str], paginas: Paginas) 
         achadas.append(linha)
         if linha.situacao == CONFIRMADA:
             return linha
-    for s in (REVOGADA, NAO_PROVADA, NAO_EXISTE):
-        for linha in achadas:
-            if linha.situacao == s:
-                return linha
-    return Linha(n.norma, NAO_PROVADA, SEM_ENDERECO)
+    return _sem_confirmar(achadas) or Linha(n.norma, NAO_PROVADA, SEM_ENDERECO)
 
 
 def _enderecos(
@@ -818,7 +1082,139 @@ def _enderecos(
         avisar(f"não achei {dos_lotes}: ficam sem página as leis que só os lotes trazem")
     avulsos = EnderecosOficiais.model_validate_json(ENDERECOS.read_text("utf-8")).enderecos
     linhas_dos_lotes = _csv(dos_lotes) if dos_lotes.is_file() else []
-    return paginas_das_leis(leitor, tabela, linhas_dos_lotes, avulsos)
+    das_leis = paginas_das_leis(leitor, tabela, linhas_dos_lotes, avulsos)
+    return das_leis | paginas_dos_conselhos(linhas_dos_lotes)
+
+
+# ---------------------------------------------------------------------------
+# As súmulas do CARF e os enunciados do CRPS (brief 065)
+# ---------------------------------------------------------------------------
+
+PAGINA_DO_CARF = (
+    "https://www.gov.br/carf/pt-br/jurisprudencia/sumulas-carf/"
+    "sumulas-consolidadas-com-os-acordaos-precedentes"
+)
+SEM_ENUNCIADOS = "a página não traz os enunciados"
+PELA_METADE = "não está no que se leu, e a página não veio inteira"
+SEM_SEPARAR = "o programa não soube separar o enunciado na página"
+# Como começa cada enunciado.
+_CONSELHOS = {
+    "CARF": re.compile(
+        r"^S[úu]mula\s+CARF\s+n\s*[.º°o]*\s*(?P<numero>\d+)(?![\d/])\s*(?P<resto>$|[(:.–-].*$)",
+        re.M | re.I,
+    ),
+    "CRPS": re.compile(
+        r"^ENUNCIADO\s+(?:CRPS\s+)?(?:N\s*[.º°o]*\s*)?(?P<numero>\d+)(?![\d/])(?P<resto>.*)$", re.M
+    ),
+}
+_FIM_DO_ENUNCIADO = re.compile(r"^Ac[óo]rd[ãa](?:os|o)\s+Precedentes?\b", re.M | re.I)
+_DENTRO = r"[^()]*(?:\([^()]*\)[^()]*)*"
+_NOTA_DO_CONSELHO = re.compile(
+    rf"\((?={_DENTRO}\b(?:vinculante|s[úu]mula\s+(?:revogad|revisad|cancelad)a)\b){_DENTRO}\)\.?",
+    re.I,
+)
+_LINHA_DE_NOTA = re.compile(
+    r"^(?:Aprovad[oa]\b|S[úu]mula\s+(?:revogad|revisad|cancelad)a\b).*$", re.M
+)
+_SUMULA_REVOGADA = re.compile(r"\bs[úu]mula\s+(?:revogada|cancelada)\b", re.I)
+_TITULO_COM_DATA = re.compile(
+    r"^(?:DESPACHO|RESOLUÇÃO|PORTARIA|INSTRUÇÃO|ATO|EDITAL|PUBLICAD[OA])\b.*?"
+    r"(?:\b(?P<dia>\d{1,2})[º°]?\s+DE\s+(?P<mes>[A-ZÇ]+)\s+DE\s+(?P<ano>\d{4})"
+    r"|\b(?P<d>\d{1,2})[/.](?P<m>\d{1,2})[/.](?P<a>\d{4}))\b",
+    re.M | re.I,
+)
+_MESES = (
+    *("janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto"),
+    *("setembro", "outubro", "novembro", "dezembro"),
+)
+
+
+@dataclass(frozen=True)
+class _DoConselho:
+    texto: str
+    revogado: bool
+    quando: tuple[int, int, int] | None  # a data do ato que o publicou
+
+
+def _data(m: re.Match[str]) -> tuple[int, int, int] | None:
+    if m["a"]:
+        return int(m["a"]), int(m["m"]), int(m["d"])
+    mes = _liso(m["mes"])
+    return (int(m["ano"]), _MESES.index(mes) + 1, int(m["dia"])) if mes in _MESES else None
+
+
+def _enunciados_da_pagina(texto: str, orgao: str) -> dict[int, list[_DoConselho]]:
+    """Número → cada vez que o enunciado aparece com texto. O índice de links não traz texto."""
+    lidos: dict[int, list[_DoConselho]] = defaultdict(list)
+    datas = list(_TITULO_COM_DATA.finditer(texto)) if orgao == "CRPS" else []
+    for m, corpo in _dividir(_CONSELHOS[orgao], texto)[1]:
+        seguinte = next((d.start() - m.end() for d in datas if d.start() >= m.end()), len(corpo))
+        corpo = f"{m['resto']}\n{_FIM_DO_ENUNCIADO.split(corpo[:seguinte], maxsplit=1)[0]}"
+        if not re.search(r"\w", corpo):
+            continue
+        revogado = _SUMULA_REVOGADA.search(corpo) is not None
+        corpo = _LINHA_DE_NOTA.sub("", _NOTA_DO_CONSELHO.sub("", corpo))
+        revogado = revogado or _REVOGADO.match(corpo) is not None
+        revogado = revogado or _NOTA_DE_REVOGADO.search(corpo) is not None
+        limpo = " ".join(_sem_o_titulo_seguinte(corpo.lstrip(" .:–-\n")).split())
+        antes = [d for d in datas if d.start() < m.start()]
+        lidos[int(m["numero"])].append(
+            _DoConselho(limpo, revogado, _data(antes[-1]) if antes else None)
+        )
+    return lidos
+
+
+def _o_ultimo(achados: Sequence[_DoConselho]) -> _DoConselho | None:
+    """O publicado por último: pela data do ato ou, sem data nenhuma, pela ordem da página. None
+    se uns têm data e outros não, e eles são diferentes."""
+    if all(x.quando for x in achados):
+        return max(enumerate(achados), key=lambda x: (x[1].quando or (0, 0, 0), x[0]))[1]
+    if not any(x.quando for x in achados) or len({(x.texto, x.revogado) for x in achados}) == 1:
+        return achados[-1]
+    return None
+
+
+def _do_conselho(
+    n: lista.NormaCitada, orgao: str, enderecos: Sequence[str], paginas: Paginas
+) -> Linha:
+    achadas = []
+    for endereco in enderecos:
+        linha = Linha(n.norma, NAO_PROVADA, "", endereco)
+        achadas.append(linha)
+        pagina = paginas.ler(endereco)
+        if isinstance(pagina, str):
+            linha.motivo = pagina
+            continue
+        todos = _enunciados_da_pagina(pagina.limpo, orgao)
+        achados = todos.get(int(n.chave.rpartition(":")[2]), [])
+        if not todos:
+            linha.motivo = SEM_ENUNCIADOS
+        elif not achados and pagina.completa:
+            linha.situacao, linha.motivo = NAO_EXISTE, "não está na página oficial"
+        elif not achados:
+            linha.motivo = PELA_METADE
+        elif (ultimo := _o_ultimo(achados)) is None:
+            linha.motivo = "a página traz mais de uma redação, e não diz qual é a última"
+        elif ultimo.revogado:
+            linha.situacao, linha.texto = REVOGADA, ultimo.texto
+            linha.motivo = "a página diz que foi revogado"
+        elif not ultimo.texto:
+            linha.motivo = SEM_SEPARAR
+        else:
+            linha.situacao, linha.texto = CONFIRMADA, ultimo.texto
+            return linha
+    return _sem_confirmar(achadas) or Linha(n.norma, NAO_PROVADA, SEM_ENDERECO)
+
+
+def paginas_dos_conselhos(linhas: Sequence[dict[str, str]]) -> dict[str, list[str]]:
+    """A página do CARF é uma só, e está aqui; a do CRPS é a que os lotes usaram."""
+    do_crps = Counter(
+        x["fonte"].split("#", 1)[0].strip() for x in linhas if x["diploma"].strip() == "CRPS"
+    )
+    return {
+        "CARF": [PAGINA_DO_CARF],
+        "CRPS": [e for e, _ in do_crps.most_common() if _OFICIAL.match(e)],
+    }
 
 
 def _conferir(
@@ -830,7 +1226,9 @@ def _conferir(
     if not n.chave:
         linha = Linha(n.norma, NAO_PROVADA, "o programa não sabe que norma é")
     elif n.lei:
-        linha = _da_lista(n, enderecos.get(n.lei, []), paginas)
+        linha = _da_lista(n, enderecos.get(normas.com_adct(n).lei, []), paginas)
+    elif (orgao := n.chave.partition(":")[0]) in _CONSELHOS:
+        linha = _do_conselho(n, orgao, enderecos.get(orgao, []), paginas)
     else:
         linha = conferir_precedente(n.norma, n.chave, exportacao)
     linha.chave = n.chave

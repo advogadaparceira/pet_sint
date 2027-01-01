@@ -42,12 +42,33 @@ def lidas(texto: str) -> list[str]:
         ("arts. 10, §§ 1º e 2º, 5º", "?"),
         ("art. 900 a 100", "?"),
         ("art. 5º c/c 7º", "?"),
+        # Brief 065, seção 3.
+        ('art. 22, III, "a" e "b", da Lei 11.340/2006', "22|III|a 22|III|b"),
+        ('art. 112, VI, "a", "b" e "d", e VIII, da LEP', "112|VI|a 112|VI|b 112|VI|d 112|VIII"),
+        ("arts. 19, § 2º, e 22, III, “a” e “c”, da Lei", "19|2 22|III|a 22|III|c"),
+        ('art. 593, III, letras "c" e "d", do CPP', "593|III|c 593|III|d"),
+        ("arts. 121, caput, e 14, II, do CP", "121 14|II"),
+        ("art. 334, §§ 4º, I, e 6º, do CPC", "334|4|I 334|6"),
+        ("art. 157, §§ 2º, II e V, e 2º-A, I, do CP", "157|2|II 157|2|V 157|2-A|I"),
+        ("arts. 20, § 11-A, e 20-B, I e III, da Lei", "20|11-A 20-B|I 20-B|III"),
+        ("art. 334, §§ 4º, I, e 6, do CPC", "?"),
+        ("art. 334, § 4º, I, e 6º, do CPC", "?"),
+        ('art. 77, § 2º, V, "c", 6, da Lei', "77|2|V|c"),
+        ('art. 77, § 2º, II e V, "c", 6, da Lei', "77|2|II 77|2|V|c"),
+        ('art. 77, § 2º, V, "c", 6º, da Lei', "?"),
     ],
 )
 def test_cada_parte(texto: str, esperado: str | None) -> None:
     if esperado is None:
         esperado = "995|unico 1012|3 1012|4 1019|I"
     assert lidas(texto) == esperado.split()
+
+
+def test_o_item_fica_na_citacao() -> None:
+    """Brief 065: o item não entra na norma, mas a citação vai até ele."""
+    texto = 'Vitalícia (art. 77, § 2º, V, "c", 6, da Lei 8.213/1991).'
+    [lida] = dispositivos.ler(texto, [])
+    assert texto[lida.inicio : lida.fim] == 'art. 77, § 2º, V, "c", 6'
 
 
 def test_o_paragrafo_fora_do_artigo_nao_se_perde() -> None:

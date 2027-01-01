@@ -103,6 +103,130 @@ def test_o_que_nao_se_identifica_fica_como_nao_identificado(
     ]
 
 
+# Brief 065, seção 3: o que o programa passa a identificar -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        (
+            "Cabe recurso (art. 165, I, da Lei 14.133/2021), que suspende o ato (art. 168 da mesma "
+            "lei).",
+            {"lei 14133 2021|168|caput||": ("art. 168 da mesma lei",)},
+        ),
+        (
+            "Vale o art. 206 do Código Civil – Lei 10.406/2002.\nE, pela Lei 9.099/1995, o "
+            "art. 206-A do mesmo Código.",
+            {"lei 10406 2002|206-A|caput||": ("art. 206-A do mesmo Código",)},
+        ),
+        (  # o nome do Código não está escrito: só a sigla
+            "Vale o art. 906 do CPC – Lei 13.105/2015.\nComo exige o art. 105 do mesmo Código.",
+            {"lei 13105 2015|105|caput||": ("art. 105 do mesmo Código",)},
+        ),
+        (
+            "Vale o art. 33 da Lei 11.343/2006 e a Lei 9.099/1995.\nE o art. 48, § 5º, da mesma "
+            "Lei 11.343/2006.",
+            {"lei 11343 2006|48|5||": ("art. 48, § 5º, da mesma Lei 11.343/2006",)},
+        ),
+        (  # "mesma lei" nunca é um decreto
+            "Vale o art. 2º da Lei 8.397/1992 e o art. 1º do Decreto 2.181/1997.\n"
+            "E o art. 4º da mesma lei.",
+            {"lei 8397 1992|4|caput||": ("art. 4º da mesma lei",)},
+        ),
+        (
+            'Cabe a medida (art. 22, III, "a" e "b", da Lei 11.340/2006).',
+            {
+                "lei 11340 2006|22|caput|III|a": ('art. 22, III, "a" e "b", da Lei 11.340/2006',),
+                "lei 11340 2006|22|caput|III|b": ('art. 22, III, "a" e "b", da Lei 11.340/2006',),
+            },
+        ),
+        (
+            'É vitalícia (art. 77, § 2º, V, "c", 6, da Lei 8.213/1991).',
+            {"lei 8213 1991|77|2|V|c": ('art. 77, § 2º, V, "c", 6, da Lei 8.213/1991',)},
+        ),
+        (
+            "Orientação Jurisprudencial 140 da Subseção I Especializada em Dissídios Individuais "
+            "do TST",
+            {
+                "TST:OJ:SDI1:140": (
+                    "Orientação Jurisprudencial 140 da Subseção I Especializada em Dissídios "
+                    "Individuais do TST",
+                )
+            },
+        ),
+        (
+            "Orientação Jurisprudencial 7 da Subseção II Especializada em Dissídios Individuais "
+            "do TST",
+            {
+                "TST:OJ:SDI2:7": (
+                    "Orientação Jurisprudencial 7 da Subseção II Especializada em Dissídios "
+                    "Individuais do TST",
+                )
+            },
+        ),
+        (
+            "## Por Que a Súmula 24 Não Se Aplica\nA Súmula 24 do TSE trata de prova.",
+            {"TSE:SUMULA:24": ("Súmula 24", "Súmula 24 do TSE")},
+        ),
+        ("## Do Que a Lei Exige\nTexto.", {}),
+        ("## Da Lei Especial Permite\nTexto.", {}),
+        (
+            "O art. 14, § 3º, do CDC – Lei 8.078/90 diz: o defeito inexiste (inciso I), ou o § 4º, "
+            "ou a alínea “a”.",
+            {},
+        ),
+        (
+            "Vale o art. 87, parágrafo único, do Ato das Disposições Constitucionais Transitórias.",
+            {
+                "adct|87|unico||": (
+                    "art. 87, parágrafo único, do Ato das Disposições Constitucionais Transitórias",
+                )
+            },
+        ),
+    ],
+)
+def test_as_formas_que_o_programa_nao_identificava(
+    leitor: normas.LeitorDasPeticoes, texto: str, esperado: dict[str, tuple[str, ...]]
+) -> None:
+    lidas = citadas(leitor, texto)
+    assert {k: v for k, v in lidas.items() if k in esperado} == esperado
+    assert not [c.norma.norma for c in leitor.do_texto(texto, texto) if not c.norma.chave]
+
+
+@pytest.mark.parametrize(
+    ("texto", "fica"),
+    [
+        ("Veja o art. 168 da mesma lei.\nA Lei 9.099/1995 vem depois.", "art. 168"),
+        ("Vale a Lei 9.099/1995.\nE o art. 105 do mesmo Código.", "art. 105"),
+        ("## Da Lei Maria da Penha\nTexto.", "Lei Maria da Penha"),
+        ("Do que a Lei Exige, pouco se sabe.", "Lei Exige"),
+        ("O inciso II trata disso.", "inciso II"),
+        ("A Súmula 24 do STJ, a Súmula 24 do TST e a Súmula 24.", "Súmula 24"),
+        ("A Súmula Vinculante 24 e a Súmula 24.", "Súmula 24"),
+        ("Orientação Jurisprudencial 7 da Seção Especializada.", "Orientação Jurisprudencial 7"),
+    ],
+)
+def test_o_que_continua_sem_identificacao_sai_como_antes(
+    leitor: normas.LeitorDasPeticoes, texto: str, fica: str
+) -> None:
+    assert [c.literais for c in leitor.do_texto(texto, texto) if not c.norma.chave] == [(fica,)]
+
+
+def test_a_mesma_lei_e_a_mesma_sumula_valem_de_um_componente_para_outro(tmp_path: Path) -> None:
+    amb = Ambiente(tmp_path)
+    com_lotes(amb).por(
+        "L01_01",
+        ("C11", "Aplica-se a Súmula 72, nos termos do art. 165 da Lei 14.133/2021."),
+        ("C12", "O recurso suspende o ato (art. 168 da mesma lei).\n\nÉ a Súmula 72 do TSE."),
+    )
+    p = acervo.ler(amb.servicos).peticoes["L01_01"]
+    d = componentes.dividir(p, componentes.ler_grupos(amb.arquivos))
+    lidas = normas.LeitorDasPeticoes(amb.arquivos).da_peticao(p, d)
+    achadas = [[(c.norma.chave, c.literais) for c in x] for x in lidas]
+    assert ("TSE:SUMULA:72", ("Súmula 72",)) in achadas[1]
+    assert ("lei 14133 2021|168|caput||", ("art. 168 da mesma lei",)) in achadas[2]
+
+
 def test_texto_oficial_sem_a_pontuacao_do_comeco() -> None:
     assert normas.texto_oficial(". A citação será feita") == "A citação será feita"
     assert normas.texto_oficial(" - (...) o juízo; (...)") == "o juízo;"
@@ -207,6 +331,36 @@ def test_item_de_sumula_e_de_fora_dos_sites(
     feito = item(leitor, "Enunciado 12 do CRPS", tmp_path / "c", situacao="não provada")
     assert (feito["norm_type"], feito["source_url"]) == ("outra", None)
     assert feito["link_oficial"] == "https://www.gov.br/previdencia/crps"
+
+
+def test_item_do_carf_confirmado_e_da_orientacao_do_tst(
+    leitor: normas.LeitorDasPeticoes, tmp_path: Path
+) -> None:
+    """Brief 065: o código do CARF não existe no claw_precedentes; o da orientação, sim."""
+    feito = item(
+        leitor,
+        "Súmula CARF 188",
+        tmp_path / "a",
+        situacao="confirmada",
+        link="https://www.gov.br/carf/sumulas",
+        texto_oficial="É permitido o crédito.",
+    )
+    assert (feito["main_text"], feito["conferencia"]) == ("É permitido o crédito.", "confirmada")
+    assert feito["link_oficial"] == "https://www.gov.br/carf/sumulas"
+    assert "external_id" not in feito
+    oj = (
+        "Orientação Jurisprudencial 140 da Subseção I Especializada em Dissídios Individuais do TST"
+    )
+    feito = item(
+        leitor,
+        oj,
+        tmp_path / "b",
+        situacao="confirmada",
+        link="https://www.tst.jus.br/livro",
+        texto_oficial="Em caso de recolhimento insuficiente",
+    )
+    assert (feito["norm_type"], feito["norm_identifier"]) == ("outra", "140")
+    assert feito["external_id"] == "TST:OJ:SDI1:140" and feito["citacao_literal"] == [oj]
 
 
 def test_item_nao_identificado(leitor: normas.LeitorDasPeticoes, tmp_path: Path) -> None:

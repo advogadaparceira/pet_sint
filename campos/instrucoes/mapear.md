@@ -35,6 +35,7 @@ O número que está em tabela vem na lista com a coluna, que é o título dela, 
 - O número por extenso é outro campo, com o nome do campo em algarismo mais POR EXTENSO: em "5⟨1⟩ (cinco⟨2⟩) dias", [PRAZO PARA CANCELAR] é a marca 1, e [PRAZO PARA CANCELAR POR EXTENSO] é a marca 2. Se o dado só aparece por extenso, o nome também termina em POR EXTENSO.
 - Se a ficha descreve o dado em fatos_a_substituir, use as palavras dela.
 - O nome não traz o dado: [PRAZO PARA PAGAR], e não [PRAZO DE 15 DIAS]. Algarismo, só para distinguir dados do mesmo papel: [VALOR DA PARCELA 2].
+- O nome vai sem vírgula, sem R$ e sem artigo de lei. Número, só para distinguir dois dados iguais, como "GALPÃO 1" e "GALPÃO 2".
 - O nome não pode ser igual a um campo que já está no texto entre colchetes.
 - A unidade continua no texto: em "8⟨3⟩ faturas", o campo é a quantidade. No valor em reais, o R$ entra no campo. No percentual, o sinal % continua no texto. Na hora, o h continua: em "às 22⟨4⟩h15⟨5⟩", a hora e os minutos são dois campos.
 

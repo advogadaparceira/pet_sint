@@ -2,7 +2,8 @@
 
 `scripts/conferir_normas.py --peticoes` e `python -m exportacao exportar` leem por aqui, para as
 duas verem as mesmas normas. A leitura junta a do `Leitor` da lista, a das súmulas com o tribunal
-por extenso e a dos enunciados do CARF e do CRPS. O que nenhuma identifica fica sem `chave`.
+por extenso, a dos enunciados do CARF e do CRPS e a das orientações do TST. O que nenhuma identifica
+fica sem `chave`.
 """
 
 from __future__ import annotations
@@ -10,13 +11,13 @@ from __future__ import annotations
 import difflib
 import re
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from exportacao import lista
+from exportacao import dispositivos, lista
 from exportacao.componentes import Dividida
 from exportacao.modelos import DADOS
 from fabrica import acervo
@@ -115,6 +116,71 @@ def _dos_conselhos(linha: str) -> list[lista.NaLinha]:
     return lidos
 
 
+_ORIENTACAO = re.compile(
+    r"\bOrientação\s+Jurisprudencial\s+(?:n[.º°]+\s*)?(?P<numero>\d+)\s+da\s+Subseção\s+"
+    r"(?P<qual>II?)\s+Especializada\s+em\s+Dissídios\s+Individuais"
+    r"(?:\s+do\s+(?:TST|Tribunal\s+Superior\s+do\s+Trabalho)\b)?"
+)
+
+
+def _das_subsecoes(linha: str) -> list[lista.NaLinha]:
+    """As orientações jurisprudenciais do TST que dizem de qual subseção são (brief 065)."""
+    return [
+        (
+            lista.NormaCitada(
+                f"Orientação Jurisprudencial {m['numero']} da Subseção {m['qual']} Especializada "
+                "em Dissídios Individuais do TST",
+                f"TST:OJ:SDI{len(m['qual'])}:{int(m['numero'])}",
+            ),
+            *m.span(),
+        )
+        for m in _ORIENTACAO.finditer(linha)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# "da mesma lei" e "do mesmo Código" (brief 065)
+# ---------------------------------------------------------------------------
+
+_MESMA = re.compile(r"(?P<mesma>mesm[oa]\s+)(?P<que>lei\b|[Cc]ódigo\b)?")
+# A lei que o programa não sabe qual é: depois dela, "a mesma lei" também não se sabe.
+_OUTRA_LEI = re.compile(
+    r"\b[Ll]ei\s+(?:(?:[Mm]unicipal|[Ee]stadual|[Dd]istrital|[Oo]rgânica)\b"
+    r"|(?:n[.º°o]*\s*)?\[)"
+)
+_E_LEI = re.compile(r"(?:lei|lei complementar|decreto-lei) \d")
+
+
+@dataclass
+class _Anteriores:
+    """A última lei e o último Código citados até aqui na petição, como se escrevem por inteiro.
+    Vazio: nenhum, ou um que o programa não conhece."""
+
+    lei: str = ""
+    codigo: str = ""
+
+
+@dataclass(frozen=True)
+class _Trocada:
+    """A linha com a lei no lugar de "mesma lei", e de onde veio cada pedaço dela."""
+
+    texto: str
+    trocas: tuple[tuple[int, int, int, int], ...] = ()  # início e fim na nova; início e fim antes
+
+    def antes(self, inicio: int, fim: int) -> tuple[int, int]:
+        """Onde o trecho da linha nova está na de antes."""
+        return self._ponto(inicio, False), self._ponto(fim, True)
+
+    def _ponto(self, onde: int, no_fim: bool) -> int:
+        desvio = 0
+        for a, b, de, ate in self.trocas:
+            if onde >= b:
+                desvio = ate - b
+            elif onde > a:
+                return ate if no_fim else de
+        return onde + desvio
+
+
 # ---------------------------------------------------------------------------
 # As normas de uma petição
 # ---------------------------------------------------------------------------
@@ -149,31 +215,105 @@ class LeitorDasPeticoes:
     def __init__(self, arquivos: Arquivos) -> None:
         self.leitor = lista.Leitor(arquivos)
         self._completador = citacao_completa.ler(arquivos)
+        # A lei → o nome com "Código" e o número, como estão em nomes_das_leis.json.
+        self._codigos: dict[str, tuple[str, str]] = {}
+        for x in arquivos.ler_json(citacao_completa.NOMES, NomesDasLeis).leis:
+            nome = next((n for n in x.nomes if "Código" in n), "")
+            if nome and (lei := self.leitor.lei([x.lei])):
+                self._codigos.setdefault(lei, (nome, x.lei))
 
     def da_peticao(self, p: Peticao, d: Dividida) -> list[list[Citada]]:
         """As normas de cada componente, na ordem deles. As citações são completadas só para
         saber de que lei é cada artigo."""
         textos = [d.texto[c.inicio : c.fim] for c in d.componentes]
         completos = self._completador.completar_partes(textos, p.normas, d.texto)
-        return [self.do_texto(t, c.texto) for t, c in zip(textos, completos, strict=True)]
+        return self._dos_textos(zip(textos, (c.texto for c in completos), strict=True))
 
     def do_texto(self, original: str, completo: str) -> list[Citada]:
         """As normas do texto, na ordem e sem repetir."""
-        normas: dict[str, lista.NormaCitada] = {}
-        literais: dict[str, dict[str, None]] = defaultdict(dict)
-        pares = zip(original.split("\n"), completo.split("\n"), strict=True)
-        for linha, completa in pares:
-            for norma, inicio, fim in self._da_linha(completa):
-                literal = _no_original(linha, completa, inicio, fim)
-                qual = norma.chave or f"?{literal}"
-                normas.setdefault(qual, norma)
-                literais[qual][literal] = None
-        return [Citada(n, tuple(literais[qual])) for qual, n in normas.items()]
+        return self._dos_textos([(original, completo)])[0]
 
-    def _da_linha(self, linha: str) -> list[lista.NaLinha]:
+    def _dos_textos(self, textos: Iterable[tuple[str, str]]) -> list[list[Citada]]:
+        """Cada texto é um componente da mesma petição: "a mesma lei" e a súmula sem o tribunal
+        podem estar num, e a lei e o tribunal, em outro."""
+        anteriores = _Anteriores()
+        lidos: list[list[tuple[lista.NormaCitada, str]]] = []
+        for original, completo in textos:
+            pares = zip(original.split("\n"), completo.split("\n"), strict=True)
+            lidos.append(
+                [
+                    (norma, _no_original(linha, completa, inicio, fim))
+                    for linha, completa in pares
+                    for norma, inicio, fim in self._da_linha(completa, anteriores)
+                ]
+            )
+        sumulas = _sumulas_com_tribunal(norma for lido in lidos for norma, _ in lido)
+        return [_sem_repetir(_sem_os_soltos(_com_tribunal(lido, sumulas))) for lido in lidos]
+
+    def _trocar_a_mesma(self, linha: str, anteriores: _Anteriores) -> _Trocada:
+        """A lei no lugar de "mesma lei", só onde um artigo a pede; e guarda a última da linha."""
+        leis = self._completador._leis(linha)
+        vistas = [(x.inicio, x.fim, self._por_inteiro(x)) for x in leis if self._conta(linha, x)]
+        for m in _OUTRA_LEI.finditer(linha):
+            if not any(inicio < m.end() and m.start() < fim for inicio, fim, _ in vistas):
+                vistas.append((*m.span(), ""))
+        vistas.sort()
+        novo, trocas, lido, seguinte = "", [], 0, 0
+
+        def passar_ate(onde: int) -> None:
+            nonlocal seguinte
+            while seguinte < len(vistas) and vistas[seguinte][0] < onde:
+                inicio, fim, inteira = vistas[seguinte]
+                anteriores.lei = inteira
+                if "Código" in inteira + linha[inicio:fim]:
+                    anteriores.codigo = inteira
+                seguinte += 1
+
+        for c in dispositivos.ler(linha, []):
+            de = dispositivos._DA_LEI.match(linha, c.fim)
+            a_mesma = _MESMA.match(linha, de.end()) if de is not None else None
+            if a_mesma is None:
+                continue
+            inicio, fim = a_mesma.span()
+            passar_ate(inicio)
+            inteira, ja_diz = "", any(x.inicio == a_mesma.end("mesma") for x in leis)
+            if ja_diz:
+                fim = a_mesma.end("mesma")  # "da mesma Lei 11.343/2006"
+            elif a_mesma["que"] is not None:
+                inteira = anteriores.lei if a_mesma["que"] == "lei" else anteriores.codigo
+            if inteira or ja_diz:
+                novo += linha[lido:inicio] + inteira
+                trocas.append((len(novo) - len(inteira), len(novo), inicio, fim))
+                lido = fim
+        passar_ate(len(linha))
+        return _Trocada(novo + linha[lido:], tuple(trocas))
+
+    def _conta(self, linha: str, x: citacao_completa._Lei) -> bool:
+        """É uma lei, e não um decreto, um regimento ou um título ("Do Que a Lei Exige")."""
+        if x.completa or x.linha is not None:
+            return _E_LEI.match(x.lei) is not None
+        return not linha.startswith("#")
+
+    def _por_inteiro(self, x: citacao_completa._Lei) -> str:
+        """Como se escreve, com o nome do Código e o número; vazio se não se sabe o número."""
+        nomes = self._codigos.get(x.lei, ())
+        if x.linha is not None:
+            return f"{nomes[0] if nomes else x.escrita} – {x.linha.lei}"
+        if not x.completa:
+            return ""
+        return f"{nomes[0]} – {nomes[1]}" if nomes else x.escrita
+
+    def _da_linha(self, escrita: str, anteriores: _Anteriores) -> list[lista.NaLinha]:
         """O que mais de uma leitura acha entra uma vez, pela que o identificou."""
-        da_lista = list(self.leitor.da_linha(linha))
-        conselhos = _dos_conselhos(linha)
+        trocada = self._trocar_a_mesma(escrita, anteriores)
+        linha = trocada.texto
+        nao_sao = self._nomes_de_titulo(linha)
+        da_lista = [
+            (com_adct(norma), inicio, fim)
+            for norma, inicio, fim in self.leitor.da_linha(linha)
+            if norma.chave or (inicio, fim) not in nao_sao
+        ]
+        conselhos = [*_dos_conselhos(linha), *_das_subsecoes(linha)]
         precedentes: list[lista.NaLinha] = [
             (lista.NormaCitada(nome if id_ else f"{nome} (sem dizer de quem é)", id_), inicio, fim)
             for nome, id_, inicio, fim in _precedentes(linha)
@@ -185,7 +325,72 @@ class LeitorDasPeticoes:
             x for x in precedentes if not x[0].chave and not _toca(x, [*ficam, *conselhos])
         ]
         novas = [x for x in sabidos if not _toca(x, [y for y in ficam if y[0] == x[0]])]
-        return sorted([*ficam, *novas, *sem_tribunal], key=lambda x: x[1])
+        lidas = sorted([*ficam, *novas, *sem_tribunal], key=lambda x: x[1])
+        return [(norma, *trocada.antes(inicio, fim)) for norma, inicio, fim in lidas]
+
+    def _nomes_de_titulo(self, linha: str) -> set[tuple[int, int]]:
+        """Num título, "Lei Exige" não é lei: sem o número, só conta o nome da tabela."""
+        if not linha.startswith("#"):
+            return set()
+        return {
+            (x.inicio, x.fim)
+            for x in self._completador._leis(linha)
+            if not x.completa and x.motivo == citacao_completa.SEM_NUMERO
+        }
+
+
+_ADCT = "ato das disposicoes constitucionais transitorias"
+
+
+def com_adct(n: lista.NormaCitada) -> lista.NormaCitada:
+    """Por extenso ou pela sigla, é o mesmo "adct"."""
+    if n.lei != _ADCT:
+        return n
+    return replace(n, lei="adct", chave="adct" + n.chave.removeprefix(_ADCT))
+
+
+_SEM_TRIBUNAL = re.compile(r"Súmula (?P<numero>\d+(?:\.\d{3})*) \(")
+_SOLTO = re.compile(r"(?:§§?|incisos?\b|alíneas?\b)")
+
+
+def _sumulas_com_tribunal(normas: Iterable[lista.NormaCitada]) -> dict[str, lista.NormaCitada]:
+    """Número → a súmula, quando a petição só cita uma com ele."""
+    achadas: dict[str, dict[str, lista.NormaCitada]] = defaultdict(dict)
+    for n in normas:
+        if ":SUMULA" in n.chave:
+            achadas[n.chave.rpartition(":")[2]][n.chave] = n
+    unicas = {numero: list(x.values())[0] for numero, x in achadas.items() if len(x) == 1}
+    return {numero: n for numero, n in unicas.items() if ":SUMULA:" in n.chave}
+
+
+def _com_tribunal(
+    lido: Iterable[tuple[lista.NormaCitada, str]], sumulas: Mapping[str, lista.NormaCitada]
+) -> list[tuple[lista.NormaCitada, str]]:
+    feitos = []
+    for norma, literal in lido:
+        m = None if norma.chave else _SEM_TRIBUNAL.match(norma.norma)
+        numero = m["numero"].replace(".", "") if m is not None else ""
+        feitos.append((sumulas.get(numero, norma), literal))
+    return feitos
+
+
+def _sem_os_soltos(
+    lido: list[tuple[lista.NormaCitada, str]],
+) -> list[tuple[lista.NormaCitada, str]]:
+    """O "inciso II" solto não gera item, se o componente já tem norma identificada."""
+    if not any(norma.chave for norma, _ in lido):
+        return lido
+    return [x for x in lido if x[0].chave or _SOLTO.match(x[0].norma) is None]
+
+
+def _sem_repetir(lido: Iterable[tuple[lista.NormaCitada, str]]) -> list[Citada]:
+    normas: dict[str, lista.NormaCitada] = {}
+    literais: dict[str, dict[str, None]] = defaultdict(dict)
+    for norma, literal in lido:
+        qual = norma.chave or f"?{literal}"
+        normas.setdefault(qual, norma)
+        literais[qual][literal] = None
+    return [Citada(n, tuple(literais[qual])) for qual, n in normas.items()]
 
 
 _PONTA = re.compile(r"^(?:[\s.,;:–—-]|\(\.\.\.\))+|(?:\s|\(\.\.\.\))+$")
@@ -326,8 +531,9 @@ class Montador:
         feito |= self._link(link or self._links.get(n.lei or n.chave, ""), enunciado=not n.lei)
         if linha is not None:
             feito["capturado_em"] = linha.data.isoformat()
-            # Só o que o claw_precedentes tem: o código de outro não existiria lá.
-            if not n.lei and linha.texto_oficial:
+            # Só o que o claw_precedentes tem: o código do CARF e o do CRPS não existem lá.
+            dos_conselhos = n.chave.startswith(("CARF:", "CRPS:"))
+            if not n.lei and linha.texto_oficial and not dos_conselhos:
                 feito["external_id"] = n.chave
         if provada:
             feito["current_status"] = "vigente" if situacao == CONFIRMADA else "revogada"
@@ -365,7 +571,7 @@ class Montador:
         return feito
 
     def _do_enunciado(self, n: lista.NormaCitada) -> dict[str, Any]:
-        _, codigo, numero = n.chave.split(":")
+        _, codigo, *_, numero = n.chave.split(":")
         tipo = codigo.partition("_")[0].lower()
         return {
             "norm_type": tipo if tipo in ("sumula", "tema") else "outra",

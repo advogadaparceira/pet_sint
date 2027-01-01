@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import re
+import shutil
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 
 import campos
 from campos import __main__ as comando
+from campos import api
 from campos.api import ApiDosCampos, Montador, Registro
 from campos.candidatos import Buscador
 from campos.formatos import (
@@ -832,3 +834,27 @@ def test_so_grava_na_pasta_dele(mesa: Mesa, amb: Ambiente) -> None:
 def test_registro_nao_grava_fora_da_pasta(mesa: Mesa) -> None:
     with pytest.raises(ValueError):
         Registro(mesa.amb.raiz).gravar_novo("../fora.md", "x")
+
+
+# Brief 065, seção 4: a instrução nova --------------------------------------------------------
+
+
+def test_instrucao_nova_so_manda_de_novo_a_pendente(
+    mesa: Mesa, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Aceite 5: quem tem mapa não volta; a pendente, que já gastou as duas vezes, volta."""
+    _tres(mesa)
+    mesa.ia.estraga = {"sonnet": {"L01_02"}}
+    assert mesa.tudo("sonnet") == 0
+    antes = mesa.saida.joinpath("mapas.jsonl").read_bytes()
+    assert mesa.tudo("sonnet") == 0
+    pedidos = len(mesa.ia.pedidos)
+    nova = tmp_path / "instrucoes"
+    shutil.copytree(api.INSTRUCOES, nova)
+    with (nova / "mapear.md").open("a", encoding="utf-8") as arquivo:
+        arquivo.write("\nMais uma linha.\n")
+    monkeypatch.setattr(api, "INSTRUCOES", nova)
+    mesa.ia.estraga = {}
+    assert mesa.tudo("sonnet") == 0
+    assert mesa.ia.pedidos[pedidos:] == [("peticoes", ["L01_02"])]
+    assert mesa.saida.joinpath("mapas.jsonl").read_bytes().startswith(antes)

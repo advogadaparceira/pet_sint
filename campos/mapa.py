@@ -39,9 +39,14 @@ from fabrica.estado import Servicos
 
 POR_EXTENSO = " POR EXTENSO"
 NOME_DE_CAMPO = re.compile(r"\[[^\[\]\n]*[^\W\d_][^\[\]\n]*\]")
-# Algarismo, só o que distingue um dado do outro: "[DATA DO 2º CONTRATO]", "[PARCELA 3]".
+# Algarismo, só o que distingue um dado do outro: "[DATA DO 2º CONTRATO]", "[PARCELA 3]" e, no
+# meio do nome, "[ALUGUEL DO GALPÃO 1 NO PERÍODO]" (brief 065).
 _PALAVRA = r"(?:[A-ZÀ-Ýºª][A-ZÀ-Ýºª./-]*|\d{1,2}[ºª])"
-_FORMATO = re.compile(rf"\[{_PALAVRA}(?: {_PALAVRA})*(?: \d{{1,2}})?(?: POR EXTENSO)?\]")
+_FORMATO = re.compile(rf"\[{_PALAVRA}(?: (?:{_PALAVRA}|\d{{1,2}}))*(?: POR EXTENSO)?\]")
+# O que o programa tira do nome antes de conferir (brief 065).
+_SOBRA_NO_NOME = re.compile(
+    r",|R\$|\b(?:D[OA]\s+)?ART(?:\.\s*|\s+)\d+(?:\.\d{3})*[º°ª]?(?:-[A-Z]\b)?"
+)
 _PAPEL = re.compile(r"[a-z]+(?:_[a-z]+)*")
 _ARTIGO = re.compile(r"(?i)\barts?\.|\bartigos?\b|§|\bincisos?\b")
 _ENTRE_SINAIS = re.compile(r"[^\s+−×÷=](?:[^+−×÷=]*[^\s+−×÷=])?")
@@ -160,30 +165,41 @@ def _entre_colchetes(nome: str) -> str:
     return ("" if limpo.startswith("[") else "[") + limpo + ("" if limpo.endswith("]") else "]")
 
 
-def com_os_colchetes(resposta: MapaRespondido) -> MapaRespondido:
-    """Brief 064, seção 1: o nome sem colchetes os recebe, e nada mais é corrigido. Na conta, só
-    o que está inteiro entre dois sinais e é nome de um campo desta resposta: assim, um nome
-    nunca é trocado dentro de outro mais longo."""
-    nomes = {_entre_colchetes(c.nome) for c in resposta.campos}
+def _arrumado(nome: str) -> str:
+    """Entre colchetes, sem vírgula, sem "R$", sem o artigo da lei e com um espaço só."""
+    com = _entre_colchetes(nome)
+    return f"[{' '.join(_SOBRA_NO_NOME.sub(' ', com[1:-1]).split())}]"
+
+
+def com_os_nomes_arrumados(
+    resposta: MapaRespondido, dependem: Collection[str] = ()
+) -> MapaRespondido:
+    """Briefs 064, seção 1, e 065, seção 4: o nome sem colchetes os recebe, e sai dele o que a
+    conferência recusaria só pela forma. Na conta, só o que está inteiro entre dois sinais e é
+    nome de um campo desta resposta: assim, um nome nunca é trocado dentro de outro mais longo.
+    O nome de `dependem` já está no texto da petição, e fica como ela o escreve."""
+    nomes = {_arrumado(c.nome) for c in resposta.campos}
 
     def na_conta(m: re.Match[str]) -> str:
-        nome = _entre_colchetes(m[0])
+        nome = _arrumado(m[0])
         return nome if nome in nomes else m[0]
+
+    def no_papel(campo: str) -> str:
+        escrito = _entre_colchetes(campo)
+        return escrito if escrito in dependem else _arrumado(campo)
 
     return resposta.model_copy(
         update={
             "campos": [
                 c.model_copy(
                     update={
-                        "nome": _entre_colchetes(c.nome),
+                        "nome": _arrumado(c.nome),
                         "conta": _ENTRE_SINAIS.sub(na_conta, c.conta),
                     }
                 )
                 for c in resposta.campos
             ],
-            "papeis": [
-                p.model_copy(update={"campo": _entre_colchetes(p.campo)}) for p in resposta.papeis
-            ],
+            "papeis": [p.model_copy(update={"campo": no_papel(p.campo)}) for p in resposta.papeis],
         }
     )
 
@@ -320,7 +336,7 @@ def conferir(
     momento: datetime.datetime,
 ) -> Mapa:
     """O mapa, se a resposta passa na conferência; senão, `Recusada`, com todos os motivos."""
-    resposta = com_os_colchetes(resposta)
+    resposta = com_os_nomes_arrumados(resposta, item.dependem)
     erros = [
         *_erros_das_ocorrencias(item, resposta),
         *_erros_dos_campos(item, resposta),

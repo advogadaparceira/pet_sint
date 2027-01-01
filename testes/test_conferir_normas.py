@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import shutil
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -216,7 +218,7 @@ def test_inciso_sem_traco_so_no_comeco_da_linha() -> None:
 
 
 def test_pagina_sem_artigos_nunca_confirma() -> None:
-    for conteudo in (INICIO[CP], INICIO[PDF], b""):
+    for conteudo in (INICIO[CP], b""):
         assert situacao(cn.ler_pagina(conteudo), "1") == cn.NAO_PROVADA
 
 
@@ -505,7 +507,7 @@ LEI_DA_ACAO_POPULAR = "https://www.planalto.gov.br/ccivil_03/leis/l4717.htm"
 def test_os_enderecos_novos_vem_depois_dos_que_ja_existiam(raiz: Path) -> None:
     lotes = _com_a_lista(raiz, Rede())
     avulsos = cn.EnderecosOficiais.model_validate_json(cn.ENDERECOS.read_text("utf-8")).enderecos
-    assert len({x.lei for x in avulsos}) == len(avulsos) == 16
+    assert len({x.lei for x in avulsos}) == len(avulsos) == 23
     leitor = lista.Leitor(Arquivos(raiz))
     tabela = cn.TabelaNormas.model_validate_json(
         (raiz / "dados/normas/tabela_normas.json").read_text("utf-8")
@@ -631,3 +633,416 @@ def test_peticoes_confere_a_versao_atual_do_banco(
     pedidas = len(rede.pedidos)
     assert rodar(raiz, rede, "--peticoes")[0] == 1
     assert len(rede.pedidos) == pedidas == 2
+
+
+# Brief 065, seção 1: o título da lei fora do texto oficial -----------------------------------
+
+
+def _textos(corpo: str, *citadas: tuple[str, ...]) -> list[str]:
+    linhas = "".join(f"<p>{x}</p>" for x in corpo.split("\n"))
+    pagina = cn.ler_pagina(linhas.encode())
+    return [pagina.texto(cn.Citada(*c)).lstrip(". ") for c in citadas]
+
+
+@pytest.mark.parametrize(
+    "cauda",
+    [
+        "Seção II\nDo Pedido",
+        "SEÇÃO II - DO PEDIDO",
+        "CAPÍTULO III\nDAS PROVAS\nSeção I\nDisposições Gerais",
+        "TÍTULO ÚNICO",
+        "Subseção Única\nDo que sobra (ou não).",
+        "LIVRO IV\nDos Recursos",
+        "SUBTÍTULO II\nDa Empresa",
+        "PARTE II\nDo Resto",
+        "Parte Especial\nTítulo I\nDos Crimes",
+        "Produção de efeitos",
+        "(Produção de efeito)",
+        "Vigência",
+        "(Vigência)",
+        "Dano qualificado",
+        "Dano qualificado\nVigência\nCAPÍTULO II\nDo Resto",
+    ],
+)
+def test_o_titulo_seguinte_sai_do_fim_de_cada_parte(cauda: str) -> None:
+    for corpo, citada, certo in (
+        ("Art. 1. O pedido é certo.", ("1", "caput"), "O pedido é certo."),
+        ("Art. 1. Caput.\n§ 1º O valor.", ("1", "1"), "O valor."),
+        ("Art. 1. São:\nI - um;\nII - dois.", ("1", "caput", "II"), "dois."),
+        ("Art. 1. São:\nI - um:\na) letra.", ("1", "caput", "I", "a"), "letra."),
+        ("Art. 1. São:\nI - um;\nII - dois.", ("1", "caput"), "São: I - um; II - dois."),
+    ):
+        assert _textos(f"{corpo}\n{cauda}\nArt. 2. Outro.", citada) == [certo], (corpo, cauda)
+
+
+def test_o_link_de_vigencia_na_mesma_linha_tambem_sai() -> None:
+    """As páginas escrevem "(Incluído pela Lei nº 1, de 2012) Vigência" numa linha só."""
+    corpo = (
+        "Art. 1. O juiz decide. (Incluído pela Lei nº 1, de 2012) Vigência\nArt. 2. Há vigência\n"
+        "Art. 3. É nota da página. (Vigência)"
+    )
+    assert _textos(corpo, ("1", "caput"), ("2", "caput"), ("3", "caput")) == [
+        "O juiz decide. (Incluído pela Lei nº 1, de 2012)",
+        "Há vigência",
+        "É nota da página. (Vigência)",
+    ]
+
+
+@pytest.mark.parametrize(
+    "fim",
+    [
+        "no Capítulo I do Título X do Livro I.",
+        "Capítulo I do Título X, no que couber.",
+        "Pena - detenção, de um a seis meses",
+        "Pena: multa",
+        "O juiz decidirá em cinco dias.",
+        "(Redação dada pela Lei nº 1)",
+        "II - o segundo, sem ponto",
+        "a) a letra, sem ponto",
+        "e a parte que continua",
+        f"Uma frase longa {'muito longa ' * 12}sem ponto",
+    ],
+)
+def test_o_que_nao_e_titulo_fica(fim: str) -> None:
+    [texto] = _textos(f"Art. 1. Aplica-se o disposto:\nI - um;\n{fim}\nArt. 2. x.", ("1", "caput"))
+    assert texto.endswith(" ".join(fim.split()))
+
+
+def test_o_cabecalho_sai_sem_o_menu_do_site_e_sem_o_primeiro_titulo() -> None:
+    pagina = cn.ler_pagina(
+        "<p>Ir ao conteúdo</p><p>EMENDA CONSTITUCIONAL Nº 141, DE 2026</p><p>Altera o art. 7º.</p>"
+        "<p>TÍTULO I</p><p>Do Começo</p><p>Art. 1º Texto.</p>".encode()
+    )
+    assert pagina.texto_do_cabecalho == "EMENDA CONSTITUCIONAL Nº 141, DE 2026 Altera o art. 7º."
+
+
+def test_parte_que_e_so_titulo_nao_fica_vazia() -> None:
+    assert _textos("Art. 1. Vigência\nArt. 2. x.", ("1", "caput")) == ["Vigência"]
+
+
+def test_o_titulo_depois_do_trecho_riscado_tambem_sai() -> None:
+    pagina = cn.ler_pagina(
+        "<p>Art. 1. O juiz <s>pode</s> decide.</p><p><s>Parágrafo único. Velho.</s></p>"
+        "<p>Seção II</p><p><s>Do Velho</s></p><p>Do Pedido</p><p>Art. 2. x.</p>".encode()
+    )
+    assert pagina.texto(cn.Citada("1", "caput")).lstrip(". ") == "O juiz (...) decide."
+
+
+# Brief 065, seção 2: as páginas que o programa não soube ler ---------------------------------
+
+
+@pytest.mark.parametrize("codigo", ["utf-16", "utf-16-be", "utf-16-le"])
+def test_pagina_em_utf_16(codigo: str) -> None:
+    marca = {"utf-16": b"", "utf-16-be": b"\xfe\xff", "utf-16-le": b"\xff\xfe"}[codigo]
+    html = "<p>LEI Nº 11.340, DE 7 DE AGOSTO DE 2006.</p><p>Art. 5º Configura violência.</p>"
+    pagina = cn.ler_pagina(marca + html.encode(codigo))
+    assert cn.e_da_lei(pagina, "lei 11340 2006")
+    assert pagina.texto(cn.Citada("5", "caput")) == "Configura violência."
+
+
+def test_paragrafo_unico_com_hifen() -> None:
+    pagina = cn.ler_pagina(
+        "<p>Art. 60. Se o plano envolver:</p><p>Parágrafo-único. O objeto estará livre.</p>"
+        "<p><s>Parágrafo único. O velho.</s></p>".encode()
+    )
+    assert pagina.situacao(cn.Citada("60", "unico")) == (cn.CONFIRMADA, "")
+    assert "O objeto estará livre." in pagina.texto(cn.Citada("60", "unico"))
+
+
+CNJ = "https://atos.cnj.jus.br/files/x.pdf"
+
+
+@pytest.mark.parametrize(
+    ("cabecalho", "escrita", "lei", "endereco", "serve"),
+    [
+        (
+            "EMENDA CONSTITUCIONAL Nº 103, DE 12 DE NOVEMBRO DE 2019",
+            "EC 103/2019",
+            "emenda constitucional 103 2019",
+            FORA,
+            True,
+        ),
+        (
+            "RESOLUÇÃO - TCU Nº 344, DE 11 DE OUTUBRO DE 2022.",
+            "Resolução TCU 344/2022",
+            "resolucao 344 2022",
+            FORA,
+            True,
+        ),
+        (
+            "INSTITUTO NACIONAL<br>INSTRUÇÃO NORMATIVA PRES/INSS Nº 138, DE 10 DE<br>NOVEMBRO "
+            "DE 2022 (*)",
+            "Instrução Normativa PRES/INSS 138/2022",
+            "instrucao normativa 138 2022",
+            FORA,
+            True,
+        ),
+        (
+            "PORTARIA CONJUNTA MDS/INSS Nº 34, DE 9 DE OUTUBRO DE 2025",
+            "Portaria Conjunta MDS/INSS 34/2025",
+            "portaria conjunta 34 2025",
+            FORA,
+            True,
+        ),
+        (
+            "PORTARIA MPS Nº 125, DE 26 DE JANEIRO DE 2026.",
+            "Portaria MPS 125/2026",
+            "portaria 125 2026",
+            FORA,
+            True,
+        ),
+        (
+            "INSTRUÇÃO NORMATIVA CONJUNTA Nº 1/SNBA/SENARC/MDS E INSS, DE 25 DE<br>JUNHO DE 2026.",
+            "Instrução Normativa Conjunta 1/2026",
+            "instrucao normativa 1 2026",
+            FORA,
+            True,
+        ),
+        (  # conjunta é outro ato, com o mesmo número
+            "INSTRUÇÃO NORMATIVA CONJUNTA Nº 1, DE 25 DE JUNHO DE 2026.",
+            "Instrução Normativa 1/2026",
+            "instrucao normativa 1 2026",
+            FORA,
+            False,
+        ),
+        (  # a alteração vem antes do título
+            "Texto compilado a partir da redação dada<br>pela Resolução n. 617/2025.<br>"
+            "RESOLUÇÃO Nº 547, DE 22 DE FEVEREIRO DE 2024",
+            "Resolução CNJ 547/2024",
+            "resolucao 547 2024",
+            CNJ,
+            True,
+        ),
+        (  # o órgão por extenso
+            "CONSELHO NACIONAL DO MINISTÉRIO PÚBLICO<br>RESOLUÇÃO Nº 181, DE 7 DE AGOSTO DE 2017.",
+            "Resolução CNMP 181/2017",
+            "resolucao 181 2017",
+            FORA,
+            True,
+        ),
+        (  # de outro órgão
+            "RESOLUÇÃO Nº 547, DE 22 DE FEVEREIRO DE 2024",
+            "Resolução TSE 547/2024",
+            "resolucao 547 2024",
+            CNJ,
+            False,
+        ),
+        (
+            "RESOLUÇÃO Nº 547, DE 22 DE FEVEREIRO DE 2023",
+            "Resolução CNJ 547/2024",
+            "resolucao 547 2024",
+            CNJ,
+            False,
+        ),
+        (
+            "PORTARIA MPS Nº 125, DE 26 DE JANEIRO DE 2026. Aprova o Regimento Interno do Conselho "
+            "de Recursos da Previdência Social - CRPS.",
+            "Regimento Interno do CRPS",
+            "regimento interno do crps",
+            FORA,
+            True,
+        ),
+        ("Aprova o Regimento Interno do Tribunal.", "", "regimento interno do crps", FORA, False),
+    ],
+)
+def test_o_cabecalho_de_cada_especie(
+    cabecalho: str, escrita: str, lei: str, endereco: str, serve: bool
+) -> None:
+    pagina = cn.ler_pagina(f"<p>{cabecalho}</p><p>Art. 1º Texto.</p>".encode())
+    assert cn.e_da_lei(pagina, lei, f"{escrita}, art. 1º", endereco) is serve
+
+
+# 2.1, o PDF -----------------------------------------------------------------------------------
+
+
+class _PdfFalso:
+    """O `pypdf`, com as páginas separadas por "\\f"."""
+
+    def __init__(self, arquivo: io.BytesIO) -> None:
+        texto = arquivo.read().decode("utf-8").removeprefix("%PDF")
+        if texto == "ruim":
+            raise ValueError("arquivo quebrado")
+        self.pages = [types.SimpleNamespace(extract_text=lambda t=t: t) for t in texto.split("\f")]
+
+
+@pytest.fixture
+def com_pypdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pypdf", types.SimpleNamespace(PdfReader=_PdfFalso))  # type: ignore[arg-type]
+
+
+def _do_pdf(texto: str) -> cn.Pagina:
+    pagina = cn.ler_pagina(f"%PDF{texto}".encode())
+    assert isinstance(pagina, cn.Pagina)
+    return pagina
+
+
+def test_sem_o_leitor_o_pdf_nao_e_provado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pypdf", None)  # importar dá erro, como sem ele
+    assert cn.ler_pagina(b"%PDF-1.7 Art. 1. x") == "falta o leitor de PDF"
+    linha = cn._na_fonte("X", cn.Citada("1", "caput"), [PDF], cn.Paginas(tmp_path, Rede().baixar))
+    assert (linha.situacao, linha.motivo) == (cn.NAO_PROVADA, "falta o leitor de PDF")
+
+
+@pytest.mark.usefixtures("com_pypdf")
+def test_pdf_com_sumario_rodape_e_linha_partida() -> None:
+    topo = "MINISTÉRIO DA PREVIDÊNCIA\n"
+    pagina = _do_pdf(
+        f"{topo}SUMÁRIO\nArt. 75. Da diligência ........ 2\nCAPÍTULO I - DO RECURSO ..... 3\n1\f"
+        f"{topo}Aprova o Regimento Interno do Conselho de Recursos da Previdência Social - CRPS.\n"
+        "CAPÍTULO I\nDO RECURSO Art. 74. Cabe recurso, nos termos do\n"
+        "§ 1º do art. 126 da Lei, e do que está no pré-\njulgado.\n2\f"
+        f"{topo}§ 1º O prazo é de trinta\ndias:\nI - corridos; ou\nII - úteis, na forma\n"
+        "do regulamento.\nSeção II - Da Diligência\n \nArt. 75. Cabe diligência. \n3"
+    )
+    assert cn.e_da_lei(pagina, "regimento interno do crps")
+    textos = [
+        pagina.texto(cn.Citada(*c)).lstrip(". ")
+        for c in (("74", "caput"), ("74", "1"), ("74", "1", "II"), ("75", "caput"))
+    ]
+    assert textos == [
+        "Cabe recurso, nos termos do § 1º do art. 126 da Lei, e do que está no pré-julgado.",
+        "O prazo é de trinta dias: I - corridos; ou II - úteis, na forma do regulamento.",
+        "úteis, na forma do regulamento.",
+        "Cabe diligência.",
+    ]
+    assert situacao(pagina, "76") == cn.NAO_EXISTE
+
+
+@pytest.mark.usefixtures("com_pypdf")
+def test_pdf_com_duas_redacoes_nao_prova() -> None:
+    """No PDF não se vê o que está riscado: com duas redações, não se sabe qual vale."""
+    pagina = _do_pdf(
+        "Art. 1º O antigo.\nI - um;\nII - dois.\nArt. 1º O novo.\nI - um;\n"
+        "Art. 2º Um só.\n§ 1º Velho.\n§ 1º Novo.\n§ 2º Certo.\n"
+        "§ 3º Morto. (Revogado pela Resolução nº 9, de 2020)"
+    )
+    assert pagina.situacao(cn.Citada("1", "caput")) == (cn.NAO_PROVADA, cn.DUAS_REDACOES)
+    assert pagina.texto(cn.Citada("1", "caput")) == ""
+    assert situacao(pagina, "1", "caput", "I") == cn.CONFIRMADA
+    assert situacao(pagina, "1", "caput", "II") == cn.NAO_PROVADA
+    assert situacao(pagina, "1", "caput", "III") == cn.NAO_EXISTE
+    assert situacao(pagina, "2", "1") == cn.NAO_PROVADA
+    assert situacao(pagina, "2", "2") == cn.CONFIRMADA
+    assert situacao(pagina, "2", "3") == cn.REVOGADA
+    assert situacao(pagina, "2") == cn.CONFIRMADA
+
+
+@pytest.mark.usefixtures("com_pypdf")
+def test_pdf_que_nao_se_le_inteiro() -> None:
+    assert cn.ler_pagina(b"%PDFruim") == "o PDF não pôde ser lido"
+    pagina = _do_pdf("Art. 1º Um.\f \fArt. 3º Três.")  # uma página é só imagem
+    assert situacao(pagina, "1") == cn.CONFIRMADA
+    assert pagina.situacao(cn.Citada("2", "caput")) == (cn.NAO_PROVADA, cn.PDF_COM_IMAGEM)
+
+
+# 2.2, as súmulas do CARF e os enunciados do CRPS ------------------------------------------------
+
+CARF = (
+    "https://www.gov.br/carf/pt-br/jurisprudencia/sumulas-carf/"
+    "sumulas-consolidadas-com-os-acordaos-precedentes"
+)
+CRPS = "https://www.gov.br/previdencia/enunciados.pdf"
+PAGINA_CARF = """<html><body><p>Súmulas do CARF</p>
+<p><a>Súmula CARF nº 11</a></p><p><a>Súmula CARF nº 108</a></p>
+<h3>Súmula CARF nº 11</h3><p>Aprovada pelo Pleno em 2006</p>
+<p>Não se aplica a prescrição intercorrente no processo administrativo fiscal.
+<b>(Vinculante, conforme <a>Portaria MF nº 277</a>, de 07/06/2018, DOU de 08/06/2018).</b></p>
+<p>Acórdãos Precedentes:</p><p>Acórdão nº 103-21113, de 05/12/2002</p>
+<h3>Súmula CARF n° 108</h3><p>Aprovada pela 1ª Turma da CSRF em 03/09/2018</p>
+<p>Incidem juros moratórios, à taxa Selic, sobre a multa de ofício.</p>
+<p>Acórdãos Precedentes:</p><p>CSRF/04-00.651, que cita a Súmula CARF nº 4.</p>
+<h3>Súmula CARF nº 119</h3><p>No caso de multas, a retroatividade é aferida assim.
+(Súmula revogada conforme Ata da Sessão Extraordinária de 06/08/2021, DOU de 16/08/2021)</p>
+<p>Acórdãos Precedentes:</p><p>x</p>
+<h3>Súmula CARF nº 120</h3><p>Não é válida a intimação.</p>
+<p>Súmula revogada pela Portaria nº 1, de 2022.</p><p>Acórdãos Precedentes:</p><p>x</p>
+<h3>Súmula CARF nº 121</h3><p>Aprovada em 2018. Súmula revisada em 2021.</p>
+<p>A isenção vale para a cegueira. (Súmula revisada conforme Ata de 2021, DOU de 2021).
+(Efeito vinculante revogado pela Portaria ME nº 9.910, de 17/08/2021).</p>
+<p>Acórdãos Precedentes:</p><p>x</p></body></html>"""
+PDF_CRPS = (
+    "%PDFCONSELHO DE RECURSOS DA PREVIDÊNCIA SOCIAL\n"
+    "DESPACHO Nº 37, DE 7 DE NOVEMBRO DE 2019\nENUNCIADO 01\nA Previdência deve conceder\n"
+    "o melhor benefício.\nI - Satisfeitos os requisitos.\nENUNCIADO Nº 5.\nO velho.\n1\f"
+    "RESOLUÇÃO Nº 12, DE 23 DE JULHO DE 2026\nENUNCIADO CRPS Nº 5 O novo texto\ndo enunciado.\n"
+    "ENUNCIADO CRPS Nº 19\n(Revogado)\n2\f"
+    "DESPACHO Nº 1, DE 3 DE MARÇO DE 2020\nENUNCIADO 5\nO do meio.\n3"
+)
+
+
+def _do_conselho(rede: Rede, tmp_path: Path, orgao: str, numero: int) -> cn.Linha:
+    codigo = {"CARF": "SUMULA", "CRPS": "ENUNCIADO"}[orgao]
+    norma = lista.NormaCitada(f"{numero} do {orgao}", f"{orgao}:{codigo}:{numero}")
+    paginas = cn.Paginas(tmp_path / "p", rede.baixar, lambda s: None)
+    return cn._conferir(norma, {"CARF": [CARF], "CRPS": [CRPS]}, paginas, None)
+
+
+def test_sumulas_do_carf(tmp_path: Path) -> None:
+    rede = Rede()
+    rede.paginas[CARF] = PAGINA_CARF.encode()
+    lidas = {n: _do_conselho(rede, tmp_path, "CARF", n) for n in (11, 108, 119, 120, 121, 4)}
+    assert {n: x.situacao for n, x in lidas.items()} == {
+        11: cn.CONFIRMADA,
+        108: cn.CONFIRMADA,
+        119: cn.REVOGADA,
+        120: cn.REVOGADA,
+        121: cn.CONFIRMADA,
+        4: cn.NAO_EXISTE,
+    }
+    assert lidas[11].texto == (
+        "Não se aplica a prescrição intercorrente no processo administrativo fiscal."
+    )
+    assert lidas[108].texto == "Incidem juros moratórios, à taxa Selic, sobre a multa de ofício."
+    assert lidas[121].texto == "A isenção vale para a cegueira."
+    assert {x.fonte for x in lidas.values()} == {CARF}
+
+
+def test_pagina_sem_sumula_ou_cortada_nao_prova(tmp_path: Path) -> None:
+    rede = Rede()
+    rede.paginas[CARF] = b"<html><p>Em manuten\xc3\xa7\xc3\xa3o. S\xc3\xbamula CARF.</p></html>"
+    assert _do_conselho(rede, tmp_path / "a", "CARF", 11).situacao == cn.NAO_PROVADA
+    rede.paginas[CARF] = PAGINA_CARF.split("<h3>Súmula CARF nº 119")[0].encode()
+    assert _do_conselho(rede, tmp_path / "b", "CARF", 11).situacao == cn.CONFIRMADA
+    assert _do_conselho(rede, tmp_path / "b", "CARF", 119).situacao == cn.NAO_PROVADA
+    del rede.paginas[CARF]
+    assert "não abriu" in _do_conselho(rede, tmp_path / "c", "CARF", 11).motivo
+
+
+@pytest.mark.usefixtures("com_pypdf")
+def test_enunciados_do_crps(tmp_path: Path) -> None:
+    rede = Rede()
+    rede.paginas[CRPS] = PDF_CRPS.encode()
+    lidas = {n: _do_conselho(rede, tmp_path, "CRPS", n) for n in (1, 5, 19, 20)}
+    assert {n: x.situacao for n, x in lidas.items()} == {
+        1: cn.CONFIRMADA,
+        5: cn.CONFIRMADA,
+        19: cn.REVOGADA,
+        20: cn.NAO_EXISTE,
+    }
+    assert lidas[1].texto == (
+        "A Previdência deve conceder o melhor benefício. I - Satisfeitos os requisitos."
+    )
+    assert lidas[5].texto == "O novo texto do enunciado."  # o publicado por último
+
+
+def test_os_enderecos_dos_conselhos_vem_dos_lotes() -> None:
+    linhas = [
+        {"diploma": "CRPS", "dispositivo": "Enunciado 5", "fonte": f"{CRPS}#x"},
+        {"diploma": "CRPS", "dispositivo": "Enunciado 6", "fonte": "https://outro.com/x.pdf"},
+        {"diploma": "STJ", "dispositivo": "Súmula 1", "fonte": "https://www.stj.jus.br/1"},
+    ]
+    assert cn.paginas_dos_conselhos(linhas) == {"CARF": [CARF], "CRPS": [CRPS]}
+
+
+# 2.3, os endereços novos ------------------------------------------------------------------------
+
+
+def test_os_enderecos_do_brief_065() -> None:
+    lidos = cn.EnderecosOficiais.model_validate_json(cn.ENDERECOS.read_text("utf-8")).enderecos
+    brief = (RAIZ / "docs/briefs/brief_065_ajustes_antes_do_primeiro_lote_2027-01-01.md").read_text(
+        "utf-8"
+    )
+    novos = [x for x in lidos if x.data == datetime.date(2027, 1, 1)]
+    assert len(novos) == 7
+    for x in novos:
+        assert f"| {x.lei} | `{x.endereco}` |" in brief

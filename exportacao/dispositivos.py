@@ -37,10 +37,12 @@ _ROMANO = r"[IVXLCDM]+(?:-[A-Z])?(?![\w-])"
 _FIM_DA_ALINEA = r"(?=\s*(?:[,;.)]|$)|\s+(?:e|a|ou)\s+(?:§|\d|[IVXLCDM]+\b|[a-z]\b\s*(?:[,;.)]|$)))"
 _COMECO = re.compile(r"\b[Aa]rt(?P<varios>s)?(?:\.|igo(?P<artigos>s)?\b)\s*(?=\d)")
 _PECA = re.compile(
-    r"(?P<sinal>§§?)?\s*(?P<numero>\d{1,3}(?:\.\d{3})+|\d+)(?:[º°ª]|o\b)?(?:-(?P<letra>[A-Z])\b)?"
+    r"(?P<sinal>§§?)?\s*(?P<numero>\d{1,3}(?:\.\d{3})+|\d+)(?P<ordinal>[º°ª]|o\b)?"
+    r"(?:-(?P<letra>[A-Z])\b)?"
     r"(?![\d/%]|\s+(?:dias|meses|anos|salários|horas)\b)"
     r"|(?P<unico>parágrafo\s+único)|(?P<caput>caput)\b"
     rf"|(?:incisos?\s+)?(?P<inciso>{_ROMANO})"
+    r"|(?:(?:alíneas?|letras?)\s+)?[\"“](?P<entre_aspas>[a-z])[\"”]"
     rf"|(?:alíneas?\s+)?[\"“]?(?P<alinea>[a-z])[\"”]?{_FIM_DA_ALINEA}"
 )
 _ENTRE = re.compile(r"\s*,\s*e\s+|\s*,\s*|\s+(?:e|a|ou)\s+")
@@ -90,6 +92,7 @@ class _Leitura:
         self.partes: list[Parte] = []
         self.ultima = ""  # a espécie da última peça
         self.paragrafos = False  # dentro de "§§ …", com a lista aberta
+        self.abriu_varios = False  # a citação do artigo abriu com "§§" (brief 065)
 
     def por(self, m: re.Match[str], entre: str) -> bool:
         """Falso quando a peça não faz sentido ali."""
@@ -114,7 +117,8 @@ class _Leitura:
         # A alínea é sempre do que veio logo antes; "a" depois de vírgula pode ser artigo.
         if faixa or (fechou and self.ultima != "alinea"):
             return False
-        self._descer(replace(atual, alinea=m["alinea"]), "artigo", "paragrafo", "inciso")
+        alinea = m["entre_aspas"] or m["alinea"]
+        self._descer(replace(atual, alinea=alinea), "artigo", "paragrafo", "inciso")
         self.ultima, self.paragrafos = "alinea", False
         return True
 
@@ -139,6 +143,7 @@ class _Leitura:
                 return False
             self._descer(Parte(self.partes[-1].artigo, numero), "artigo")
             self.ultima, self.paragrafos = "paragrafo", m["sinal"] == "§§"
+            self.abriu_varios = self.paragrafos
             return True
         if self.partes and self.paragrafos and self.ultima == "paragrafo":
             atual = self.partes[-1]
@@ -151,16 +156,26 @@ class _Leitura:
                 self.partes.append(replace(atual, paragrafo=numero))
                 self.paragrafos = not (self.varios and entre == "e")
                 return int(m["numero"].replace(".", "")) <= MAIOR_PARAGRAFO
+        exato = bool(m["ordinal"] or m["letra"])
         if self.partes and self.ultima != "artigo" and not self.varios:
-            return False  # "art. 5º, § 1º, 2º": artigo ou parágrafo?
+            if entre == ",e" and self.abriu_varios and exato:
+                # "art. 334, §§ 4º, I, e 6º": o 6º é parágrafo (brief 065).
+                self.partes.append(Parte(self.partes[-1].artigo, numero))
+                self.ultima, self.paragrafos = "paragrafo", True
+                return True
+            # "art. 77, § 2º, V, "c", 6": o item fica na citação, e a norma é a alínea. Em
+            # "art. 5º, § 1º, 2º", não se sabe se é artigo ou parágrafo.
+            return self.ultima == "alinea" and entre == "," and not exato and len(numero) <= 2
         if faixa:
             if self.ultima != "artigo":
                 return False
             todos = _numeros(self.partes[-1].artigo, numero)
             self.partes += [Parte(n) for n in todos[1:]]
             return bool(todos)
-        if self.ultima == "paragrafo" and int(numero.split("-")[0]) <= MAIOR_PARAGRAFO:
-            # "arts. 10, §§ 1º e 2º, 5º": o 5º pode ser parágrafo do 10.
+        # Depois de ", e", em "arts.", é artigo (brief 065). Sem o "e", não se sabe: em
+        # "arts. 10, §§ 1º e 2º, 5º", o 5º pode ser parágrafo do 10.
+        duvida = self.ultima == "paragrafo" and entre != ",e"
+        if duvida and int(numero.split("-")[0]) <= MAIOR_PARAGRAFO:
             if int(numero.split("-")[0]) <= int(self.partes[-1].artigo.split("-")[0]):
                 return False
         self.partes.append(Parte(numero))
