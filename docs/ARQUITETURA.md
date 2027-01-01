@@ -241,7 +241,7 @@ pet_sint/
 │   └── variantes.py               (variantes de elemento, 7.10)
 ├── campos/                        (campos com nome e resumo para busca, brief 060; 7.12)
 ├── conserto/                      (conserto dos erros confirmados nos lotes, brief 062; 7.14)
-├── exportacao/                    (o que sai para outro programa: a lista de componentes, brief 050; os componentes, os parágrafos e a classificação, brief 051; 7.15 e 7.16)
+├── exportacao/                    (o que sai para outro programa: a lista de componentes, brief 050; os componentes, os parágrafos e a classificação, brief 051; as petições, brief 052; 7.15 a 7.17)
 │   ├── __init__.py                (`mapa_atual` e `texto_para_o_agente`, para quem consome)
 │   ├── __main__.py                (`amostra`, `tudo` e `situacao`)
 │   ├── candidatos.py, mapa.py, contas.py, equivalencias.py, api.py, relatorio.py, formatos.py
@@ -304,6 +304,8 @@ pet_sint/
 │   │                               test_exportacao_dispositivos.py   (brief 050)
 │   ├── test_exportacao_componentes.py, test_exportacao_paragrafos.py,
 │   │                               test_exportacao_classificacao.py   (brief 051)
+│   ├── test_exportacao_normas.py, test_exportacao_exportar.py,
+│   │                               apoio_exportacao.py   (brief 052)
 │   ├── test_cerca.py, test_correcoes_antes_do_ensaio.py   (brief 042)
 │   ├── test_enderecamento.py               (brief 043)
 │   ├── test_pendencia.py                   (brief 044)
@@ -574,6 +576,7 @@ Da base, da revisão e do modelo local (briefs 030 a 046), cada um com o cliente
 - **`test_conserto_montar.py`**, **`test_conserto_conferir.py`**, **`test_conserto_aplicar.py`** e **`test_conserto_comandos.py`** (brief 062) — o que vai no pedido; o que o programa e a outra IA barram, com as correções reais da `L10_055`, da `L14_057` e da `L06_034`; a queda no meio da gravação, a ficha nova, o desfazer da petição inteira e a leitura que não se repete; os quatro comandos, o limite e a retomada.
 - **`test_exportacao_lista.py`**, **`test_exportacao_modelos.py`** e **`test_exportacao_dispositivos.py`** (brief 050) — a lista inteira a partir dos dados; o campo que sai vazio e o que sai inteiro; a versão; um só modelo por componente formal; e cada forma de citar artigo, parágrafo, inciso e alínea.
 - **`test_exportacao_componentes.py`**, **`test_exportacao_paragrafos.py`** e **`test_exportacao_classificacao.py`** (brief 051) — as posições, a cobertura e o trecho sem código; os 27 exemplos de corte; as três tentativas, a chave, a vez do porteiro, a interrupção, a amostra e o comando.
+- **`test_exportacao_normas.py`** e **`test_exportacao_exportar.py`** (brief 052) — a leitura das normas de uma petição e o item de cada uma; as tabelas do brief; o arquivo da petição; um caso de cada motivo de recusa; a volta do texto com os exemplos; duas exportações iguais; e nenhuma conexão.
 - **`test_citacao_completa.py`** (brief 061) — cada nome da tabela, o que já é completo e o que não se mexe, as 24 citações da base, duas aplicações iguais a uma, o leitor antes e depois, o banco, o desfazer, a petição nova, a peça da rodada e a rodada aberta antes.
 - **`test_acervo.py`** e **`test_propagacao.py`** (brief 054) — o banco inteiro, com lotes e rodada falsos: o alcance, as três camadas, o limite de gasto, a queda em cada gravação, o desfazer, as dúvidas e as rotas da página.
 - **`test_medicao_modelo_local.py`** — o programa de medição do modelo local.
@@ -787,7 +790,7 @@ Monta o pedido na ordem fixa (seção 7), com estrutura, ficha e trecho da tabel
 - **`citacoes.py`** encontra cada citação de lei, inclusive as compostas (múltipla, com parte do artigo, por intervalo e elíptica), e toda menção a norma sem artigo (lei, decreto, resolução, súmula, tema, enunciado, julgado, "jurisprudência pacífica"). Regra do responsável, de 25/12/2026 (brief 047): **é totalmente proibido súmula ou legislação inventada.** A peça só cita norma da tabela, e o que o programa não consegue confirmar reprova, nunca vira só um aviso. Reprovam: a norma fora da tabela; o inciso ou a alínea que não está no texto conferido do dispositivo; e o artigo sem o nome da lei, que continua indo também para o checklist como pergunta. **A lista impede a IA de inventar; não limita o responsável** (decisão de 26/12/2026, brief 056): a norma que ele escreve numa correção e que não está na tabela entra em `saida/acervo/normas_do_responsavel.jsonl` e passa a valer com a tabela, exatamente como ele a citou (o art. 39, III, não libera o inciso X; o artigo sem inciso vale o caput; súmula, tema e julgado valem pelo texto igual). `citacoes.normas(arquivos)` é o ponto único que junta as duas. A tabela não muda, e aprovar um trecho da IA não acrescenta norma.
   - **As portas.** Norma fora da lista não entra por porta nenhuma: petição nova, correção na página ou no formulário, trecho atualizado, banco de exemplos, pedido à IA e publicação. O artigo sem o nome da lei reprova só a petição nova e a publicação: não impede o responsável de aprovar ou corrigir trecho, porque há petições já aprovadas com esse caso.
   - **O que a IA recebe.** A ficha do elemento vai para o pedido sem a linha "Fundamento" e sem as frases, em "Consequência" e "Erros comuns", com norma que não se confirma. A página mostra a ficha inteira.
-  - **Prova sem IA.** `scripts/conferir_normas.py`, fora da fábrica, compara a tabela, as citações dos lotes e, desde o brief 050, as da lista de componentes (`--lista`, 7.15) com a página oficial da lei. Grava o relatório em texto e em `relatorio.json`. Quem roda é o responsável.
+  - **Prova sem IA.** `scripts/conferir_normas.py`, fora da fábrica, compara a tabela, as citações dos lotes e, desde o brief 050, as da lista de componentes (`--lista`, 7.15) e, desde o 052, as das petições do banco (`--peticoes`, 7.17) com a página oficial da lei. Grava o relatório em texto e em `relatorio.json`. Quem roda é o responsável.
 - **`dados_reais.py`** aplica a detecção de 5.2. Qualquer achado reprova. A linha toda em maiúsculas que começa por "AÇÃO" é o nome da ação e fica fora só da busca de nomes (brief 046).
 - **`checklist.py`** grava o pedido ao Haiku com os itens que se aplicam ao tipo e, quando a resposta chega, grava o resultado item por item e as notas de estilo.
 - **`local.py`** envia a peça ao modelo local pelos serviços de `modelo_local.py` e grava a resposta, ou o resultado "indisponível". Não decide o que acontece depois: isso é de `estado.py`. O modelo local confere todas as peças de risco médio e alto e 20% das de risco baixo: 2 das 10 manifestações, sorteadas pela semente. No teste dos conferentes, cada cópia segue a sua original: se a original passou pelo modelo local, a cópia também passa.
@@ -1292,6 +1295,18 @@ Prepara as petições para o pandora_96. As posições são de caracteres no tex
 5. **A vez do porteiro.** Sem a vez, ou sem a fila, nenhum pedido sai. Depois de cada parágrafo o programa vê se tem de devolver a vez; devolve, espera e continua. Ctrl+C devolve a vez e não perde o que já foi gravado.
 6. **O comando:** `python -m exportacao classificar [--de base|lotes|rodadas|todas] [--amostra N] [--so-contar] [--refazer-falhas]`. Sem `--de`, só a base.
 7. **Para a exportação das petições** (brief 052): `classificacao.da_peticao` devolve cada parágrafo com a etiqueta e as confianças, ou diz quais faltam.
+
+### 7.17 Petições para o pandora_96 (`exportacao/`, brief 052)
+
+`python -m exportacao exportar` grava as petições da base e dos lotes no formato do pandora_96. Não usa a API, o modelo local nem a internet, e não escreve no pandora_96. O formato está em `docs/contrato_exportacao_pandora_96_v2.md`.
+
+1. **As normas** (`normas.py`). Uma leitura só, usada pela conferência e pela exportação: a do `Leitor` da lista (7.15), a das súmulas com o tribunal por extenso e a dos enunciados do CARF e do CRPS. O texto completado só diz a lei; a citação sai como está na petição. O que nenhuma identifica fica `nao_identificada`.
+2. **A conferência** (`scripts/conferir_normas.py --peticoes --precedentes <arquivo>`) lê a versão atual de cada petição e grava um relatório com `peticoes` no escopo. É a única parte que abre a internet, e quem roda é o responsável. O texto oficial leva "(...)" onde a página tem um trecho riscado.
+3. **As tabelas** (`exportacao/dados/`): código de 152 trechos que o banco tem sem código, classificação de 41 parágrafos, ramo de cada área, petições que ficam fora e sites que o pandora_96 aceita. Valem só na exportação. O código do banco e a resposta boa do modelo local vencem.
+4. **Quem não sai** (`exportar.MOTIVOS`): está na lista das de fora; tem erro que o conserto não resolveu; cita norma que não existe; cita norma fora do relatório; não tem mapa da versão atual; tem parágrafo sem classificação; tem trecho sem código; foi reprovada; ou o arquivo não passou na conferência. Norma revogada, não provada ou não identificada não impede. Uma recusa não para as outras.
+5. **Lote de teste.** Sem `--lote-de-teste`, a petição que espera a leitura do responsável, ou a conferência na fonte, não sai: nos lotes, são todas. Com a opção, sai com `leitura_humana: pendente`.
+6. **A conferência do próprio arquivo** relê o que foi montado e procura as causas de recusa do pandora_96: posição, ordem, cobertura, código, área, impressão do texto e citação sem fonte.
+7. **O comando:** `python -m exportacao exportar [--de base|lotes|todas] [--peticoes ID,ID] [--lote-de-teste] [--so-conferir]`. Sem `--de`, todas. `--so-conferir` grava só `saida/exportacoes/conferencia_<data e hora>.md`.
 
 ---
 

@@ -229,6 +229,39 @@ uv run python -m exportacao classificar --de lotes
 
 Pode fechar com Ctrl+C: o mesmo comando continua de onde parou. `--so-contar` mostra quanto falta, sem usar o modelo. Se algum parágrafo falhar, repita o comando com `--refazer-falhas`.
 
+### As petições para o pandora_96 (brief 052)
+
+Só para o responsável. Não gasta API nem usa o modelo local. Precisa da lista gerada, da classificação e dos mapas de campos. A ordem é esta.
+
+1. Trazer o programa novo:
+
+```
+cd ~/github/pet_sint
+git pull origin correcoes-antes-do-ensaio
+```
+
+2. Conferir as normas de todas as petições na página oficial. É o único passo que abre a internet: perto de 185 páginas, uma a cada 3 segundos. No mesmo dia, usa as que já baixou:
+
+```
+uv run python scripts/conferir_normas.py --peticoes --precedentes "$(ls ~/github/claw_precedentes/dados/exportacoes/canonico_*.jsonl | tail -1)"
+```
+
+A lista "Não existe" do relatório é a que importa: petição que cita uma dessas não sai.
+
+3. Ver o que sairia, sem exportar:
+
+```
+uv run python -m exportacao exportar --de todas --lote-de-teste --so-conferir
+```
+
+4. Exportar o lote de teste:
+
+```
+uv run python -m exportacao exportar --de todas --lote-de-teste
+```
+
+A última linha diz onde está a pasta. Petição corrigida depois precisa de mapa, de classificação e, se a correção trouxe norma nova, do passo 2 outra vez; o programa diz qual comando falta. Sem `--lote-de-teste`, só saem as que você já leu.
+
 ## Valores do `config/config.toml`
 
 | Ponto | Provisório em uso | Brief |
