@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 064 · Campos com nome pelo Haiku, com o Sonnet de reserva; espera o responsável rodar `campos tudo` · concluído · ver o relatório do 064 · 2026-12-31
 - 063 · Leitura das páginas oficiais, e o artigo revogado no elemento D03; espera o responsável conferir as normas e gerar a lista de novo · concluído · ver o relatório do 063 · 2026-12-31
 - 051 · Componentes, parágrafos e classificação para o pandora_96, e os textos e endereços que faltavam na lista; espera o responsável conferir as normas, gerar a lista e classificar · concluído · ver o relatório do 051 · 2026-12-31
 - 050 · Lista de componentes e modelos formais para o pandora_96; espera o responsável conferir as normas e gerar a lista · concluído · ver o relatório do 050 · 2026-12-31

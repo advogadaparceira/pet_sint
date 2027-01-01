@@ -65,7 +65,7 @@ Na página de revisão, em "Casos difíceis", clique em "Selecionar todos" e em 
 
 ### A lei com o número em toda citação (brief 061)
 
-Só para o responsável. Não gasta API nem usa a LLM local. **Faça antes da amostra dos campos**, porque as citações mudam o texto das petições.
+Só para o responsável. Não gasta API nem usa a LLM local. **Faça antes de rodar os campos**, porque as citações mudam o texto das petições.
 
 ```
 cd ~/github/pet_sint
@@ -78,7 +78,7 @@ A citação que o programa não completou fica em `saida/acervo/citacoes_a_compl
 
 ### O conserto dos erros confirmados nos lotes (brief 062)
 
-Só para o responsável. Usa a API, com limite total de US$ 20. **Faça depois do passo anterior e antes da amostra dos campos:** a petição que muda depois de um pedido é paga de novo.
+Só para o responsável. Usa a API, com limite total de US$ 20. **Faça depois do passo anterior e antes de rodar os campos:** a petição que muda depois de um pedido é paga de novo.
 
 Feche a página de revisão e rode:
 
@@ -104,29 +104,21 @@ O total provável fica perto do limite. Se ele chegar antes do fim, o programa p
 
 Pode fechar o Terminal no meio: o mesmo comando continua de onde parou, sem pagar de novo. `uv run python -m conserto situacao` mostra em que pé está, sem gastar. Para voltar atrás numa petição: página, aba "Banco inteiro", "Erros confirmados na revisão dos lotes", "Desfazer nesta".
 
-### Os campos com nome e o resumo (briefs 060 e 061)
+### Os campos com nome e o resumo (briefs 060, 061 e 064)
 
-Só para o responsável, com a página fechada ou aberta. Não usa a LLM local. Limite total de US$ 10, em `campos/config.toml`.
+Só para o responsável, com a página fechada ou aberta. Não usa a LLM local. Limite total de US$ 10, em `campos/config.toml`; a amostra de 31/12/2026 gastou US$ 1,14.
 
-**1. A amostra. Gasta API: provável de US$ 0,71 e no máximo US$ 4,14.** Antes, o comando mostra o custo e pergunta.
+A amostra já foi lida, e o modelo está escolhido: o Haiku no banco inteiro, e o Sonnet só no que ele não resolver. O conserto dos lotes já rodou em 31/12/2026. Petição que mudar depois deste comando, como as 23 que ainda esperam norma, pode ser paga de novo: cerca de US$ 0,002 cada, no Haiku.
 
 ```
 cd ~/github/pet_sint
 git pull origin correcoes-antes-do-ensaio
-uv run python -m campos amostra
+uv run python -m campos tudo --modelo haiku --reserva sonnet
 ```
 
-O resultado é `saida/campos/amostra_<data e hora>.md`. Leia, de cada modelo, se algum número da lei virou campo e se algum dado do caso ficou no texto.
+O comando mostra o custo e pergunta uma vez só. Provável do Haiku: US$ 2,75. O Sonnet custa cerca de US$ 0,01 por petição e usa o que sobrar do limite. Se o limite chegar antes do fim, o programa para e diz quantas faltam.
 
-**2. Unidades: nada a decidir.** Desde o brief 061, todos os números vão à IA, com unidade ou sem ela.
-
-**3. Tudo.** Com o Haiku, provável de US$ 0,81 e no máximo US$ 5,71. Com o Sonnet, provável de US$ 16,12: o limite de US$ 10 para antes do fim.
-
-```
-uv run python -m campos tudo --modelo haiku
-```
-
-Para parar, Control + C. O mesmo comando continua de onde parou, sem pagar duas vezes. `uv run python -m campos situacao` diz quanto falta e não gasta.
+Para parar, Control + C. O mesmo comando continua de onde parou, sem pagar duas vezes. `uv run python -m campos situacao` diz quanto falta e não gasta. O resultado fica em `saida/campos/relatorio.md`.
 
 ### Os guardrails (brief 059)
 
