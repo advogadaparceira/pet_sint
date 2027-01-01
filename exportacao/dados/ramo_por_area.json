@@ -1,0 +1,28 @@
+{
+  "origem": "brief 052, versão 4, seção 2.3",
+  "data": "2027-01-01",
+  "areas": {
+    "Empresarial": "privado",
+    "Trabalhista": "privado",
+    "Trabalho": "privado",
+    "Cível": "privado",
+    "Consumidor": "privado",
+    "Família": "privado",
+    "Família e sucessões": "privado",
+    "Sucessões": "privado",
+    "Imobiliário": "privado",
+    "Bancário": "privado",
+    "Penal": "publico",
+    "Penal empresarial": "publico",
+    "Execução penal": "publico",
+    "Administrativo": "publico",
+    "Tributário": "publico",
+    "Previdenciário": "publico",
+    "Acidentário": "publico",
+    "Assistencial": "publico",
+    "Ambiental": "publico",
+    "Eleitoral": "publico",
+    "Infância e juventude": "publico",
+    "Saúde": "publico"
+  }
+}

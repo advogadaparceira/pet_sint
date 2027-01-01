@@ -1,0 +1,326 @@
+"""Teste de aceite do brief 052, seções 1, 2 e 4: as normas de uma petição e os dados do brief."""
+
+from __future__ import annotations
+
+import datetime
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from exportacao import classificacao, componentes, exportar, lista, normas
+from exportacao.modelos import DADOS
+from fabrica import acervo, elementos
+from fabrica.comum.arquivos import Arquivos
+from testes.apoio_acervo import com_lotes
+from testes.test_base import Ambiente
+
+RAIZ = Path(__file__).resolve().parent.parent
+DIA = datetime.date(2027, 1, 1)
+
+
+@pytest.fixture(scope="module")
+def leitor() -> normas.LeitorDasPeticoes:
+    return normas.LeitorDasPeticoes(Arquivos(RAIZ))
+
+
+def citadas(
+    leitor: normas.LeitorDasPeticoes, texto: str, completo: str | None = None
+) -> dict[str, tuple[str, ...]]:
+    """Chave (ou, sem ela, a norma) → como está escrita."""
+    lidas = leitor.do_texto(texto, completo if completo is not None else texto)
+    return {c.norma.chave or c.norma.norma: c.literais for c in lidas}
+
+
+# A leitura ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "escrita",
+    [
+        "Súmula 479 do Superior Tribunal de Justiça",
+        "Súmula 479 do STJ",
+        "STJ, Súmula 479",
+    ],
+)
+def test_as_tres_formas_da_sumula_dao_a_mesma_norma(
+    leitor: normas.LeitorDasPeticoes, escrita: str
+) -> None:
+    """Aceite 5."""
+    lidas = citadas(leitor, f"O banco responde pela fraude ({escrita}).")
+    assert lidas == {"STJ:SUMULA:479": (escrita,)}
+
+
+def test_a_citacao_sai_como_esta_no_texto_e_sem_repetir(
+    leitor: normas.LeitorDasPeticoes,
+) -> None:
+    texto = (
+        "Nos termos do art. 300, § 3º, do Código de Processo Civil – Lei 13.105/2015.\n"
+        "De novo: Código de Processo Civil – Lei 13.105/2015, art. 300, § 3º, e a Súmula 479 do "
+        "STJ, e mais a Súmula 479 do STJ."
+    )
+    assert citadas(leitor, texto) == {
+        "lei 13105 2015|300|3||": (
+            "art. 300, § 3º, do Código de Processo Civil – Lei 13.105/2015",
+            "Código de Processo Civil – Lei 13.105/2015, art. 300, § 3º",
+        ),
+        "STJ:SUMULA:479": ("Súmula 479 do STJ",),
+    }
+
+
+def test_o_texto_completado_so_diz_a_lei(leitor: normas.LeitorDasPeticoes) -> None:
+    """O complemento não aparece na citação: ela é a do texto da petição."""
+    original = "A culpa é do réu (art. 186), e cabe o CDC, art. 14."
+    completo = (
+        "A culpa é do réu (art. 186 da Lei 10.406/2002), e cabe o CDC – Lei 8.078/90, art. 14."
+    )
+    assert citadas(leitor, original, completo) == {
+        "lei 10406 2002|186|caput||": ("art. 186",),
+        "lei 8078 1990|14|caput||": ("CDC, art. 14",),
+    }
+
+
+def test_sumula_do_carf_e_enunciado_do_crps(leitor: normas.LeitorDasPeticoes) -> None:
+    texto = (
+        "Súmula CARF 188. Viola o Enunciado 12, inciso II, do CRPS e os Enunciados 11 e 13 do CRPS."
+    )
+    assert citadas(leitor, texto) == {
+        "CARF:SUMULA:188": ("Súmula CARF 188",),
+        "CRPS:ENUNCIADO:12": ("Enunciado 12, inciso II, do CRPS",),
+        "CRPS:ENUNCIADO:11": ("Enunciados 11 e 13 do CRPS",),
+        "CRPS:ENUNCIADO:13": ("Enunciados 11 e 13 do CRPS",),
+    }
+
+
+def test_o_que_nao_se_identifica_fica_como_nao_identificado(
+    leitor: normas.LeitorDasPeticoes,
+) -> None:
+    lidas = leitor.do_texto(*["Veja o art. 168 da mesma lei, e a Súmula 262."] * 2)
+    assert [(c.norma.chave, c.literais) for c in lidas] == [
+        ("", ("art. 168",)),
+        ("", ("Súmula 262",)),
+    ]
+
+
+def test_texto_oficial_sem_a_pontuacao_do_comeco() -> None:
+    assert normas.texto_oficial(". A citação será feita") == "A citação será feita"
+    assert normas.texto_oficial(" - (...) o juízo; (...)") == "o juízo;"
+    assert normas.texto_oficial("") == ""
+
+
+# O item de `normas` ---------------------------------------------------------------------------
+
+
+def item(
+    leitor: normas.LeitorDasPeticoes, texto: str, tmp_path: Path, **conferida: Any
+) -> dict[str, Any]:
+    amb = Ambiente(tmp_path)
+    lotes = com_lotes(amb)
+    with (lotes.raiz / "normas_conferidas.csv").open("a", encoding="utf-8") as arquivo:
+        arquivo.write(
+            "CARF;Súmula 188;https://www.gov.br/carf/sumulas;25/12/2026;frete\n"
+            "CRPS;Enunciado 12;https://www.gov.br/previdencia/crps;25/12/2026;ruído\n"
+            "STJ;Súmula 530;https://www.stj.jus.br/530;25/12/2026;juros\n"
+            "Lei 11.101/2005;art. 6º;https://www.planalto.gov.br/l11101.htm;25/12/2026;x\n"
+        )
+    [citada] = leitor.do_texto(texto, texto)
+    linha = None
+    if conferida:
+        campos = {"link": "", "texto_oficial": "", "motivo": "", "peticoes": [], "onde": []}
+        situacao = conferida.pop("situacao")
+        linha = (
+            situacao,
+            lista.NormaConferida.model_validate(
+                {**campos, "norma": citada.norma.norma, "chave": citada.norma.chave, "data": DIA}
+                | conferida
+            ),
+        )
+    return normas.Montador(amb.servicos, leitor).item(citada, linha)
+
+
+def test_item_de_lei_confirmada(leitor: normas.LeitorDasPeticoes, tmp_path: Path) -> None:
+    texto = "art. 300, § 3º, do Código de Processo Civil – Lei 13.105/2015"
+    feito = item(
+        leitor,
+        texto,
+        tmp_path,
+        situacao="confirmada",
+        link="https://www.planalto.gov.br/l13105.htm",
+        texto_oficial=". A tutela (...) não será concedida.",
+    )
+    assert feito == {
+        "norm_type": "lei",
+        "norm_identifier": "13105/2015",
+        "document_title": "Código de Processo Civil (Lei 13.105/2015)",
+        "dispositivo": "art. 300, § 3º",
+        "citacao_literal": [texto],
+        "main_text": "A tutela (...) não será concedida.",
+        "texto_integral": False,
+        "source_url": "https://www.planalto.gov.br/l13105.htm",
+        "capturado_em": "2027-01-01",
+        "current_status": "vigente",
+        "conferencia": "confirmada",
+    }
+
+
+def test_item_revogado_e_item_nao_provado(leitor: normas.LeitorDasPeticoes, tmp_path: Path) -> None:
+    link = "https://www.planalto.gov.br/l11101.htm"
+    texto = "Lei 11.101/2005, art. 6º"
+    feito = item(leitor, texto, tmp_path / "a", situacao="revogada ou cancelada", link=link)
+    assert (feito["current_status"], feito["conferencia"]) == ("revogada", "revogada")
+    assert feito["document_title"] == "Lei 11.101/2005" and "main_text" not in feito
+    # Não provada: o link é o da lista dos lotes, e nunca o da página que não confirmou.
+    feito = item(
+        leitor, texto, tmp_path / "b", situacao="não provada", link="https://www.gov.br/outra"
+    )
+    assert (feito["source_url"], feito["conferencia"]) == (link, "nao_provada")
+    assert "current_status" not in feito and "texto_integral" not in feito
+
+
+def test_item_de_sumula_e_de_fora_dos_sites(
+    leitor: normas.LeitorDasPeticoes, tmp_path: Path
+) -> None:
+    feito = item(
+        leitor,
+        "Súmula 530 do STJ",
+        tmp_path / "a",
+        situacao="confirmada",
+        link="https://scon.stj.jus.br/530",
+        texto_oficial="Nos contratos",
+    )
+    assert feito["external_id"] == "STJ:SUMULA:530"
+    assert (feito["norm_type"], feito["norm_identifier"]) == ("sumula", "530")
+    assert feito["document_title"] == "Súmula 530 do STJ" and "dispositivo" not in feito
+    assert feito["texto_integral"] is True
+    feito = item(leitor, "Súmula CARF 188", tmp_path / "b", situacao="não provada")
+    assert feito == {
+        "norm_type": "sumula",
+        "norm_identifier": "188",
+        "document_title": "Súmula 188 do CARF",
+        "citacao_literal": ["Súmula CARF 188"],
+        "source_url": None,
+        "link_oficial": "https://www.gov.br/carf/sumulas",
+        "capturado_em": "2027-01-01",
+        "conferencia": "nao_provada",
+    }
+    feito = item(leitor, "Enunciado 12 do CRPS", tmp_path / "c", situacao="não provada")
+    assert (feito["norm_type"], feito["source_url"]) == ("outra", None)
+    assert feito["link_oficial"] == "https://www.gov.br/previdencia/crps"
+
+
+def test_item_nao_identificado(leitor: normas.LeitorDasPeticoes, tmp_path: Path) -> None:
+    assert item(leitor, "o art. 168 da mesma lei", tmp_path) == {
+        "norm_type": "outra",
+        "citacao_literal": ["art. 168"],
+        "conferencia": "nao_identificada",
+    }
+
+
+@pytest.mark.parametrize(
+    ("escrita", "tipo", "numero", "titulo"),
+    [
+        ("Lei Complementar 64/1990, art. 1º", "lei_complementar", "64/1990", None),
+        ("Decreto 6.514/2008, art. 1º", "decreto", "6514/2008", None),
+        (
+            "Código Penal – Decreto-Lei 2.848/40, art. 1º",
+            "decreto_lei",
+            "2848/1940",
+            "Código Penal (Decreto-Lei 2.848/1940)",
+        ),
+        (
+            "Emenda Constitucional 103/2019, art. 1º",
+            "emenda_constitucional",
+            "103/2019",
+            None,
+        ),
+        ("Resolução CNJ 213/2015, art. 1º", "resolucao", "213/2015", None),
+        ("Portaria PGFN 33/2018, art. 1º", "portaria", "33/2018", None),
+        (
+            "Instrução Normativa RFB 2.055/2021, art. 1º",
+            "instrucao_normativa",
+            "2055/2021",
+            None,
+        ),
+        ("Regimento Interno do CARF, art. 1º", "regimento", None, "Regimento Interno do CARF"),
+        (
+            "Constituição Federal de 1988, art. 1º",
+            "constituicao",
+            "1988",
+            "Constituição Federal de 1988",
+        ),
+    ],
+)
+def test_especie_numero_e_nome_da_lei(
+    leitor: normas.LeitorDasPeticoes,
+    tmp_path: Path,
+    escrita: str,
+    tipo: str,
+    numero: str | None,
+    titulo: str | None,
+) -> None:
+    feito = item(leitor, escrita, tmp_path, situacao="não provada")
+    assert (feito["norm_type"], feito.get("norm_identifier")) == (tipo, numero)
+    assert feito["document_title"] == (titulo or escrita.removesuffix(", art. 1º"))
+    assert feito["dispositivo"] == "art. 1º"
+
+
+# Os dados do brief (aceite 2) -----------------------------------------------------------------
+
+
+def test_as_tabelas_do_brief_tem_o_tamanho_certo_e_apontam_para_o_que_existe() -> None:
+    catalogo = {e.codigo for e in elementos.ler_catalogo_gravado(Arquivos(RAIZ)).elementos}
+    codigos = componentes.ler_codigos(DADOS)
+    assert sum(len(x) for x in codigos.values()) == 152
+    assert len(codigos) == 77
+    assert {c for x in codigos.values() for c in x.values()} == {"C08", "C11", "C12", "C13"}
+    assert {c for x in codigos.values() for c in x.values()} <= catalogo
+    a_mao = classificacao.ler_a_mao(DADOS)
+    areas = set(classificacao.ler_perguntas().areas)
+    assert len(a_mao.paragrafos) == len(a_mao.por_chave) == 41
+    assert {x.legal_category_2 for x in a_mao.paragrafos} <= areas
+    assert (a_mao.origem, a_mao.confianca) == ("claude_2027-01-01", 0.8)
+    ramos = exportar.ler_ramos(DADOS)
+    assert len(ramos) == 22 and set(ramos.values()) == {"privado", "publico"}
+    assert set(exportar.ler_fora(DADOS)) == {"L17_053", "L07_081"}
+
+
+def test_as_tabelas_sao_as_do_brief() -> None:
+    brief = (
+        RAIZ / "docs/briefs/brief_052_exportacao_para_o_pandora_96_2027-01-01_v4.md"
+    ).read_text("utf-8")
+    for peticao, partes in componentes.ler_codigos(DADOS).items():
+        for parte, codigo in partes.items():
+            [linha] = [x for x in brief.splitlines() if x.startswith(f"**{codigo} (")]
+            assert f" {peticao}:{parte} " in f"{linha} "
+    for x in classificacao.ler_a_mao(DADOS).paragrafos:
+        certa = f"| {x.chave} | {x.legal_category_2} | {x.legal_category_3} | {x.descriptor} |"
+        assert certa in brief
+
+
+def test_os_sites_sao_os_do_pandora_96() -> None:
+    lidos = json.loads((DADOS / "sites_do_pandora_96.json").read_text("utf-8"))
+    assert lidos["norma"] == ["gov.br", "leg.br", "jus.br", "mp.br"]
+    assert lidos["jurisprudencia"] == ["jus.br", "tcu.gov.br"]
+    sites = normas.ler_sites(DADOS)
+    assert normas.do_site("https://scon.stj.jus.br/x", sites.jurisprudencia)
+    assert not normas.do_site("https://www.falsojus.br/x", sites.jurisprudencia)
+    assert not normas.do_site("https://www.gov.br/carf", sites.jurisprudencia)
+
+
+def test_o_banco_de_teste_le_a_mesma_norma_nas_duas_pontas(tmp_path: Path) -> None:
+    """A conferência e a exportação usam a mesma leitura, por componente."""
+    amb = Ambiente(tmp_path)
+    com_lotes(amb).por(
+        "L01_01",
+        ("C11", "Sem norma."),
+        ("C12", "Vale a Súmula 479 do STJ.\n\nVale o art. 41 do CPP – Decreto-Lei 3.689/41."),
+    )
+    p = acervo.ler(amb.servicos).peticoes["L01_01"]
+    d = componentes.dividir(p, componentes.ler_grupos(amb.arquivos))
+    lidas = normas.LeitorDasPeticoes(amb.arquivos).da_peticao(p, d)
+    assert [[c.norma.chave for c in x] for x in lidas] == [
+        [],
+        [],
+        ["STJ:SUMULA:479", "decreto-lei 3689 1941|41|caput||"],
+    ]

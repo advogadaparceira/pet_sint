@@ -192,10 +192,13 @@ _A_CONFERIR = re.compile(r"\[conferir[^\]]*\]?")
 _SEM_NOME = re.compile(r"\b(?:CPM|CPPM|CBA|RISTF|RISTJ|RITST)\b")
 
 
-def _enunciados(texto: str) -> tuple[list[NormaCitada], list[tuple[int, int]]]:
+# Uma norma e onde ela está na linha.
+NaLinha = tuple[NormaCitada, int, int]
+
+
+def _enunciados(texto: str) -> list[NaLinha]:
     """As súmulas e os temas com tribunal, pelo código do claw_precedentes, e onde estão."""
-    normas: list[NormaCitada] = []
-    onde: list[tuple[int, int]] = []
+    normas: list[NaLinha] = []
     seguinte: re.Match[str] | None = None
     dono = ""
     for m in reversed(list(_ENUNCIADO.finditer(texto))):
@@ -214,12 +217,12 @@ def _enunciados(texto: str) -> tuple[list[NormaCitada], list[tuple[int, int]]]:
             codigo, nome = "SUMULA", "Súmula"
         if not dono:
             continue
-        onde.append(m.span())
         numeros = [n.replace(".", "") for n in re.findall(r"\d+(?:\.\d{3})*", m["numeros"])]
         normas[:0] = [
-            NormaCitada(f"{nome} {n} do {dono}", f"{dono}:{codigo}:{int(n)}") for n in numeros
+            (NormaCitada(f"{nome} {n} do {dono}", f"{dono}:{codigo}:{int(n)}"), *m.span())
+            for n in numeros
         ]
-    return normas, onde
+    return normas
 
 
 def _do_artigo(artigo: str, paragrafo: str, inciso: str | None, alinea: str | None) -> str:
@@ -269,39 +272,48 @@ class Leitor:
     def normas(self, texto: str) -> list[NormaCitada]:
         """Toda norma do texto já completo, na ordem, sem repetir. Também a que está entre
         aspas ou colchetes."""
-        achadas = [n for linha in texto.split("\n") for n in self._da_linha(linha)]
+        achadas = [n for linha in texto.split("\n") for n, _, _ in self.da_linha(linha)]
         return list(dict.fromkeys(achadas))
 
-    def _da_linha(self, linha: str) -> Iterator[NormaCitada]:
+    def da_linha(self, linha: str) -> Iterator[NaLinha]:
+        """As normas da linha e onde cada uma está. O artigo vem com a lei, se ela está escrita."""
         leis = self._completador._leis(linha)
         citacoes_lidas = dispositivos.ler(linha, leis)
         com_artigo = {c.lei.lei for c in citacoes_lidas if c.lei is not None}
         for c in citacoes_lidas:
             trecho = linha[c.inicio : c.fim]
             if c.lei is None:
-                yield NormaCitada(f"{trecho} (sem dizer de que lei é)")
-            elif not c.lei.completa:
-                yield NormaCitada(f"{trecho}, {c.lei.escrita} (sem o número da lei)")
+                yield NormaCitada(f"{trecho} (sem dizer de que lei é)"), c.inicio, c.fim
+                continue
+            inicio, fim = min(c.inicio, c.lei.inicio), max(c.fim, c.lei.fim)
+            if not c.lei.completa:
+                norma = NormaCitada(f"{trecho}, {c.lei.escrita} (sem o número da lei)")
+                yield norma, inicio, fim
             elif not c.partes:
-                yield NormaCitada(f"{c.lei.escrita}, {trecho} (o programa não soube ler)")
+                norma = NormaCitada(f"{c.lei.escrita}, {trecho} (o programa não soube ler)")
+                yield norma, inicio, fim
             else:
-                yield from (_dispositivo(c.lei.escrita, c.lei.lei, p) for p in c.partes)
-        for trecho in dispositivos.fora_do_artigo(linha, citacoes_lidas):
-            yield NormaCitada(f"{trecho} (o programa não soube ler)")
+                for p in c.partes:
+                    yield _dispositivo(c.lei.escrita, c.lei.lei, p), inicio, fim
+        for solto in dispositivos.fora_do_artigo(linha, citacoes_lidas):
+            yield NormaCitada(f"{solto.group()} (o programa não soube ler)"), *solto.span()
         for x in leis:
             if not x.completa:
-                yield NormaCitada(f"{linha[x.inicio : x.fim]} (sem o número da lei)")
+                norma = NormaCitada(f"{linha[x.inicio : x.fim]} (sem o número da lei)")
+                yield norma, x.inicio, x.fim
             elif x.lei not in com_artigo:
-                yield NormaCitada(x.escrita, x.lei, x.lei)
-        enunciados, onde = _enunciados(linha)
+                yield NormaCitada(x.escrita, x.lei, x.lei), x.inicio, x.fim
+        enunciados = _enunciados(linha)
         yield from enunciados
         for m in citacoes.fora_da_lista(linha, [], self._formas):
-            if m.especie == "outra" and not any(a <= m.posicao < b for a, b in onde):
-                yield NormaCitada(f"{m.trecho} (o programa não sabe conferir)")
-        for sigla in _SEM_NOME.findall(linha):
-            yield NormaCitada(f"{sigla} (sem o número da lei)")
-        for aviso in _A_CONFERIR.findall(linha):
-            yield NormaCitada(f"{aviso} (o próprio catálogo manda conferir)")
+            if m.especie == "outra" and not any(a <= m.posicao < b for _, a, b in enunciados):
+                norma = NormaCitada(f"{m.trecho} (o programa não sabe conferir)")
+                yield norma, m.posicao, m.posicao + len(m.trecho)
+        for sigla in _SEM_NOME.finditer(linha):
+            yield NormaCitada(f"{sigla.group()} (sem o número da lei)"), *sigla.span()
+        for aviso in _A_CONFERIR.finditer(linha):
+            norma = NormaCitada(f"{aviso.group()} (o próprio catálogo manda conferir)")
+            yield norma, *aviso.span()
 
 
 def _chave(lei: str, artigo: str, paragrafo: str, inciso: str | None, alinea: str | None) -> str:
@@ -499,16 +511,18 @@ def normas_da_lista(arquivos: Arquivos, pasta: Path = DADOS) -> dict[NormaCitada
 _NOME_DO_RELATORIO = re.compile(r"/(\d{4}-\d{2}-\d{2})/relatorio(?:_(\d+))?\.json$")
 
 
-def ultimo_relatorio(arquivos: Arquivos) -> tuple[str, RelatorioDasNormas] | None:
-    """O mais recente dos que conferiram a lista. O que só olhou a tabela ou os lotes não diz
-    nada dos campos daqui."""
+def ultimo_relatorio(
+    arquivos: Arquivos, escopo: str = DA_LISTA
+) -> tuple[str, RelatorioDasNormas] | None:
+    """O mais recente dos que conferiram a lista ou, no brief 052, as petições. O que só olhou a
+    tabela ou os lotes não diz nada dos campos daqui."""
     achados = []
     for caminho in arquivos.listar(NORMAS_OFICIAIS, "*/relatorio*.json"):
         if (m := _NOME_DO_RELATORIO.search(caminho)) is not None:
             achados.append((m[1], int(m[2] or 1), caminho))
     for _, _, caminho in sorted(achados, reverse=True):
         lido = arquivos.ler_json(caminho, RelatorioDasNormas)
-        if DA_LISTA in lido.escopo:
+        if escopo in lido.escopo:
             return caminho, lido
     return None
 

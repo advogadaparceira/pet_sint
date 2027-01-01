@@ -52,4 +52,5 @@ def test_cada_parte(texto: str, esperado: str | None) -> None:
 
 def test_o_paragrafo_fora_do_artigo_nao_se_perde() -> None:
     texto = "O § 3º do art. 14 e o inciso II do art. 6º"
-    assert dispositivos.fora_do_artigo(texto, dispositivos.ler(texto, [])) == ["§ 3º", "inciso II"]
+    soltos = dispositivos.fora_do_artigo(texto, dispositivos.ler(texto, []))
+    assert [m.group() for m in soltos] == ["§ 3º", "inciso II"]

@@ -18,6 +18,7 @@ from exportacao import __main__ as comando
 from exportacao import classificacao as cl
 from exportacao.componentes import ler_grupos
 from fabrica import acervo
+from fabrica.conferencia.regras import MARCA
 from testes.apoio_acervo import Lotes, com_lotes
 from testes.test_base import Ambiente
 from testes.test_modelo_local import SEM_FILA, Porteiro
@@ -176,6 +177,39 @@ def test_a_area_sai_como_na_lista_e_a_etiqueta_fica_pronta(bancada: Bancada) -> 
         },
         "confianca": {"area": 0.9, "assunto": 0.8},
     }
+
+
+def test_a_classificacao_a_mao_so_vale_sem_resposta_boa(bancada: Bancada) -> None:
+    """Brief 052, seção 2.2: pela chave do texto, com a origem."""
+    bancada.lotes.por("L01_01", ("C11", "Fatos."))
+    a_mao = cl.ClassificacaoAMao(
+        origem="teste",
+        confianca=0.8,
+        paragrafos=[
+            cl.ParagrafoAMao(
+                chave=hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16],
+                legal_category_2="penal",
+                legal_category_3="roubo",
+                descriptor="fatos",
+            )
+            for texto in (MARCA, "## Bloco 1\n\nFatos.")
+        ],
+    )
+
+    def feita() -> cl.DaPeticao:
+        p = acervo.ler(bancada.amb.servicos).peticoes["L01_01"]
+        grupos = ler_grupos(bancada.amb.arquivos)
+        respostas = cl.Respostas(bancada.amb.arquivos)
+        return cl.da_peticao(p, grupos, PERGUNTAS, respostas, a_mao)
+
+    assert len(bancada.da_peticao("L01_01").faltam) == 2  # sem a tabela
+    assert feita().faltam == []
+    for pronto in feita().prontos:
+        assert (pronto.origem, pronto.confianca.area) == ("teste", 0.8)
+        assert pronto.etiqueta.teorico.legal_category_2 == "penal"
+    assert bancada.rodar() == 0
+    assert [x.origem for x in feita().prontos] == [None, None]
+    assert "origem" not in feita().prontos[1].model_dump()
 
 
 @pytest.mark.parametrize(

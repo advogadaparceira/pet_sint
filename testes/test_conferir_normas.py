@@ -17,6 +17,7 @@ import conferir_normas as cn  # noqa: E402
 
 from exportacao import __main__ as exportacao  # noqa: E402
 from exportacao import lista  # noqa: E402
+from fabrica import acervo  # noqa: E402
 from fabrica.comum.arquivos import Arquivos  # noqa: E402
 
 HOJE = datetime.date(2026, 12, 25)
@@ -540,3 +541,93 @@ def test_o_endereco_novo_nao_confirma_sozinho(raiz: Path) -> None:
     assert situacao_da_lei(rede) == {cn.OUTRA_LEI: "não provada"}
     rede.paginas[LEI_DA_ACAO_POPULAR] = f"<p>LEI Nº 4.717, DE 1965.</p>{artigos}".encode()
     assert situacao_da_lei(rede) == {"": "confirmada"}
+
+
+# --peticoes e o trecho riscado no meio (brief 052) -------------------------------------
+
+
+def test_trecho_riscado_no_meio_vira_reticencias() -> None:
+    """Aceite 7: cada pedaço está, contínuo, na página inteira, com o riscado."""
+    pagina = cn.ler_pagina(
+        b"<p>Art. 1. O juiz <strike>podera</strike> decidira.</p>"
+        b"<p><strike>I - o antigo;</strike></p><p>I - o novo;</p><p>II - outro;</p>"
+        b"<p>Art. 2. Tudo inteiro.</p><p><strike>Art. 3. Velho.</strike></p>"
+        b"<p><strike>Art. 3. Mais velho.</strike> Art. 3. O novo <s> </s>texto.</p>"
+    )
+    certo = "O juiz (...) decidira. (...) I - o novo; II - outro;"
+    assert pagina.texto(cn.Citada("1", "caput")).lstrip(". ") == certo
+    assert pagina.texto(cn.Citada("1", "caput", "I")) == "o novo;"
+    assert pagina.texto(cn.Citada("2", "caput")).lstrip(". ") == "Tudo inteiro."
+    assert pagina.texto(cn.Citada("3", "caput")).lstrip(". ") == "O novo texto."
+    achatada = "".join(pagina.inteiro.split())
+    assert "".join(certo.split()) not in achatada.replace("(...)", "")
+    for pedaco in certo.split("(...)"):
+        assert "".join(pedaco.split()) in achatada
+
+
+def test_erro_de_digitacao_da_pagina_nao_apaga_a_norma() -> None:
+    """As formas que estão nas páginas do CPP e da CLT: a norma existe."""
+    pagina = cn.ler_pagina(
+        "<p>Art. 253. Outro.</p><p>Art. 254. O juiz dar-se-á por suspeito:</p>"
+        "<p>V - se for credor;</p><p>Vl&nbsp;-&nbsp;se for sócio.</p>"
+        "<p>Art. . 255 - Serão insalubres.</p><p>Art . 256 - A perícia.</p>"
+        "<p>§ 2º - Arguida em juízo.</p>".encode()
+    )
+    assert pagina.situacao(cn.Citada("254", "caput", "VI"))[0] == "confirmada"
+    assert pagina.texto(cn.Citada("254", "caput", "VI")) == "se for sócio."
+    assert pagina.situacao(cn.Citada("255", "caput"))[0] == "confirmada"
+    assert pagina.situacao(cn.Citada("256", "2"))[0] == "confirmada"
+    assert pagina.situacao(cn.Citada("254", "caput", "VII"))[0] == "não existe"
+
+
+def test_ordinal_escrito_com_a_letra_no_alto() -> None:
+    pagina = cn.ler_pagina(
+        "<p>Art. 9<sup>o</sup> Vale o § 1 <sup><u>o</u></sup> do art. 3o"
+        " e a <sup>a</sup>.</p>".encode()
+    )
+    assert pagina.texto(cn.Citada("9", "caput")) == "Vale o § 1 º do art. 3o e a a."
+
+
+def _com_o_banco(raiz: Path, rede: Rede) -> None:
+    """Uma petição dos lotes corrigida, e as páginas de lei inventadas."""
+    from testes.apoio_acervo import Lotes
+
+    lotes = _com_a_lista(raiz, rede)
+    [pagina] = [x for e, x in rede.paginas.items() if "l13105" in e]
+    da_lei = "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm"
+    rede.paginas[da_lei] = pagina  # as duas páginas da lei abrem
+    normas = (lotes / "normas_conferidas.csv").read_text("utf-8")
+    shutil.rmtree(lotes)
+    banco = Lotes(lotes)
+    (lotes / "normas_conferidas.csv").write_text(normas, "utf-8")
+    banco.por("L01_01", ("C12", "Vale o art. 319, III, do CPC – Lei 13.105/2015."))
+    banco.por("L01_02", ("C12", "O art. 9999 do CPC – Lei 13.105/2015 e a Súmula 479 do STJ."))
+    banco.por("L01_03", ("C12", "STJ, Súmula 479, e o art. 168 da mesma lei."))
+    servicos = exportacao.montar_servicos(raiz)
+    lido = acervo.ler(servicos)
+    p = lido.peticoes["L01_01"]
+    lido.trocar(p, p.trechos[0], "Vale o art. 320 do CPC – Lei 13.105/2015.", "c1", "texto_igual")
+
+
+def test_peticoes_confere_a_versao_atual_do_banco(
+    raiz: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    rede = Rede()
+    _com_o_banco(raiz, rede)
+    assert rodar(raiz, rede, "--peticoes", "--precedentes", str(_precedentes(raiz)))[0] == 1
+    dados = _dados(raiz)
+    assert dados.escopo == ["peticoes"]
+    achadas = {x.norma: (s, x) for s, linhas in dados.listas.items() for x in linhas}
+    situacao_, linha = achadas["Lei 13.105/2015, art. 320"]  # a corrigida, e não a original
+    assert (situacao_, linha.peticoes) == ("confirmada", ["L01_01"])
+    assert not any("art. 319" in x for x in achadas)
+    assert achadas["Lei 13.105/2015, art. 9.999"][0] == "não existe"
+    [sumula] = [x for _, x in achadas.values() if x.chave == "STJ:SUMULA:479"]
+    assert sumula.peticoes == ["L01_02", "L01_03"]
+    [solta] = [x for s, x in achadas.values() if s == "não provada" and not x.chave]
+    assert "art. 168" in solta.norma and solta.peticoes == ["L01_03"]
+    # A cópia do dia serve de novo.
+    pedidas = len(rede.pedidos)
+    assert rodar(raiz, rede, "--peticoes")[0] == 1
+    assert len(rede.pedidos) == pedidas == 2

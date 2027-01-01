@@ -3,12 +3,15 @@
     uv run python scripts/conferir_normas.py --tabela
     uv run python scripts/conferir_normas.py --lotes <pasta> [--precedentes <arquivo.jsonl>]
     uv run python scripts/conferir_normas.py --lista [--precedentes <arquivo.jsonl>]
+    uv run python scripts/conferir_normas.py --peticoes [--precedentes <arquivo.jsonl>]
 
 `--tabela`: cada dispositivo de `dados/normas/tabela_normas.json` existe na página oficial
 (campo `fonte`), e cada pedaço do texto conferido está nela. `--lotes`: o artigo, o
 parágrafo, o inciso e a alínea citados nas petições `conferida` existem na página oficial.
 `--lista` (brief 050): as normas dos campos da lista de componentes; o comando
 `python -m exportacao lista` só entrega o campo com todas as normas confirmadas aqui.
+`--peticoes` (brief 052): as normas de cada petição do banco, na versão atual; o comando
+`python -m exportacao exportar` só deixa sair a petição com todas as normas vistas aqui.
 `--precedentes`: cada súmula e tema está na exportação do claw_precedentes, em vigor.
 
 Não usa a API nem o modelo local, não muda petição e não faz parte da fábrica. Baixa uma
@@ -39,12 +42,16 @@ RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:  # rodado como arquivo, fora do pacote
     sys.path.insert(0, str(RAIZ))
 
-from exportacao import lista  # noqa: E402
+from exportacao import componentes, lista, normas  # noqa: E402
 from exportacao.modelos import DADOS  # noqa: E402
+from exportacao.normas import precedentes_do_texto  # noqa: E402
+from fabrica import acervo  # noqa: E402
+from fabrica.__main__ import montar_servicos  # noqa: E402
 from fabrica.comum import config  # noqa: E402
 from fabrica.comum.arquivos import Arquivos, ErroArquivo  # noqa: E402
 from fabrica.comum.formatos import Diploma, FormasDeNorma, Modelo, TabelaNormas  # noqa: E402
 from fabrica.conferencia import citacoes  # noqa: E402
+from fabrica.estado import Servicos  # noqa: E402
 
 PAUSA_SEGUNDOS = 3
 ESPERA_SEGUNDOS = 60
@@ -73,14 +80,6 @@ OUTRAS_FORMAS = {
     "Lei 8.245/1991": ["Lei do Inquilinato"],
     "Lei 11.340/2006": ["Lei Maria da Penha"],
 }
-TRIBUNAIS = {
-    "STJ": "Superior Tribunal de Justiça",
-    "STF": "Supremo Tribunal Federal",
-    "TST": "Tribunal Superior do Trabalho",
-    "TNU": "Turma Nacional de Uniformização",
-    "TSE": "Tribunal Superior Eleitoral",
-    "TCU": "Tribunal de Contas da União",
-}
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +89,10 @@ TRIBUNAIS = {
 _RISCADO = {"strike", "s", "del"}
 _BLOCO = {"p", "br", "div", "tr", "td", "li", "h1", "h2", "h3", "h4", "h5", "table", "blockquote"}
 _MUDO = {"script", "style", "head", "title"}
+# Entra no lugar do trecho riscado que a leitura pulou (brief 052); não existe nas páginas.
+_PULOU = "\ue000"
+# "2<sup>o</sup>" é como as páginas antigas escrevem "2º"; o pandora_96 lê assim (brief 052).
+_ORDINAIS = {"o": "º", "a": "ª"}
 _SEM_FIM = {"br", "img", "hr", "input", "meta", "link", "col", "area", "base", "wbr"}
 
 
@@ -100,6 +103,7 @@ class _Texto(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.limpo: list[str] = []
         self.inteiro: list[str] = []
+        self.marcado: list[str] = []  # o limpo, com `_PULOU` onde havia riscado
         self.abertas: list[tuple[str, bool]] = []  # etiqueta e se risca
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -131,12 +135,22 @@ class _Texto(HTMLParser):
     def handle_data(self, data: str) -> None:
         if any(tag in _MUDO for tag, _ in self.abertas):
             return
-        self._por(re.sub(r"\s+", " ", data), any(risca for _, risca in self.abertas))
+        texto = re.sub(r"\s+", " ", data)
+        ordinal = _ORDINAIS.get(texto.strip().lower())
+        if ordinal and any(tag == "sup" for tag, _ in self.abertas) and self._depois_de_numero():
+            texto = ordinal
+        self._por(texto, any(risca for _, risca in self.abertas))
+
+    def _depois_de_numero(self) -> bool:
+        return bool(self.inteiro) and self.inteiro[-1].rstrip()[-1:].isdigit()
 
     def _por(self, texto: str, riscado: bool) -> None:
         self.inteiro.append(texto)
         if not riscado:
             self.limpo.append(texto)
+            self.marcado.append(texto)
+        elif texto.strip():
+            self.marcado.append(_PULOU)
 
 
 def _decodificar(conteudo: bytes) -> str:
@@ -151,10 +165,24 @@ def _linhas(partes: Iterable[str]) -> str:
     return "\n".join(li for x in texto.split("\n") if (li := " ".join(x.split())))
 
 
+def _linhas_marcadas(partes: Iterable[str]) -> str:
+    """Como `_linhas`; a marca da ponta da linha vai para uma linha só dela, e o "Art." ou o "§"
+    continua no começo da sua."""
+    linhas = []
+    for linha in _linhas(partes).split("\n"):
+        miolo = linha.strip(f"{_PULOU} ")
+        antes, _, depois = linha.partition(miolo) if miolo else (linha, "", "")
+        linhas += [_PULOU] if _PULOU in antes else []
+        linhas += [miolo] if miolo else []
+        linhas += [_PULOU] if _PULOU in depois else []
+    return "\n".join(linhas)
+
+
 _ORDINAL = r"\s*(?:[ºª°]|o\b|O\b)?"
 # A letra do número vem colada no traço (brief 063): em "Art. 40 - O Juiz", o "O" é do texto.
+# A página da CLT tem "Art. . 189" e "Art . 195" (brief 052).
 _ARTIGO = re.compile(
-    rf"^Art(?:igo)?\.?\s*(\d+(?:\.\d{{3}})*){_ORDINAL}(?:\s*[-–]([A-Z]{{1,2}})(?![a-zA-Z]))?",
+    rf"^Art(?:igo)?(?:\s*\.)*\s*(\d+(?:\.\d{{3}})*){_ORDINAL}(?:\s*[-–]([A-Z]{{1,2}})(?![a-zA-Z]))?",
     re.M,
 )
 _PARAGRAFO = re.compile(
@@ -163,9 +191,10 @@ _PARAGRAFO = re.compile(
 )
 _ROMANO = r"[IVXLCDM]+(?:-[A-Z])?"
 # A página da Constituição tem inciso sem o traço ("IX todos os julgamentos"): só no começo da
-# linha e antes de letra minúscula.
+# linha e antes de letra minúscula. A do Código de Processo Penal tem "Vl" e "Il", com a letra "l"
+# no lugar do "I" (brief 052).
 _INCISO = re.compile(
-    rf"(?:^|(?<=[;:.,]\s))({_ROMANO})\s*[-–—]|^({_ROMANO}) (?=[a-zà-öø-ÿ])",
+    rf"(?:^|(?<=[;:.,]\s))([IVXLCDMl]+(?:-[A-Z])?)\s*[-–—]|^({_ROMANO}) (?=[a-zà-öø-ÿ])",
     re.M,
 )
 _ALINEA = re.compile(r"(?:^|(?<=[;:.,]\s))([a-z])\s?\)", re.M)
@@ -232,7 +261,10 @@ def _nos_artigos(artigos: Artigos, c: Citada) -> tuple[str, str]:
         dentro = partes.get(c.paragrafo)
         niveis = [dentro]
         if dentro is not None and c.inciso is not None:
-            incisos = {m[1] or m[2]: t for m, t in reversed(_dividir(_INCISO, dentro)[1])}
+            incisos = {
+                (m[1] or m[2]).replace("l", "I"): t
+                for m, t in reversed(_dividir(_INCISO, dentro)[1])
+            }
             dentro = incisos.get(c.inciso)
             niveis.append(dentro)
         if dentro is not None and c.alinea is not None:
@@ -268,12 +300,15 @@ class Pagina:
     limpo: str
     inteiro: str
     adct: bool = False
+    marcado: str = ""
     artigos: Artigos = field(init=False)
     com_riscado: Artigos = field(init=False)
+    com_marca: Artigos = field(init=False)
 
     def __post_init__(self) -> None:
         self.artigos = _artigos(self._parte(self.limpo))
         self.com_riscado = _artigos(self._parte(self.inteiro))
+        self.com_marca = _artigos(self._parte(self.marcado))
 
     def _parte(self, texto: str) -> str:
         """A página da Constituição traz o ADCT, que repete os números dos artigos. O título
@@ -297,13 +332,31 @@ class Pagina:
         return achada, ""
 
     def texto(self, c: Citada) -> str:
-        """O texto oficial do que foi citado, sem o número."""
-        return _nos_artigos(self.artigos, c)[1]
+        """O texto oficial do que foi citado, sem o número, e com "(...)" onde a leitura pulou
+        um trecho riscado: fora daí, ele está contínuo na página."""
+        return self._com_reticencias(
+            _nos_artigos(self.artigos, c)[1], _nos_artigos(self.com_marca, c)[1]
+        )
+
+    @staticmethod
+    def _com_reticencias(limpo: str, marcado: str) -> str:
+        """A marca nunca muda o que foi lido: se as duas leituras não dão o mesmo texto, vale a
+        sem ela."""
+        if "".join(marcado.replace(_PULOU, "").split()) != "".join(limpo.split()):
+            return limpo
+        texto = marcado.strip(f"{_PULOU} ")
+        return re.sub(rf"\s*{_PULOU}(?:\s|{_PULOU})*", " (...) ", texto)
 
     @property
     def cabecalho(self) -> str:
         """O que vem antes do primeiro artigo, numa linha: a espécie, o número e a data."""
         return " ".join(_dividir(_ARTIGO, self.limpo)[0].split())
+
+    @property
+    def texto_do_cabecalho(self) -> str:
+        """O cabeçalho, com "(...)" onde a leitura pulou um trecho riscado."""
+        marcado = " ".join(_dividir(_ARTIGO, self.marcado)[0].split())
+        return self._com_reticencias(self.cabecalho, marcado)
 
     def tem_o_texto(self, pedaco: str) -> bool:
         return _comparavel(pedaco) in _comparavel(self.limpo)
@@ -314,7 +367,9 @@ def ler_pagina(conteudo: bytes, adct: bool = False) -> Pagina:
     if not conteudo.startswith(b"%PDF"):
         leitor.feed(_decodificar(conteudo))
         leitor.close()
-    return Pagina(_linhas(leitor.limpo), _linhas(leitor.inteiro), adct)
+    return Pagina(
+        _linhas(leitor.limpo), _linhas(leitor.inteiro), adct, _linhas_marcadas(leitor.marcado)
+    )
 
 
 def _da_internet(endereco: str) -> bytes:
@@ -556,40 +611,6 @@ def _na_fonte(diploma: str, c: Citada, fontes: Sequence[str], paginas: Paginas) 
     return Linha(f"{diploma}, {c}", NAO_PROVADA, "sem página na lista dos lotes")
 
 
-_TRIBUNAL = "|".join([*TRIBUNAIS, *TRIBUNAIS.values()])
-_PRECEDENTE = re.compile(
-    r"\b(?P<especie>(?i:s[úu]mulas?(?:\s+vinculantes?)?)|SV"
-    r"|(?i:temas?(?:\s+repetitivos?|\s+de\s+repercuss[ãa]o\s+geral)?))"
-    rf"(?:\s+(?:d[oa]\s+)?(?P<antes>{_TRIBUNAL}))?\s+(?:n(?:[.º°]|\.\s?º)s?\s*)?"
-    r"(?P<numeros>\d+(?:\.\d{3})*(?:(?:\s*,\s*|\s+e\s+)\d+(?:\.\d{3})*)*)(?!\d)"
-)
-_DEPOIS = re.compile(rf"[^.;\n]{{0,60}}?\b(?P<tribunal>{_TRIBUNAL})\b")
-_SIGLA = {nome: sigla for sigla, nome in TRIBUNAIS.items()}
-
-
-def precedentes_do_texto(texto: str) -> list[tuple[str, str]]:
-    """(como mostrar, identificador do claw_precedentes); sem o tribunal, sem identificador."""
-    lidos: list[tuple[str, str]] = []
-    for m in _PRECEDENTE.finditer(texto):
-        especie = m["especie"].lower()
-        proximo = _PRECEDENTE.search(texto, m.end())
-        depois = _DEPOIS.match(texto, m.end(), proximo.start() if proximo else len(texto))
-        dito = m["antes"] or (depois["tribunal"] if depois else "")
-        tribunal = _SIGLA.get(dito, dito)
-        if "vinculante" in especie or especie == "sv":
-            tribunal, codigo, nome = "STF", "SUMULA_VINCULANTE", "Súmula Vinculante"
-        elif "tema" in especie:
-            tribunal = "STF" if "geral" in especie else tribunal
-            codigo, nome = ("TEMA_RG" if tribunal == "STF" else "TEMA_REPETITIVO"), "Tema"
-        else:
-            codigo, nome = "SUMULA", "Súmula"
-        for numero in re.findall(r"\d+(?:\.\d{3})*", m["numeros"]):
-            limpo = str(int(numero.replace(".", "")))
-            mostrar = f"{nome} {limpo}" + (f" do {tribunal}" if tribunal else "")
-            lidos.append((mostrar, f"{tribunal}:{codigo}:{limpo}" if tribunal else ""))
-    return lidos
-
-
 @dataclass(frozen=True)
 class Enunciado:
     situacao: str | None  # a convertida pelo claw_precedentes
@@ -772,7 +793,7 @@ def _da_lista(n: lista.NormaCitada, enderecos: Sequence[str], paginas: Paginas) 
             linha.situacao, linha.motivo = pagina.situacao(c)
             linha.texto = pagina.texto(c)
         elif pagina.artigos:  # a lei inteira
-            linha.situacao, linha.texto = CONFIRMADA, pagina.cabecalho
+            linha.situacao, linha.texto = CONFIRMADA, pagina.texto_do_cabecalho
         else:
             linha.motivo = "a página não pôde ser dividida em artigos"
         achadas.append(linha)
@@ -785,6 +806,37 @@ def _da_lista(n: lista.NormaCitada, enderecos: Sequence[str], paginas: Paginas) 
     return Linha(n.norma, NAO_PROVADA, SEM_ENDERECO)
 
 
+def _enderecos(
+    arquivos: Arquivos,
+    leitor: lista.Leitor,
+    tabela: TabelaNormas,
+    avisar: Callable[[str], None],
+) -> dict[str, list[str]]:
+    acervo = Path(config.carregar(arquivos).geral.acervo.pasta_dos_lotes).expanduser()
+    dos_lotes = acervo / "normas_conferidas.csv"
+    if not dos_lotes.is_file():
+        avisar(f"não achei {dos_lotes}: ficam sem página as leis que só os lotes trazem")
+    avulsos = EnderecosOficiais.model_validate_json(ENDERECOS.read_text("utf-8")).enderecos
+    linhas_dos_lotes = _csv(dos_lotes) if dos_lotes.is_file() else []
+    return paginas_das_leis(leitor, tabela, linhas_dos_lotes, avulsos)
+
+
+def _conferir(
+    n: lista.NormaCitada,
+    enderecos: Mapping[str, Sequence[str]],
+    paginas: Paginas,
+    exportacao: Mapping[str, Enunciado] | None,
+) -> Linha:
+    if not n.chave:
+        linha = Linha(n.norma, NAO_PROVADA, "o programa não sabe que norma é")
+    elif n.lei:
+        linha = _da_lista(n, enderecos.get(n.lei, []), paginas)
+    else:
+        linha = conferir_precedente(n.norma, n.chave, exportacao)
+    linha.chave = n.chave
+    return linha
+
+
 def conferir_lista(
     arquivos: Arquivos,
     tabela: TabelaNormas,
@@ -792,25 +844,51 @@ def conferir_lista(
     exportacao: Mapping[str, Enunciado] | None,
     avisar: Callable[[str], None],
 ) -> list[Linha]:
-    leitor = lista.Leitor(arquivos)
-    acervo = Path(config.carregar(arquivos).geral.acervo.pasta_dos_lotes).expanduser()
-    dos_lotes = acervo / "normas_conferidas.csv"
-    if not dos_lotes.is_file():
-        avisar(f"não achei {dos_lotes}: ficam sem página as leis que só os lotes trazem")
-    avulsos = EnderecosOficiais.model_validate_json(ENDERECOS.read_text("utf-8")).enderecos
-    linhas_dos_lotes = _csv(dos_lotes) if dos_lotes.is_file() else []
-    enderecos = paginas_das_leis(leitor, tabela, linhas_dos_lotes, avulsos)
+    enderecos = _enderecos(arquivos, lista.Leitor(arquivos), tabela, avisar)
     linhas = []
     for n, onde in lista.normas_da_lista(arquivos).items():
-        if not n.chave:
-            linha = Linha(n.norma, NAO_PROVADA, "o programa não sabe que norma é")
-        elif n.lei:
-            linha = _da_lista(n, enderecos.get(n.lei, []), paginas)
-        else:
-            linha = conferir_precedente(n.norma, n.chave, exportacao)
-        linha.chave, linha.onde = n.chave, onde
+        linha = _conferir(n, enderecos, paginas, exportacao)
+        linha.onde = onde
         linhas.append(linha)
     return linhas
+
+
+# ---------------------------------------------------------------------------
+# --peticoes
+# ---------------------------------------------------------------------------
+
+
+def conferir_peticoes(
+    servicos: Servicos,
+    tabela: TabelaNormas,
+    paginas: Paginas,
+    exportacao: Mapping[str, Enunciado] | None,
+    avisar: Callable[[str], None],
+) -> tuple[list[Linha], int, int]:
+    """Brief 052: as normas da versão atual de cada petição do banco. As linhas, quantas petições
+    foram lidas e quantas ficaram de fora."""
+    arquivos = servicos.arquivos
+    leitor = normas.LeitorDasPeticoes(arquivos)
+    enderecos = _enderecos(arquivos, leitor.leitor, tabela, avisar)
+    grupos = componentes.ler_grupos(arquivos)
+    banco = acervo.ler(servicos)
+    for aviso in [*banco.avisos, *(f"{id_} ficou de fora: {m}" for id_, m in banco.fora)]:
+        avisar(aviso)
+    # Primeiro lê todas as petições; depois confere cada norma uma vez só, lei por lei.
+    citadas: dict[str, lista.NormaCitada] = {}
+    quem: dict[str, set[str]] = defaultdict(set)
+    for p in banco.peticoes.values():
+        for do_componente in leitor.da_peticao(p, componentes.dividir(p, grupos)):
+            for c in do_componente:
+                qual = c.norma.chave or f"?{c.norma.norma}"
+                citadas.setdefault(qual, c.norma)
+                quem[qual].add(p.id)
+    linhas = []
+    for qual in sorted(citadas):
+        linha = _conferir(citadas[qual], enderecos, paginas, exportacao)
+        linha.peticoes = quem[qual]
+        linhas.append(linha)
+    return linhas, len(banco.peticoes), len(banco.fora)
 
 
 # ---------------------------------------------------------------------------
@@ -829,16 +907,18 @@ def executar(
     leitor.add_argument("--tabela", action="store_true")
     leitor.add_argument("--lotes", type=Path)
     leitor.add_argument("--lista", action="store_true")
+    leitor.add_argument("--peticoes", action="store_true")
     leitor.add_argument("--precedentes", type=Path)
     try:
         opcoes = leitor.parse_args(argumentos)
     except SystemExit as saida:
         return int(saida.code or 0)
-    if not opcoes.tabela and not opcoes.lista and opcoes.lotes is None:
+    com_precedentes = opcoes.lista or opcoes.peticoes or opcoes.lotes is not None
+    if not opcoes.tabela and not com_precedentes:
         leitor.print_usage(sys.stderr)
         return 2
-    if opcoes.precedentes is not None and opcoes.lotes is None and not opcoes.lista:
-        print("--precedentes só vale junto com --lotes ou --lista", file=sys.stderr)
+    if opcoes.precedentes is not None and not com_precedentes:
+        print("--precedentes só vale junto com --lotes, --lista ou --peticoes", file=sys.stderr)
         return 2
     lidos = [
         *(
@@ -872,13 +952,25 @@ def executar(
             return 2
         linhas += da_lista
         oque.append(f"Normas da lista de componentes: {len(da_lista)}.")
+    if opcoes.peticoes:
+        try:
+            das_peticoes, lidas, nao_lidas = conferir_peticoes(
+                montar_servicos(raiz), tabela, paginas, exportacao, print
+            )
+        except (acervo.ErroAcervo, ErroArquivo, config.ErroConfiguracao) as erro:
+            print(f"as petições não puderam ser lidas: {erro}", file=sys.stderr)
+            return 2
+        linhas += das_peticoes
+        oque.append(f"Petições do banco lidas: {lidas}. Normas delas: {len(das_peticoes)}.")
     if opcoes.lotes is not None:
-        dos_lotes, lidas, nao_lidas = conferir_lotes(
+        dos_lotes, lidas, sem_arquivo = conferir_lotes(
             opcoes.lotes, tabela, formas, paginas, exportacao
         )
+        nao_lidas += sem_arquivo
         linhas += dos_lotes
         oque.append(f"Petições dos lotes lidas: {lidas}.")
-    escopo = [n for n in ("tabela", lista.DA_LISTA, "lotes") if getattr(opcoes, n)]
+    escopos = ("tabela", lista.DA_LISTA, normas.DAS_PETICOES, "lotes")
+    escopo = [n for n in escopos if getattr(opcoes, n)]
     texto = relatorio(linhas, dia, " ".join(oque), nao_lidas)
     caminho = gravar(pasta, texto, em_dados(linhas, dia, escopo))
     contagem = Counter(x.situacao for x in linhas)

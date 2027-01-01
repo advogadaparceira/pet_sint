@@ -11,18 +11,21 @@ import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from exportacao.lista import GRUPOS
+from exportacao.modelos import DADOS
 from fabrica import elementos, revisao_fabrica
 from fabrica.acervo import BASE, RODADAS, Peticao, Trecho
 from fabrica.comum.arquivos import Arquivos
-from fabrica.comum.formatos import GruposDeLeitura
+from fabrica.comum.formatos import CodigoElemento, GruposDeLeitura, Modelo
 from fabrica.conferencia.regras import MARCA
 
 GRUPO_DA_MARCA = "marca"
 NOME_DA_MARCA = "Marca de documento sintético"
 FUNCAO_DA_MARCA = "Avisar que o documento é fictício"
 FORMAL, PROPRIO = "formal", "proprio"
+CODIGOS = "codigos_dos_trechos.json"
 _TITULO = re.compile(r"#{2,} ")
 _SUBTITULO = "### "
 
@@ -55,6 +58,29 @@ class _Pedaco:
 
     linhas: tuple[int, ...]
     trecho: Trecho | None
+
+
+class CodigoDoTrecho(Modelo):
+    peticao: str
+    parte: int  # `Trecho.parte`
+    codigo: CodigoElemento
+
+
+class CodigosDosTrechos(Modelo):
+    """Brief 052, seção 2.1: valem só na exportação, e só enquanto o trecho estiver sem código."""
+
+    origem: str
+    data: str
+    trechos: list[CodigoDoTrecho]
+
+
+def ler_codigos(pasta: Path = DADOS) -> dict[str, dict[int, str]]:
+    """Petição → número do trecho → código."""
+    lidos = CodigosDosTrechos.model_validate_json((pasta / CODIGOS).read_text("utf-8"))
+    codigos: dict[str, dict[int, str]] = {}
+    for x in lidos.trechos:
+        codigos.setdefault(x.peticao, {})[x.parte] = x.codigo
+    return codigos
 
 
 def ler_grupos(arquivos: Arquivos) -> dict[str, str]:
@@ -145,8 +171,11 @@ def _limpa(linha: str) -> str:
     return unicodedata.normalize("NFC", linha.removesuffix("\r").replace("\r", "\n"))
 
 
-def dividir(p: Peticao, grupos: Mapping[str, str]) -> Dividida:
-    """O texto da petição e os componentes dela, na ordem."""
+def dividir(
+    p: Peticao, grupos: Mapping[str, str], codigos: Mapping[int, str] | None = None
+) -> Dividida:
+    """O texto da petição e os componentes dela, na ordem. `codigos`: os dos trechos que o banco
+    tem sem código, pelo número do trecho."""
     linhas = p.texto.split("\n")
     donos = _dono_de_cada_comeco(p)
     marcadas = set() if p.origem == RODADAS else set(donos)
@@ -169,15 +198,21 @@ def dividir(p: Peticao, grupos: Mapping[str, str]) -> Dividida:
         de, ultima = onde[pedaco.linhas[0]], pedaco.linhas[-1]
         dele = bruto[de : onde[ultima] + len(limpas[ultima])]
         inicio = de + len(dele) - len(dele.lstrip()) - sobra
-        componentes.append(_componente(inicio, inicio + len(dele.strip()), pedaco.trecho, grupos))
+        fim = inicio + len(dele.strip())
+        componentes.append(_componente(inicio, fim, pedaco.trecho, grupos, codigos or {}))
     return Dividida(texto, componentes)
 
 
 def _componente(
-    inicio: int, fim: int, trecho: Trecho | None, grupos: Mapping[str, str]
+    inicio: int,
+    fim: int,
+    trecho: Trecho | None,
+    grupos: Mapping[str, str],
+    codigos: Mapping[int, str],
 ) -> Componente:
     if trecho is None:
         return Componente(inicio, fim, GRUPO_DA_MARCA, None, None, NOME_DA_MARCA, FUNCAO_DA_MARCA)
-    codigo = None if trecho.codigo == elementos.SEM_CODIGO else trecho.codigo
-    grupo = grupos.get(trecho.codigo, PROPRIO)
+    sem_codigo = trecho.codigo == elementos.SEM_CODIGO
+    codigo = codigos.get(trecho.parte) if sem_codigo else trecho.codigo
+    grupo = grupos.get(codigo or "", PROPRIO)
     return Componente(inicio, fim, grupo, codigo, trecho.variante)

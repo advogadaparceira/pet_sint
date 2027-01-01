@@ -118,6 +118,20 @@ def test_trecho_sem_codigo(amb: Ambiente) -> None:
     assert len(paragrafos.dos_componentes(d.texto, d.componentes)) == 4
 
 
+def test_o_codigo_da_tabela_so_vale_no_trecho_sem_codigo(amb: Ambiente) -> None:
+    """Brief 052, seção 2.1: pelo número do trecho, e o código do banco vence."""
+    lotes = com_lotes(amb)
+    lotes.por("L01_01", ("C01", "AO JUÍZO"), ("sem_codigo", "Um."), ("sem_codigo", "Dois."))
+    p = acervo.ler(amb.servicos).peticoes["L01_01"]
+    primeiro, segundo, _ = (x.parte for x in p.trechos)
+    d = componentes.dividir(
+        p, componentes.ler_grupos(amb.arquivos), {primeiro: "C12", segundo: "C01"}
+    )
+    assert [(c.codigo, c.grupo) for c in d.componentes[1:]] == [
+        *(("C01", "formal"), ("C01", "formal"), (None, "proprio")),
+    ]
+
+
 def test_o_codigo_e_o_do_acervo_e_nao_o_do_marcador(amb: Ambiente) -> None:
     """Aceite 4: o acervo já traz o elemento que o responsável atribuiu."""
     amb.rodar(["B01"])

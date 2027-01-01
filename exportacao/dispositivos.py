@@ -205,10 +205,10 @@ def ler(linha: str, leis: Sequence[citacao_completa._Lei]) -> list[Citacao]:
     return lidas
 
 
-def fora_do_artigo(linha: str, lidas: Sequence[Citacao]) -> list[str]:
+def fora_do_artigo(linha: str, lidas: Sequence[Citacao]) -> list[re.Match[str]]:
     """Os parágrafos escritos fora de uma citação lida ("o § 3º do art. 14")."""
     return [
-        m.group()
+        m
         for m in re.finditer(
             rf"§§?\s*\d+[º°]?|\bincisos?\s+{_ROMANO}|\balíneas?\s+[\"“]?[a-z]\b", linha
         )

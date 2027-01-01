@@ -1,6 +1,8 @@
 """`python -m exportacao lista [--nova-versao]` (brief 050) e
 `python -m exportacao classificar [--de …] [--amostra N] [--so-contar] [--refazer-falhas]` (brief
-051). Nenhum usa a API nem a internet; `classificar` usa o modelo local, com a vez do porteiro.
+051) e `python -m exportacao exportar [--de …] [--peticoes …] [--lote-de-teste] [--so-conferir]`
+(brief 052). Nenhum usa a API nem a internet; só `classificar` usa o modelo local, com a vez do
+porteiro.
 """
 
 from __future__ import annotations
@@ -10,7 +12,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from exportacao import classificacao, lista
+from exportacao import classificacao, exportar, lista
 from exportacao.classificacao import DoBanco, Levantamento, Maquina, Parada, Perguntas, Respostas
 from exportacao.componentes import ErroDosComponentes, ler_grupos
 from exportacao.modelos import DADOS
@@ -223,6 +225,10 @@ def _quantos(texto: str) -> int:
     return int(texto)
 
 
+def _ids(texto: str) -> list[str]:
+    return [x.strip() for x in texto.split(",") if x.strip()]
+
+
 def _ler(argumentos: Sequence[str]) -> argparse.Namespace:
     leitor = argparse.ArgumentParser(
         prog="python -m exportacao", description="O que sai do pet_sint para outro programa."
@@ -242,7 +248,41 @@ def _ler(argumentos: Sequence[str]) -> argparse.Namespace:
     classificar.add_argument(
         "--refazer-falhas", action="store_true", help="pergunta de novo só pelos que falharam"
     )
+    das_peticoes = comandos.add_parser(
+        "exportar", help="as petições da base e dos lotes, para o pandora_96"
+    )
+    das_peticoes.add_argument("--de", choices=[acervo.BASE, acervo.LOTES, TODAS], default=TODAS)
+    das_peticoes.add_argument(
+        "--peticoes", type=_ids, default=[], metavar="ID,ID", help="só estas, como L06_081,b01_B02"
+    )
+    das_peticoes.add_argument(
+        "--lote-de-teste", action="store_true", help="deixa sair a que espera leitura"
+    )
+    das_peticoes.add_argument(
+        "--so-conferir", action="store_true", help="só diz o que sairia; não exporta"
+    )
     return leitor.parse_args(argumentos)
+
+
+def _exportar(
+    opcoes: argparse.Namespace,
+    servicos: Servicos,
+    mostrar: Callable[[str], None],
+    pasta_dos_dados: Path,
+) -> int:
+    try:
+        return exportar.executar(
+            servicos,
+            opcoes.de,
+            opcoes.peticoes,
+            opcoes.lote_de_teste,
+            opcoes.so_conferir,
+            mostrar,
+            pasta_dos_dados,
+        )
+    except (ErroArquivo, ErroDosComponentes, acervo.ErroAcervo) as erro:
+        mostrar(f"Não deu para exportar: {erro}")
+        return 1
 
 
 def executar(
@@ -257,6 +297,10 @@ def executar(
     opcoes = _ler(argumentos)
     if opcoes.comando == "lista":
         return _lista(opcoes, arquivos, mostrar, pasta_dos_dados)
+    if opcoes.comando == "exportar":
+        return _exportar(
+            opcoes, servicos or montar_servicos(arquivos.raiz), mostrar, pasta_dos_dados
+        )
     try:
         pronto = Classificar(
             opcoes,

@@ -1,0 +1,7 @@
+{
+  "origem": "pandora_96, packs/sample/config/fontes_oficiais.yaml, sites de norma e de jurisprudencia",
+  "commit": "f2d7a0f04d473369970e1a30262149cdb5b6be4a",
+  "data": "2027-01-01",
+  "norma": ["gov.br", "leg.br", "jus.br", "mp.br"],
+  "jurisprudencia": ["jus.br", "tcu.gov.br"]
+}

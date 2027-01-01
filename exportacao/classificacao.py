@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import functools
 import hashlib
 import http.client
 import json
@@ -42,6 +43,7 @@ PASTA = Path(__file__).resolve().parent
 CONFIG = PASTA / "config.toml"
 INSTRUCOES = PASTA / "instrucoes"
 AREAS = "areas_do_pandora_96.json"
+A_MAO = "classificacao_a_mao.json"
 CLASSIFICACAO = f"{EXPORTACOES}/classificacao"
 RESPOSTAS = f"{CLASSIFICACAO}/paragrafos.jsonl"
 FALTA_PERGUNTAR = "ainda não foi classificado"
@@ -150,6 +152,43 @@ class ParagrafoPronto(Modelo):
     fim: int
     etiqueta: Etiqueta
     confianca: Confianca
+    # Brief 052: só na que não veio do modelo local.
+    origem: str | None = Field(default=None, exclude_if=lambda x: x is None)
+
+
+class ParagrafoAMao(Modelo):
+    chave: str  # os 16 primeiros caracteres do SHA-256 do texto do parágrafo
+    legal_category_2: str
+    legal_category_3: str
+    descriptor: str
+
+
+class ClassificacaoAMao(Modelo):
+    """Brief 052, seção 2.2: os parágrafos que o modelo local não conseguiu."""
+
+    origem: str
+    confianca: float
+    paragrafos: list[ParagrafoAMao]
+
+    @functools.cached_property
+    def por_chave(self) -> dict[str, ParagrafoAMao]:
+        return {x.chave: x for x in self.paragrafos}
+
+    def do_texto(self, texto: str) -> tuple[Teorico, Factual, Confianca] | None:
+        achado = self.por_chave.get(hashlib.sha256(texto.encode("utf-8")).hexdigest()[:16])
+        if achado is None:
+            return None
+        return (
+            Teorico(
+                legal_category_2=achado.legal_category_2, legal_category_3=achado.legal_category_3
+            ),
+            Factual(descriptor=achado.descriptor),
+            Confianca(area=self.confianca, assunto=self.confianca),
+        )
+
+
+def ler_a_mao(pasta: Path = DADOS) -> ClassificacaoAMao:
+    return ClassificacaoAMao.model_validate_json((pasta / A_MAO).read_text("utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -531,29 +570,42 @@ def tipo_do_paragrafo(tipo: str) -> str:
 
 
 def da_peticao(
-    p: Peticao, grupos: Mapping[str, str], perguntas: Perguntas, respostas: Respostas
+    p: Peticao,
+    grupos: Mapping[str, str],
+    perguntas: Perguntas,
+    respostas: Respostas,
+    a_mao: ClassificacaoAMao | None = None,
 ) -> DaPeticao:
-    """Cada parágrafo da petição, com a etiqueta e as confianças, para o arquivo do pandora_96."""
+    """Cada parágrafo da petição, com a etiqueta e as confianças, para o arquivo do pandora_96.
+    `a_mao` só vale onde o modelo local não deu resposta boa."""
     dividida = componentes.dividir(p, grupos)
     tipo = Estrutural(document_subtype=tipo_do_paragrafo(p.tipo))
     prontos: list[ParagrafoPronto] = []
     faltam: list[Falta] = []
     for x in paragrafos.dos_componentes(dividida.texto, dividida.componentes):
-        linha = respostas.da(perguntas.chave(dividida.texto[x.inicio : x.fim]))
-        if linha is None or linha.area is None or linha.assunto is None:
+        texto = dividida.texto[x.inicio : x.fim]
+        linha = respostas.da(perguntas.chave(texto))
+        origem = None
+        if linha is not None and linha.area is not None and linha.assunto is not None:
+            teorico = Teorico(
+                legal_category_2=linha.area.legal_category_2,
+                legal_category_3=linha.area.legal_category_3,
+            )
+            factual = Factual(descriptor=linha.assunto.descriptor)
+            confianca = Confianca(area=linha.area.confidence, assunto=linha.assunto.confidence)
+        elif a_mao is not None and (achada := a_mao.do_texto(texto)) is not None:
+            teorico, factual, confianca = achada
+            origem = a_mao.origem
+        else:
             faltam.append(Falta(x.inicio, x.fim, linha.motivo if linha else FALTA_PERGUNTAR))
             continue
-        teorico = Teorico(
-            legal_category_2=linha.area.legal_category_2,
-            legal_category_3=linha.area.legal_category_3,
-        )
-        factual = Factual(descriptor=linha.assunto.descriptor)
         prontos.append(
             ParagrafoPronto(
                 inicio=x.inicio,
                 fim=x.fim,
                 etiqueta=Etiqueta(estrutural=tipo, teorico=teorico, factual=factual),
-                confianca=Confianca(area=linha.area.confidence, assunto=linha.assunto.confidence),
+                confianca=confianca,
+                origem=origem,
             )
         )
     return DaPeticao([] if faltam else prontos, faltam)
