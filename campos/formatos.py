@@ -34,10 +34,23 @@ class Modelo(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class DoModelo(Modelo):
+    """O tamanho do pedido, o teto e a saída provável de um modelo (brief 064)."""
+
+    esforco: Esforco
+    peticoes_por_pedido: int
+    teto_fixo: int
+    teto_por_peticao: int
+    teto_por_candidato: int
+    teto_de_saida_maximo: int
+    saida_provavel_fixa: int
+    saida_provavel_por_peticao: int
+    saida_provavel_por_candidato: int
+
+
 class Config(Modelo):
     limite_total_dolares: float
     fracao_do_preco_em_lote: float
-    peticoes_por_pedido: int
     nomes_por_pedido: int
     amostra_da_base: int
     amostra_dos_lotes: int
@@ -46,19 +59,12 @@ class Config(Modelo):
     pedidos_por_onda: int
     ondas_abertas: int
     consulta_segundos: int
-    teto_de_saida_maximo: int
-    teto_fixo: int
-    teto_por_peticao: int
-    teto_por_candidato: int
     teto_por_nome: int
     caracteres_por_token_provavel: float
     caracteres_por_token_minimo: float
-    saida_provavel_fixa: int
-    saida_provavel_por_peticao: int
-    saida_provavel_por_candidato: int
     saida_provavel_por_nome: int
     unidades: list[str]
-    esforco: dict[NomeDoModelo, Esforco]
+    modelos: dict[NomeDoModelo, DoModelo]
 
 
 def ler_config(caminho: Path = ARQUIVO_CONFIG) -> Config:

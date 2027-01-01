@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from itertools import zip_longest
 
 from campos.api import dolares
-from campos.formatos import Gasto, Mapa, NomeDoModelo
+from campos.formatos import MODELOS, Gasto, Mapa, NomeDoModelo
 from campos.mapa import Peticao, texto_com_campos
 
 TAREFAS = {
@@ -27,6 +27,7 @@ class Situacao:
     pendentes: Mapping[str, str]  # petição → por quê
     nomes: int
     nomes_com_papel: int
+    nomes_por_modelo: Sequence[NomeDoModelo]  # de cada nome com papel, quem o deu
     nomes_pendentes: Mapping[str, str]
     gastos: Sequence[Gasto]
     limite: float
@@ -37,11 +38,23 @@ class Situacao:
 
     def linhas(self) -> list[str]:
         gasto = dolares(sum(g.custo_milionesimos for g in self.gastos))
+        do_modelo = []
+        for modelo in MODELOS:
+            pagos = [g for g in self.gastos if g.modelo == modelo and g.tarefa != "amostra"]
+            resolvidas = sum(m.modelo == modelo for m in self.mapas)
+            nomes = sum(m == modelo for m in self.nomes_por_modelo)
+            if pagos or resolvidas or nomes:
+                custo = dolares(sum(g.custo_milionesimos for g in pagos))
+                do_modelo.append(
+                    f"Pelo {modelo}: {resolvidas} petições e {nomes} nomes de campo resolvidos, "
+                    f"por {custo}, sem contar a amostra."
+                )
         return [
             f"Petições com mapa: {len(self.mapas)} de {self.total}; faltam {self.faltam}, "
             f"das quais {len(self.pendentes)} pendentes.",
             f"Nomes de campo com papel: {self.nomes_com_papel} de {self.nomes}; "
             f"{len(self.nomes_pendentes)} pendentes.",
+            *do_modelo,
             f"Gasto até agora: {gasto}, do limite de {dolares(self.limite)}.",
         ]
 
@@ -62,7 +75,7 @@ def relatorio(situacao: Situacao, avisos: Sequence[str], agora: datetime.datetim
     s = situacao
     custos = []
     for tarefa, titulo in TAREFAS.items():
-        for modelo in ("haiku", "sonnet"):
+        for modelo in MODELOS:
             da_vez = [g for g in s.gastos if (g.tarefa, g.modelo) == (tarefa, modelo)]
             if da_vez:
                 custo = dolares(sum(g.custo_milionesimos for g in da_vez))

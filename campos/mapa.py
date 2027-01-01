@@ -44,6 +44,7 @@ _PALAVRA = r"(?:[A-ZÀ-Ýºª][A-ZÀ-Ýºª./-]*|\d{1,2}[ºª])"
 _FORMATO = re.compile(rf"\[{_PALAVRA}(?: {_PALAVRA})*(?: \d{{1,2}})?(?: POR EXTENSO)?\]")
 _PAPEL = re.compile(r"[a-z]+(?:_[a-z]+)*")
 _ARTIGO = re.compile(r"(?i)\barts?\.|\bartigos?\b|§|\bincisos?\b")
+_ENTRE_SINAIS = re.compile(r"[^\s+−×÷=](?:[^+−×÷=]*[^\s+−×÷=])?")
 _O_QUE_E = {
     "reais": "valor em reais",
     "percentual": "percentual",
@@ -154,6 +155,39 @@ def texto_do_pedido(item: ItemDoPedido, ficha: str, motivo: str = "") -> str:
 # --- a conferência da resposta ----------------------------------------------------------------
 
 
+def _entre_colchetes(nome: str) -> str:
+    limpo = nome.strip()
+    return ("" if limpo.startswith("[") else "[") + limpo + ("" if limpo.endswith("]") else "]")
+
+
+def com_os_colchetes(resposta: MapaRespondido) -> MapaRespondido:
+    """Brief 064, seção 1: o nome sem colchetes os recebe, e nada mais é corrigido. Na conta, só
+    o que está inteiro entre dois sinais e é nome de um campo desta resposta: assim, um nome
+    nunca é trocado dentro de outro mais longo."""
+    nomes = {_entre_colchetes(c.nome) for c in resposta.campos}
+
+    def na_conta(m: re.Match[str]) -> str:
+        nome = _entre_colchetes(m[0])
+        return nome if nome in nomes else m[0]
+
+    return resposta.model_copy(
+        update={
+            "campos": [
+                c.model_copy(
+                    update={
+                        "nome": _entre_colchetes(c.nome),
+                        "conta": _ENTRE_SINAIS.sub(na_conta, c.conta),
+                    }
+                )
+                for c in resposta.campos
+            ],
+            "papeis": [
+                p.model_copy(update={"campo": _entre_colchetes(p.campo)}) for p in resposta.papeis
+            ],
+        }
+    )
+
+
 def _ocorrencia(c: Candidato) -> Ocorrencia:
     return Ocorrencia(numero=c.numero, inicio=c.inicio, fim=c.fim, texto=c.texto)
 
@@ -208,7 +242,7 @@ def _erros_dos_campos(item: ItemDoPedido, resposta: MapaRespondido) -> Iterator[
             yield f"o valor de {nome} não é o mesmo de {base}"
 
 
-def _erros_do_resumo(resposta: MapaRespondido, buscador: Buscador, config: Config) -> Iterator[str]:
+def _erros_do_resumo(resposta: MapaRespondido, config: Config) -> Iterator[str]:
     escritos = {
         "problema": [resposta.problema],
         "resumo": [resposta.resumo],
@@ -220,8 +254,8 @@ def _erros_do_resumo(resposta: MapaRespondido, buscador: Buscador, config: Confi
             yield f"{nome} está vazio"
             continue
         junto = "\n".join(textos)
-        do_caso = [c for c in buscador.achar(junto) if not (c.extenso and c.valor == "1")]
-        if re.search(r"\d|R\$|%", junto) or do_caso:
+        # Por extenso, passa: não identifica ninguém nem atrapalha a busca (brief 064).
+        if re.search(r"\d|R\$|%", junto):
             yield f"{nome} traz número do caso"
         if re.search(r"[\[\]]", junto):
             yield f"{nome} traz campo entre colchetes"
@@ -281,17 +315,17 @@ def _contas(
 def conferir(
     item: ItemDoPedido,
     resposta: MapaRespondido,
-    buscador: Buscador,
     config: Config,
     modelo: NomeDoModelo,
     momento: datetime.datetime,
 ) -> Mapa:
     """O mapa, se a resposta passa na conferência; senão, `Recusada`, com todos os motivos."""
+    resposta = com_os_colchetes(resposta)
     erros = [
         *_erros_das_ocorrencias(item, resposta),
         *_erros_dos_campos(item, resposta),
         *_erros_dos_papeis(item, resposta.papeis),
-        *_erros_do_resumo(resposta, buscador, config),
+        *_erros_do_resumo(resposta, config),
     ]
     if erros:
         raise Recusada("; ".join(dict.fromkeys(erros)))

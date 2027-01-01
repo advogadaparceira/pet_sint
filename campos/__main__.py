@@ -1,4 +1,5 @@
-"""`python -m campos amostra | tudo --modelo haiku | situacao` (brief 060, seção 7).
+"""`python -m campos amostra | tudo --modelo haiku --reserva sonnet | situacao` (brief 060,
+seção 7, e brief 064, seção 5).
 
 Só grava em `saida/campos/`. O que falta sai sempre da leitura dos arquivos: rodar de novo
 continua de onde parou, sem pagar duas vezes.
@@ -15,6 +16,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
 from itertools import islice
 from typing import Any
 
@@ -108,11 +110,11 @@ class Programa:
             self._mostrar(linha)
         return 0
 
-    def amostra(self) -> int:
-        return self._com_a_api(self._amostra)
+    def amostra(self, modelos: Sequence[NomeDoModelo] = MODELOS) -> int:
+        return self._com_a_api(lambda: self._amostra(modelos))
 
-    def tudo(self, modelo: NomeDoModelo) -> int:
-        return self._com_a_api(lambda: self._tudo(modelo))
+    def tudo(self, modelo: NomeDoModelo, reserva: NomeDoModelo | None = None) -> int:
+        return self._com_a_api(lambda: self._tudo(modelo, reserva))
 
     def _com_a_api(self, rodar: Callable[[], None]) -> int:
         """0: terminou, ou parou pelo limite de gasto; 1: parou por problema."""
@@ -152,7 +154,7 @@ class Programa:
             return 130
         return 0
 
-    def _confirmar(self, o_que: str, provavel: int, maximo: int) -> bool:
+    def _confirmar(self, o_que: str, provavel: int, maximo: int, mais: str = "") -> bool:
         resta = max(self._envio.folga(), 0)
         gasto = self._envio.andamento.gasto()
         limite = dolares(self._config.limite_total_dolares * MILHAO)
@@ -161,41 +163,92 @@ class Programa:
             f"Custo provável: {dolares(provavel)}. Custo máximo: {dolares(min(maximo, resta))}. "
             f"Já gasto: {dolares(gasto)}, do limite de {limite}."
         )
+        if mais:
+            self._mostrar(mais)
         if provavel > resta:
             self._mostrar("O limite deve chegar antes do fim. O que faltar será dito.")
         return self._perguntar("Seguir? (s/n) ").strip().lower() in ("s", "sim")
 
     # --- tudo -----------------------------------------------------------------------------
 
-    def _tudo(self, modelo: NomeDoModelo) -> None:
+    def _tudo(self, modelo: NomeDoModelo, reserva: NomeDoModelo | None) -> None:
         self._refazer_posicoes()
-        nomes = self._nomes_que_faltam(modelo)
-        faltam = self._que_faltam(modelo)
-        if not nomes and not faltam:
+        nomes, faltam = self._nomes_que_faltam(modelo), self._que_faltam(modelo)
+        provavel, maximo = self._custo_de_tudo(modelo, nomes, faltam)
+        o_que = (
+            f"Faltam {len(faltam)} petições sem mapa e {len(nomes)} nomes de campo sem "
+            f"papel. Modelo: {modelo}."
+        )
+        da_reserva = ""
+        ha_o_que_enviar = bool(nomes or faltam)
+        if reserva is not None:
+            # O que já espera a reserva, de uma execução que parou no meio, entra na conta.
+            dela = self._nomes_que_faltam(reserva, modelo), self._que_faltam(reserva, modelo)
+            if any(dela):
+                ha_o_que_enviar = True
+                mais = self._custo_de_tudo(reserva, *dela)
+                provavel, maximo = provavel + mais[0], maximo + mais[1]
+                o_que += f" Já esperam o {reserva}: {len(dela[1])} petições e {len(dela[0])} nomes."
+            da_reserva = self._dito_da_reserva(modelo, reserva, [*faltam, *dela[1]])
+        if not ha_o_que_enviar:
             self._mostrar("Nada a enviar.")
-        else:
-            provavel, maximo = self._custo("mapas", modelo, faltam)
-            dos_nomes = self._custo_dos_nomes(modelo, nomes)
-            o_que = (
-                f"Faltam {len(faltam)} petições sem mapa e {len(nomes)} nomes de campo sem "
-                f"papel. Modelo: {modelo}."
-            )
-            if not self._confirmar(o_que, provavel + dos_nomes[0], maximo + dos_nomes[1]):
-                self._mostrar("Nada foi enviado.")
-                return
-            try:
-                self._envio.ate_o_fim(lambda: self._fila(modelo))
-            finally:
-                self._relatar(modelo)
+        elif not self._confirmar(o_que, provavel, maximo, da_reserva):
+            self._mostrar("Nada foi enviado.")
             return
-        self._relatar(modelo)
+        try:
+            if ha_o_que_enviar:
+                self._enviar_tudo(modelo, reserva)
+        finally:
+            self._relatar(modelo, reserva)
 
-    def _relatar(self, modelo: NomeDoModelo) -> None:
+    def _dito_da_reserva(
+        self, modelo: NomeDoModelo, reserva: NomeDoModelo, peticoes: Sequence[Peticao]
+    ) -> str:
+        dito = f"O que o {modelo} não resolver vai ao {reserva}, com o que sobrar do limite"
+        if not peticoes:
+            return f"{dito}."
+        cada = self._custo("mapas", reserva, peticoes)[0] / len(peticoes)
+        return f"{dito}. Custo provável: {dolares(cada, casas=3)} por petição no {reserva}."
+
+    def _enviar_tudo(self, modelo: NomeDoModelo, reserva: NomeDoModelo | None) -> None:
+        """Primeiro os nomes de campo, nos dois modelos: o pedido de uma petição precisa saber
+        quais dependem dela. A reserva só começa quando o outro modelo acabou."""
+
+        def nomes(m: NomeDoModelo, depois_de: NomeDoModelo | None) -> list[PedidoGuardado]:
+            if self._envio.andamento.em_aberto():
+                return []
+            grupos = self._dos_nomes(self._nomes_que_faltam(m, depois_de))
+            return [self._montador.pedido("equivalencias", m, i, t) for i, t in grupos]
+
+        def peticoes(m: NomeDoModelo, depois_de: NomeDoModelo | None) -> list[PedidoGuardado]:
+            return self._fila_das_peticoes("mapas", m, self._que_faltam(m, depois_de))
+
+        vezes: list[tuple[NomeDoModelo, NomeDoModelo | None]] = [(modelo, None)]
+        if reserva is not None:
+            vezes.append((reserva, modelo))
+        for fila, que_faltam, o_que in (
+            (nomes, self._nomes_que_faltam, "nomes de campo"),
+            (peticoes, self._que_faltam, "petições"),
+        ):
+            for m, depois_de in vezes:
+                if depois_de is not None and (quantos := len(que_faltam(m, depois_de))):
+                    self._mostrar(
+                        f"Não resolvidos pelo {depois_de}: {quantos} {o_que}. Vão ao {m}."
+                    )
+                self._envio.ate_o_fim(partial(fila, m, depois_de))
+                if self._envio.passou_do_limite:
+                    return
+
+    def _relatar(self, modelo: NomeDoModelo, reserva: NomeDoModelo | None) -> None:
         avisos = list(self._consulta.avisos)
         if self._envio.passou_do_limite:
+            peticoes, nomes = self._que_faltam(modelo), self._nomes_que_faltam(modelo)
+            if reserva is not None:
+                peticoes += self._que_faltam(reserva, modelo)
+                nomes += self._nomes_que_faltam(reserva, modelo)
             avisos.append(
-                f"Parou no limite de gasto: faltam {len(self._que_faltam(modelo))} petições e "
-                f"{len(self._nomes_que_faltam(modelo))} nomes de campo."
+                f"Parou no limite de gasto: faltam {len(peticoes)} petições e "
+                f"{len(nomes)} nomes de campo."
             )
         situacao = self._situacao()
         caminho = self._consulta.registro.regravar_relatorio(
@@ -244,6 +297,9 @@ class Programa:
             pendentes=pendentes,
             nomes=len(nomes),
             nomes_com_papel=len(nomes) - len(sem_papel),
+            nomes_por_modelo=[
+                consulta.equivalencias[n].modelo for n in nomes if n in consulta.equivalencias
+            ],
             nomes_pendentes={n: pendencias[(n, "")] for n in sem_papel if (n, "") in pendencias},
             gastos=consulta.registro.gastos(),
             limite=self._config.limite_total_dolares * MILHAO,
@@ -259,22 +315,35 @@ class Programa:
         feitas = self._envio.andamento.tentativas()
         return {(id_, sha): x for (r, id_, sha), x in feitas.items() if r == receita}
 
-    def _nomes_que_faltam(self, modelo: NomeDoModelo) -> list[str]:
-        feitas = self._tentativas("equivalencias", modelo)
-        return [
-            n
-            for n in self._nomes()
-            if n not in self._consulta.equivalencias and len(feitas.get((n, ""), [])) < VOLTAS
-        ]
+    def _nomes_que_faltam(
+        self, modelo: NomeDoModelo, depois_de: NomeDoModelo | None = None
+    ) -> list[str]:
+        """Os nomes que ainda vão a este modelo; `depois_de`: só os que aquele não resolveu."""
+        vai = self._ainda_vai("equivalencias", modelo, depois_de)
+        return [n for n in self._nomes() if n not in self._consulta.equivalencias and vai((n, ""))]
 
-    def _que_faltam(self, modelo: NomeDoModelo) -> list[Peticao]:
-        feitas = self._tentativas("mapas", modelo)
+    def _que_faltam(
+        self, modelo: NomeDoModelo, depois_de: NomeDoModelo | None = None
+    ) -> list[Peticao]:
+        vai = self._ainda_vai("mapas", modelo, depois_de)
         return [
             p
             for p in self._consulta.peticoes.values()
-            if len(feitas.get((p.id, p.sha256), [])) < VOLTAS
-            and self._consulta.da_versao(p) is None
+            if vai((p.id, p.sha256)) and self._consulta.da_versao(p) is None
         ]
+
+    def _ainda_vai(
+        self, tarefa: Tarefa, modelo: NomeDoModelo, depois_de: NomeDoModelo | None
+    ) -> Callable[[tuple[str, str]], bool]:
+        feitas = self._tentativas(tarefa, modelo)
+        do_outro = self._tentativas(tarefa, depois_de) if depois_de is not None else None
+
+        def vai(chave: tuple[str, str]) -> bool:
+            if do_outro is not None and len(do_outro.get(chave, [])) < VOLTAS:
+                return False
+            return len(feitas.get(chave, [])) < VOLTAS
+
+        return vai
 
     # --- os pedidos -----------------------------------------------------------------------
 
@@ -283,14 +352,14 @@ class Programa:
         return montar_item(p.id, p.versao, p.texto, consulta.candidatos(p), consulta.dependem(p))
 
     def _em_grupos(
-        self, tarefa: Tarefa, peticoes: Sequence[Peticao]
+        self, tarefa: Tarefa, modelo: NomeDoModelo, peticoes: Sequence[Peticao]
     ) -> Iterator[tuple[list[ItemDoPedido], list[str]]]:
         itens: list[ItemDoPedido] = []
         textos: list[str] = []
         for p in peticoes:
             item = self._item(p)
             texto = texto_do_pedido(item, p.ficha)
-            cheio = len(itens) == self._config.peticoes_por_pedido
+            cheio = len(itens) == self._config.modelos[modelo].peticoes_por_pedido
             if itens and (cheio or not self._montador.cabe(tarefa, [*textos, texto])):
                 yield itens, textos
                 itens, textos = [], []
@@ -305,7 +374,7 @@ class Programa:
         """O provável, de uma resposta boa para cada petição, e o máximo, com o teto de saída
         inteiro e o reenvio de todas."""
         provavel = maximo = 0
-        for itens, textos in self._em_grupos(tarefa, peticoes):
+        for itens, textos in self._em_grupos(tarefa, modelo, peticoes):
             provavel += self._montador.provavel(tarefa, modelo, itens, textos)
             maximo += self._montador.pior_caso(tarefa, modelo, itens, textos)
             for item, texto in zip(itens, textos, strict=True):
@@ -325,21 +394,17 @@ class Programa:
             2 * sum(m.pior_caso("equivalencias", modelo, i, t) for i, t in grupos),
         )
 
-    def _fila(self, modelo: NomeDoModelo) -> list[PedidoGuardado]:
-        """Primeiro os nomes de campo: o pedido de uma petição precisa saber quais dependem
-        dela. Depois, as petições."""
-        abertos = self._envio.andamento.em_aberto()
-        if any(tarefa == "equivalencias" for tarefa, _, _ in abertos):
-            return []
-        if nomes := self._nomes_que_faltam(modelo):
-            m = self._montador
-            return [m.pedido("equivalencias", modelo, i, t) for i, t in self._dos_nomes(nomes)]
-        return self._fila_das_peticoes("mapas", modelo, self._que_faltam(modelo))
+    def _custo_de_tudo(
+        self, modelo: NomeDoModelo, nomes: Sequence[str], peticoes: Sequence[Peticao]
+    ) -> tuple[int, int]:
+        das_peticoes = self._custo("mapas", modelo, peticoes)
+        dos_nomes = self._custo_dos_nomes(modelo, nomes)
+        return das_peticoes[0] + dos_nomes[0], das_peticoes[1] + dos_nomes[1]
 
     def _fila_das_peticoes(
         self, tarefa: Tarefa, modelo: NomeDoModelo, peticoes: Sequence[Peticao]
     ) -> list[PedidoGuardado]:
-        """Os reenvios vão na frente, um por petição, com o motivo; os novos, de dez em dez."""
+        """Os reenvios vão na frente, um por petição, com o motivo; depois, os novos."""
         abertos = self._envio.andamento.em_aberto()
         feitas = self._tentativas(tarefa, modelo)
         novas, reenvios = [], []
@@ -355,7 +420,7 @@ class Programa:
             reenvios.append(self._montador.pedido(tarefa, modelo, [item], [texto]))
         dos_novos = (
             self._montador.pedido(tarefa, modelo, itens, textos)
-            for itens, textos in self._em_grupos(tarefa, novas)
+            for itens, textos in self._em_grupos(tarefa, modelo, novas)
         )
         return [*reenvios, *islice(dos_novos, self._config.pedidos_por_onda)]
 
@@ -395,7 +460,6 @@ class Programa:
                 prontos[item.id] = conferir(
                     item,
                     dela[0],
-                    self._consulta.buscador,
                     self._config,
                     pedido.modelo,
                     self._relogio(),
@@ -406,7 +470,7 @@ class Programa:
 
     # --- a amostra ------------------------------------------------------------------------
 
-    def _amostra(self) -> None:
+    def _amostra(self, modelos: Sequence[NomeDoModelo]) -> None:
         consulta = self._consulta
         ids = escolher(
             [
@@ -417,12 +481,12 @@ class Programa:
             self._config.amostra_dos_lotes,
         )
         escolhidas = [consulta.peticoes[i] for i in ids]
-        faltam = {m: self._que_faltam_na_amostra(m, escolhidas) for m in MODELOS}
+        faltam = {m: self._que_faltam_na_amostra(m, escolhidas) for m in modelos}
         if any(faltam.values()):
-            custos = [self._custo("amostra", m, faltam[m]) for m in MODELOS]
+            custos = [self._custo("amostra", m, faltam[m]) for m in modelos]
             o_que = (
                 f"Amostra de {len(ids)} petições. A enviar: "
-                + ", ".join(f"{len(faltam[m])} com o {m}" for m in MODELOS)
+                + ", ".join(f"{len(faltam[m])} com o {m}" for m in modelos)
                 + "."
             )
             if not self._confirmar(o_que, sum(c[0] for c in custos), sum(c[1] for c in custos)):
@@ -431,7 +495,7 @@ class Programa:
             self._envio.ate_o_fim(
                 lambda: [
                     pedido
-                    for m in MODELOS
+                    for m in modelos
                     for pedido in self._fila_das_peticoes(
                         "amostra", m, self._que_faltam_na_amostra(m, escolhidas)
                     )
@@ -439,7 +503,7 @@ class Programa:
             )
         if self._envio.passou_do_limite:
             self._mostrar("Parou no limite de gasto: faltam petições da amostra.")
-        self._gravar_amostra(escolhidas)
+        self._gravar_amostra(escolhidas, modelos)
 
     def _que_faltam_na_amostra(
         self, modelo: NomeDoModelo, escolhidas: Sequence[Peticao]
@@ -451,10 +515,12 @@ class Programa:
 
         return [p for p in escolhidas if falta(feitas.get((p.id, p.sha256), []))]
 
-    def _gravar_amostra(self, escolhidas: Sequence[Peticao]) -> None:
+    def _gravar_amostra(
+        self, escolhidas: Sequence[Peticao], modelos: Sequence[NomeDoModelo]
+    ) -> None:
         feitos: dict[tuple[NomeDoModelo, str], relatorio.DaAmostra] = {}
         custos: dict[NomeDoModelo, int] = {}
-        for modelo in MODELOS:
+        for modelo in modelos:
             feitas = self._tentativas("amostra", modelo)
             pedidos = set()
             for p in escolhidas:
@@ -469,7 +535,7 @@ class Programa:
             escolhidas,
             {p.id: [c.texto for c in self._consulta.candidatos(p)] for p in escolhidas},
             feitos,
-            MODELOS,
+            modelos,
             custos,
             agora,
         )
@@ -508,20 +574,31 @@ def executar(
         description="Campos com nome no lugar dos dados do caso, e o resumo para busca.",
     )
     analisador.add_argument("comando", choices=("amostra", "tudo", "situacao"))
-    analisador.add_argument("--modelo", choices=MODELOS, help="só para tudo")
+    analisador.add_argument(
+        "--modelo", choices=MODELOS, help="em tudo, obrigatório; na amostra, um só"
+    )
+    analisador.add_argument(
+        "--reserva", choices=MODELOS, help="só para tudo: recebe o que o outro não resolver"
+    )
     lidos = analisador.parse_args(argumentos)
     programa = Programa(servicos, config, api, relogio, dormir, mostrar, perguntar)
+    if lidos.reserva is not None and lidos.comando != "tudo":
+        mostrar("--reserva só vale para tudo. Nada foi enviado.")
+        return 2
     if lidos.comando == "situacao":
         return programa.situacao()
     if lidos.comando == "amostra":
-        return programa.amostra()
+        return programa.amostra([lidos.modelo] if lidos.modelo else MODELOS)
     if lidos.modelo is None:
         mostrar(
             "Falta escolher o modelo, depois de ler a amostra: --modelo haiku ou "
             "--modelo sonnet. Nada foi enviado."
         )
         return 2
-    return programa.tudo(lidos.modelo)
+    if lidos.reserva == lidos.modelo:
+        mostrar("A reserva tem de ser outro modelo. Nada foi enviado.")
+        return 2
+    return programa.tudo(lidos.modelo, lidos.reserva)
 
 
 def _agora() -> datetime.datetime:

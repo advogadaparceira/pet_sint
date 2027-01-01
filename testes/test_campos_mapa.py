@@ -173,7 +173,7 @@ def _resposta(
 
 
 def _conferir(buscador: Buscador, item: ItemDoPedido, resposta: MapaRespondido) -> Mapa:
-    return mapa.conferir(item, resposta, buscador, ler_config(), "haiku", AGORA)
+    return mapa.conferir(item, resposta, ler_config(), "haiku", AGORA)
 
 
 def _motivos(buscador: Buscador, texto: str, resposta: MapaRespondido) -> str:
@@ -316,7 +316,10 @@ TRES = "Deve R$ 500,00, em 5 (cinco) parcelas, no [PRAZO]."
         ([("[VALOR]", [1], ""), ("[PARCELAS]", [2, 9], "")], [([3], "outro")], "9"),
         ([("[VALOR]", [1], ""), ("[VALOR]", [2], "")], [([3], "outro")], "[VALOR]"),
         ([("[PRAZO]", [1], "")], [([2, 3], "outro")], "[PRAZO]"),
-        ([("VALOR", [1], "")], [([2, 3], "outro")], "VALOR"),
+        ([("valor", [1], "")], [([2, 3], "outro")], "[valor]"),
+        ([("MULTA DE 10%", [1], "")], [([2, 3], "outro")], "[MULTA DE 10%]"),
+        ([("", [1], "")], [([2, 3], "outro")], "[]"),
+        ([("VALOR", [1], ""), ("[VALOR]", [2], "")], [([3], "outro")], "mais de um campo"),
         ([("[valor]", [1], "")], [([2, 3], "outro")], "[valor]"),
         ([("[MULTA DE 10%]", [1], "")], [([2, 3], "outro")], "[MULTA DE 10%]"),
         ([("[VALOR]", [1], ""), ("[PARCELAS]", [2, 3], "")], [], "POR EXTENSO"),
@@ -440,7 +443,10 @@ def test_prazo_da_lei_fica_igual(buscador: Buscador) -> None:
     ("mudar", "diz"),
     [
         ({"resumo": "Pagou R$ 49,90 por um serviço que não pediu."}, "número"),
-        ({"resumo": "Pagou por oito meses um serviço que não pediu."}, "número"),
+        ({"resumo": "Foi cobrado em 2 contas."}, "número"),
+        ({"resumo": "Foi cobrado em R$ sem fim."}, "número"),
+        ({"resumo": "Quer de volta os % cobrados."}, "número"),
+        ({"provas": ["contrato", "art. 14 do Código"]}, "artigo"),
         ({"problema": "[NOME DA PARTE AUTORA] pagou o que não devia."}, "colchetes"),
         ({"resumo": "Pede a devolução pelo art. quarto do Código."}, "artigo"),
         ({"provas": ["fatura de R$ 10,00"]}, "número"),
@@ -453,6 +459,57 @@ def test_resumo_errado_e_recusado(buscador: Buscador, mudar: dict[str, Any], diz
     assert diz in _motivos(buscador, "Sem número.", _resposta([], **mudar))
 
 
+def test_resumo_com_numero_por_extenso_passa(buscador: Buscador) -> None:
+    """Brief 064, seção 3."""
+    mudar = {"resumo": "Tem duas contas e pagou por oito meses.", "provas": ["dois extratos"]}
+    lido = _conferir(buscador, _item(buscador, "Sem número."), _resposta([], **mudar))
+    assert lido.resumo.resumo == mudar["resumo"] and lido.resumo.provas == mudar["provas"]
+
+
+# Brief 064, seção 1: os colchetes ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "nome",
+    [
+        "VALOR DA CAUSA",
+        "[VALOR DA CAUSA",
+        "VALOR DA CAUSA]",
+        " [VALOR DA CAUSA] ",
+        " VALOR DA CAUSA",
+    ],
+)
+def test_o_programa_completa_os_colchetes(buscador: Buscador, nome: str) -> None:
+    lido = _conferir(buscador, _item(buscador, "Dá R$ 5,00."), _resposta([(nome, [1], "")]))
+    assert [c.nome for c in lido.campos] == ["[VALOR DA CAUSA]"]
+
+
+def test_a_conta_com_nomes_sem_colchetes_fecha(buscador: Buscador) -> None:
+    texto = "Deve R$ 10,00 e R$ 4,00, em 2 vezes, no total de R$ 18,00."
+    curto, longo = "VALOR DA PARCELA", "VALOR DA PARCELA 2"
+    contas_escritas = [
+        f"{longo} × VEZES + {curto}",
+        f"[{longo}] × VEZES + [{curto}]",
+        f"[{longo} × VEZES] + {curto}",
+        f"TOTAL = {longo} × [VEZES] + {curto}",
+    ]
+    for conta in contas_escritas:
+        campos = [(curto, [1], ""), (longo, [2], ""), ("VEZES", [3], ""), ("TOTAL", [4], conta)]
+        lido = _conferir(buscador, _item(buscador, texto), _resposta(campos))
+        assert lido.contas_fora == []
+        total = next(c for c in lido.campos if c.nome == "[TOTAL]")
+        assert total.conta is not None
+        assert total.conta.endswith(f"[{longo}] × [VEZES] + [{curto}]")
+
+
+def test_nome_que_a_resposta_nao_deu_nao_ganha_colchetes(buscador: Buscador) -> None:
+    texto = "Deve R$ 10,00, no total de R$ 20,00."
+    conta = "VALOR DA PARCELA ANTIGA + [VALOR DA PARCELA]"
+    campos = [("VALOR DA PARCELA", [1], ""), ("TOTAL", [2], conta)]
+    lido = _conferir(buscador, _item(buscador, texto), _resposta(campos))
+    assert [(f.campo, f.conta) for f in lido.contas_fora] == [("[TOTAL]", conta)]
+
+
 # 4 do brief, o papel que depende da petição -------------------------------------------------
 
 
@@ -462,6 +519,9 @@ def test_papel_que_depende_vem_no_pedido_da_peticao(buscador: Buscador) -> None:
     papel = {"campo": "[NOME DO REQUERIDO]", "papel": "polo_ativo", "ordem": 1}
     lido = _conferir(buscador, item, _resposta([], papeis=[papel]))
     assert [(p.campo, p.papel) for p in lido.papeis] == [("[NOME DO REQUERIDO]", "polo_ativo")]
+    sem_colchetes = papel | {"campo": "NOME DO REQUERIDO"}  # brief 064
+    lido = _conferir(buscador, item, _resposta([], papeis=[sem_colchetes]))
+    assert [p.campo for p in lido.papeis] == ["[NOME DO REQUERIDO]"]
     for papeis in ([], [papel, papel], [papel | {"papel": "depende"}], [papel | {"ordem": 0}]):
         with pytest.raises(mapa.Recusada):
             _conferir(buscador, item, _resposta([], papeis=papeis))

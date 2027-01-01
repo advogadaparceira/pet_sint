@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,17 @@ import pytest
 
 import campos
 from campos import __main__ as comando
-from campos.api import ApiDosCampos, Registro
+from campos.api import ApiDosCampos, Montador, Registro
 from campos.candidatos import Buscador
-from campos.formatos import Config, Mapa, SemMapa, ler_config
+from campos.formatos import (
+    Candidato,
+    Config,
+    ItemDoPedido,
+    Mapa,
+    NomeDoModelo,
+    SemMapa,
+    ler_config,
+)
 from fabrica import acervo
 from testes.apoio_acervo import Lotes, com_lotes, impressoes
 from testes.test_base import Ambiente
@@ -49,17 +58,27 @@ class IaFalsa:
         self.papeis: dict[str, str] = {}
         self.pedidos: list[tuple[str, list[str]]] = []  # (o que pede, petições ou nomes)
         self.textos: list[str] = []
+        self.modelos: list[str] = []  # o de cada pedido, na ordem de `pedidos`
+        self.estraga: dict[str, set[str]] = {}  # modelo → petições ou nomes que ele erra
         self.saida = 2000
 
     def __call__(self, custom_id: str, parametros: dict[str, Any]) -> Resultado:
         textos = [b["text"] for b in parametros["messages"][0]["content"]]
         self.textos.append("\n".join(textos))
+        modelo = "haiku" if "haiku" in parametros["model"] else "sonnet"
+        self.modelos.append(modelo)
+        estraga = self.estraga.get(modelo, set())
         peticoes = [(m[1], t) for t in textos if (m := _PETICAO.search(t))]
         if not peticoes:
             nomes = re.findall(r"^\d+ = (\[.+\])$", "\n".join(textos), re.M)
             self.pedidos.append(("nomes", nomes))
             itens = [
-                {"numero": n, "dado": "nome", "papel": self.papeis.get(x, "juizo"), "ordem": 1}
+                {
+                    "numero": n,
+                    "dado": "nome",
+                    "papel": "Não!" if x in estraga else self.papeis.get(x, "juizo"),
+                    "ordem": 1,
+                }
                 for n, x in enumerate(nomes, 1)
             ]
             return "succeeded", _mensagem({"campos": itens}, 1000, self.saida)
@@ -68,6 +87,7 @@ class IaFalsa:
             feita
             for id_, t in peticoes
             if (feita := self.editar(id_, self._uma(id_, t), t)) is not None
+            and (id_ not in estraga or not feita.update(problema=f"[ERRO DO {modelo}]"))
         ]
         return "succeeded", _mensagem({"peticoes": respostas}, 9000, self.saida)
 
@@ -123,6 +143,14 @@ class Mesa:
 
     def tudo(self, modelo: str = "haiku") -> int:
         return self.rodar("tudo", "--modelo", modelo)
+
+    def com_reserva(self) -> int:
+        return self.rodar("tudo", "--modelo", "haiku", "--reserva", "sonnet")
+
+    def do_modelo(self, modelo: str, o_que: str = "peticoes") -> list[list[str]]:
+        """O que foi pedido a um modelo, pedido por pedido."""
+        feitos = zip(self.ia.modelos, self.ia.pedidos, strict=True)
+        return [sorted(ids) for m, (x, ids) in feitos if (m, x) == (modelo, o_que)]
 
     def mapas(self) -> list[Mapa]:
         return Registro(self.amb.raiz).mapas()
@@ -193,10 +221,10 @@ def test_a_ficha_o_texto_e_os_numeros_vao_no_pedido(mesa: Mesa) -> None:
 def test_dez_por_pedido_e_nada_pago_de_novo(mesa: Mesa) -> None:
     for n in range(1, 24):
         mesa.lotes.por(f"L01_{n:02d}", ("C11", f"Deve R$ {n},00."))
-    assert mesa.tudo() == 0
+    assert mesa.tudo("sonnet") == 0
     assert [len(ids) for ids in mesa.peticoes_pedidas()] in ([10, 10, 3], [3, 10, 10])
     enviados, gasto = len(mesa.servidor.enviados()), mesa.gasto()
-    assert mesa.tudo() == 0 and mesa.tudo("sonnet") == 0
+    assert mesa.tudo() == 0 and mesa.tudo("sonnet") == 0 and mesa.com_reserva() == 0
     assert len(mesa.servidor.enviados()) == enviados and mesa.gasto() == gasto
     assert len(mesa.perguntas) == 1  # sem nada a pagar, nada a perguntar
 
@@ -217,6 +245,7 @@ def test_o_pedido_usa_o_modelo_e_o_formato(mesa: Mesa) -> None:
 
 
 def test_um_reenvio_so_da_peticao_e_depois_pendente(mesa: Mesa) -> None:
+    """Com o Haiku, uma petição por pedido (brief 064): os três primeiros são os novos."""
     _tres(mesa)
 
     def editar(id_: str, resposta: dict[str, Any], texto: str) -> dict[str, Any]:
@@ -226,7 +255,7 @@ def test_um_reenvio_so_da_peticao_e_depois_pendente(mesa: Mesa) -> None:
 
     mesa.ia.editar = editar
     assert mesa.tudo() == 0
-    assert sorted(mesa.peticoes_pedidas()[1:]) == [["L01_01"], ["L01_02"]]
+    assert sorted(mesa.peticoes_pedidas()[3:]) == [["L01_01"], ["L01_02"]]
     reenvio = next(t for t in mesa.ia.textos if "Por que voltou:" in t and "L01_01" in t)
     assert "1" in _bloco(reenvio, "Por que voltou")
     assert {m.id for m in mesa.mapas()} == {"L01_02", "L01_03"}
@@ -257,7 +286,7 @@ def test_resposta_sem_a_peticao_volta_uma_vez(mesa: Mesa, como: str) -> None:
         return tipo, mensagem
 
     mesa.servidor.responder = responder
-    assert mesa.tudo() == 0
+    assert mesa.tudo("sonnet") == 0
     assert len(mesa.mapas()) == 3
     todas = [["L01_01"], ["L01_02"], ["L01_03"]]
     voltaram = [["L01_03"]] if como in ("faltou", "repetiu") else todas
@@ -321,12 +350,12 @@ def test_mapa_de_versao_antiga_da_regra_volta_para_a_fila(
     velho = campos.mapa_atual("L01_01", amb.servicos)
     assert isinstance(velho, SemMapa) and "novo" in velho.motivo
     assert mesa.tudo() == 0
-    # Vai com as outras, num pedido só, e não como reenvio.
-    assert mesa.peticoes_pedidas()[enviados:] == [["L01_01", "L01_02", "L01_03"]]
+    # Vai como nova, e não como reenvio.
+    assert sorted(mesa.peticoes_pedidas()[enviados:]) == [["L01_01"], ["L01_02"], ["L01_03"]]
     assert isinstance(campos.mapa_atual("L01_01", amb.servicos), Mapa)
     assert len(mesa.mapas()) == 6
     mesa.tudo()
-    assert len(mesa.peticoes_pedidas()) == enviados + 1
+    assert len(mesa.peticoes_pedidas()) == enviados + 3
 
 
 def test_nome_conhecido_nao_e_perguntado_de_novo(mesa: Mesa) -> None:
@@ -439,6 +468,246 @@ def test_formato_recusado_pela_api_para_e_nao_vira_pendencia(mesa: Mesa) -> None
     assert mesa.tudo() == 0 and len(mesa.mapas()) == 3
 
 
+# Brief 064: o pedido por modelo e a reserva --------------------------------------------------
+
+
+def _itens(quantos: int, numeros: int) -> list[ItemDoPedido]:
+    um = Candidato(
+        numero=1, inicio=0, fim=1, texto="1", tipo="quantidade", valor="1", extenso=False
+    )
+    return [ItemDoPedido(id=f"P{n}", candidatos=[um] * numeros) for n in range(quantos)]
+
+
+@pytest.mark.parametrize(
+    ("modelo", "peticoes", "numeros", "teto"),
+    [
+        ("haiku", 1, 10, 24_000 + 1500 + 4000),
+        ("haiku", 1, 200, 64_000),
+        ("sonnet", 10, 3, 6000 + 15_000 + 3000),
+        ("sonnet", 10, 500, 64_000),
+    ],
+)
+def test_o_teto_e_o_custo_sao_os_do_modelo(
+    mesa: Mesa, modelo: NomeDoModelo, peticoes: int, numeros: int, teto: int
+) -> None:
+    """Aceite 3."""
+    montador = Montador(mesa.config, mesa.amb.servicos.config.geral.modelos)
+    itens = _itens(peticoes, numeros)
+    pedido = montador.pedido("mapas", modelo, itens, ["x"])
+    assert pedido.parametros["max_tokens"] == teto
+    entrada = montador.entrada_maxima("mapas", ["x"])
+    assert pedido.pior_caso == montador.custo(modelo, entrada, teto)
+    nomes = montador.pedido("equivalencias", modelo, _itens(7, 0), ["x"])
+    assert nomes.parametros["max_tokens"] == (24_000 if modelo == "haiku" else 6000) + 700
+    # O provável: no Haiku, 4.000 por pedido e 120 por número; no Sonnet, como antes.
+    ao_todo = peticoes * numeros
+    saida = 4000 + 120 * ao_todo if modelo == "haiku" else 2000 + 600 * peticoes + 40 * ao_todo
+    so_a_entrada = montador.provavel("mapas", modelo, [], ["x"])
+    sem_itens = 4000 if modelo == "haiku" else 2000
+    diferenca = montador.provavel("mapas", modelo, itens, ["x"]) - so_a_entrada
+    assert abs(diferenca - montador.custo(modelo, 0, saida - sem_itens)) <= 1
+
+
+def test_uma_peticao_por_pedido_no_haiku_e_dez_no_sonnet(mesa: Mesa) -> None:
+    """Aceite 3, no envio."""
+    _muitas(mesa, 12)
+    mesa.resposta = "n"
+    mesa.tudo("haiku")
+    mesa.resposta = "s"
+    mesa.ia.estraga = {"haiku": {f"L01_{n:02d}" for n in range(1, 13)}}
+    assert mesa.com_reserva() == 0
+    assert {len(ids) for ids in mesa.do_modelo("haiku")} == {1}
+    assert sorted(len(ids) for ids in mesa.do_modelo("sonnet")) == [2, 10]
+    esforcos = {
+        (p["params"]["model"], p["params"]["output_config"]["effort"])
+        for lote in mesa.servidor.lotes.values()
+        for p in lote.pedidos
+    }
+    modelos = mesa.amb.servicos.config.geral.modelos
+    assert esforcos == {(modelos.haiku.id, "medium"), (modelos.sonnet.id, "low")}
+
+
+def test_a_reserva_recebe_so_o_que_o_haiku_nao_resolveu(mesa: Mesa) -> None:
+    """Aceite 5."""
+    _tres(mesa)
+    mesa.ia.estraga = {"haiku": {"L01_01", "L01_02"}, "sonnet": {"L01_02"}}
+    assert mesa.com_reserva() == 0
+    assert sorted(mesa.do_modelo("haiku")) == [
+        *(["L01_01"], ["L01_01"], ["L01_02"], ["L01_02"], ["L01_03"])
+    ]
+    assert mesa.do_modelo("sonnet") == [["L01_01", "L01_02"], ["L01_02"]]
+    # O primeiro pedido à reserva é limpo; só o reenvio leva o motivo, e o dela.
+    da_reserva = [t for m, t in zip(mesa.ia.modelos, mesa.ia.textos, strict=True) if m == "sonnet"]
+    assert ["Por que voltou:" in t for t in da_reserva] == [False, True]
+    assert {m.id: m.modelo for m in mesa.mapas()} == {"L01_01": "sonnet", "L01_03": "haiku"}
+    assert "L01_02" in mesa.relatorio().partition("## Pendentes")[2]
+    sem = campos.mapa_atual("L01_02", mesa.amb.servicos)
+    assert isinstance(sem, SemMapa) and "pendente" in sem.motivo and "colchetes" in sem.motivo
+    assert len(mesa.perguntas) == 1
+    # De novo, nada a enviar.
+    enviados = len(mesa.servidor.enviados())
+    assert mesa.com_reserva() == 0
+    assert len(mesa.servidor.enviados()) == enviados and len(mesa.perguntas) == 1
+
+
+def test_nome_de_campo_tambem_vai_a_reserva_antes_das_peticoes(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.ia.papeis = {"[NOME DO REQUERIDO]": "depende"}
+    mesa.ia.estraga = {"haiku": {"[NOME DO REQUERIDO]"}}
+    assert mesa.com_reserva() == 0
+    assert mesa.do_modelo("sonnet", "nomes") == [["[NOME DO REQUERIDO]"]]
+    assert mesa.do_modelo("sonnet") == []
+    # A petição já sai sabendo que o papel depende dela.
+    [requerido] = [m for m in mesa.mapas() if m.id == "L01_03"]
+    assert [p.campo for p in requerido.papeis] == ["[NOME DO REQUERIDO]"]
+
+
+def test_uma_pergunta_so_com_o_custo_da_reserva(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.resposta = "n"
+    assert mesa.com_reserva() == 0
+    tela = "\n".join(mesa.tela)
+    assert "provável" in tela and "máximo" in tela
+    assert "sobrar do limite" in tela and "por petição no sonnet" in tela
+    assert mesa.perguntas == ["Seguir? (s/n) "] and mesa.servidor.lotes == {}
+
+
+def test_o_relatorio_diz_o_que_cada_modelo_resolveu_e_quanto_custou(mesa: Mesa) -> None:
+    _tres(mesa)
+    mesa.rodar("amostra", "--modelo", "haiku")
+    mesa.ia.estraga = {"haiku": {"L01_01"}}
+    assert mesa.com_reserva() == 0
+    gastos = [g for g in Registro(mesa.amb.raiz).gastos() if g.tarefa != "amostra"]
+    for modelo, quantas in (("haiku", 2), ("sonnet", 1)):
+        custo = comando.dolares(sum(g.custo_milionesimos for g in gastos if g.modelo == modelo))
+        [linha] = [x for x in mesa.relatorio().splitlines() if x.startswith(f"- Pelo {modelo}:")]
+        assert f"{quantas} petiç" in linha and custo in linha
+
+
+@pytest.mark.parametrize("quando", ["antes", "depois", "no recolhimento"])
+def test_queda_durante_a_reserva(mesa: Mesa, quando: str) -> None:
+    """Aceite 6."""
+    _muitas(mesa, 12)
+    mesa.config = mesa.config.model_copy(update={"pedidos_por_onda": 1})
+    todas = {f"L01_{n:02d}" for n in range(1, 13)}
+    mesa.ia.estraga = {"haiku": todas}
+    modelos = mesa.amb.servicos.config.geral.modelos
+    cair = [True]
+
+    def cai(_: Any) -> None:
+        da_reserva = [
+            lote
+            for lote in mesa.servidor.lotes.values()
+            if lote.pedidos[0]["params"]["model"] == modelos.sonnet.id
+        ]
+        if cair and da_reserva:
+            cair.clear()
+            raise Queda
+
+    if quando == "antes":
+        mesa.servidor.ao_criar = cai
+    elif quando == "depois":
+        mesa.servidor.depois_de_criar = cai
+    else:
+        mesa.servidor.no_recolhimento = lambda n: cai(None)
+    with pytest.raises(Queda):
+        mesa.com_reserva()
+    assert not cair
+    assert mesa.com_reserva() == 0
+    assert {m.id for m in mesa.mapas()} == todas and len(mesa.mapas()) == 12
+    assert {m.modelo for m in mesa.mapas()} == {"sonnet"}
+    enviadas = Counter(
+        (p["params"]["model"], id_)
+        for lote in mesa.servidor.lotes.values()
+        for p in lote.pedidos
+        for b in p["params"]["messages"][0]["content"]
+        for id_ in _PETICAO.findall(b["text"])
+    )
+    assert enviadas == Counter(
+        {(modelos.haiku.id, x): 2 for x in todas} | {(modelos.sonnet.id, x): 1 for x in todas}
+    )
+    gastos = Registro(mesa.amb.raiz).gastos()
+    assert len({g.custom_id for g in gastos}) == len(gastos) == len(mesa.servidor.enviados())
+
+
+def test_o_limite_e_um_so_para_os_dois_modelos(mesa: Mesa) -> None:
+    """Aceite 7."""
+    _muitas(mesa, 30)
+    mesa.ia.estraga = {"haiku": {f"L01_{n:02d}" for n in range(1, 31)}}
+    mesa.ia.saida = 20_000
+    sem_limite = mesa.config
+    for limite in (0.1, 0.5):
+        mesa.config = sem_limite.model_copy(update={"limite_total_dolares": limite})
+        maior = []
+        mesa.servidor.ao_criar = lambda _, x=maior: x.append(mesa.gasto())
+        assert mesa.com_reserva() == 0
+        assert 0 < mesa.gasto() <= limite * MILHAO
+        assert any("limite" in linha and "faltam" in linha for linha in mesa.tela)
+        # Com pouco, o Haiku nem termina; com mais, a reserva começa e para.
+        assert ("sonnet" in mesa.ia.modelos) == (limite == 0.5)
+    assert 0 < len(mesa.mapas()) < 30
+    [aviso] = [x for x in mesa.relatorio().splitlines() if "Parou no limite" in x]
+    assert f"faltam {30 - len(mesa.mapas())} petições" in aviso
+
+
+@pytest.mark.parametrize(
+    "argumentos",
+    [
+        ("tudo", "--modelo", "haiku", "--reserva", "haiku"),
+        ("tudo", "--reserva", "sonnet"),
+        ("amostra", "--reserva", "sonnet"),
+        ("situacao", "--reserva", "sonnet"),
+    ],
+)
+def test_reserva_que_nao_serve_e_recusada(mesa: Mesa, argumentos: tuple[str, ...]) -> None:
+    _tres(mesa)
+    assert mesa.rodar(*argumentos) == 2
+    assert mesa.perguntas == [] and mesa.servidor.lotes == {}
+
+
+def test_os_arquivos_da_amostra_de_31_12_continuam_lidos(mesa: Mesa) -> None:
+    """Aceite 8: no formato em que o brief 060 os gravou."""
+    item = {
+        **{"id": "L08_32_v2", "versao": 2, "regra": 2, "sha256": "a" * 64, "texto": "1 x"},
+        "candidatos": [
+            {
+                **{"numero": 1, "inicio": 0, "fim": 1, "texto": "1"},
+                **{"tipo": "quantidade", "valor": "1", "extenso": False},
+            }
+        ],
+        "dependem": [],
+    }
+    pedido = {
+        **{"custom_id": "campos_0001_001", "tarefa": "amostra", "modelo": "haiku"},
+        **{"receita": "fc63e8eb03012337", "itens": [item], "pior_caso": 17238},
+        "parametros": {"model": "claude-haiku-5-5", "max_tokens": 7800},
+    }
+    momento = "2026-12-31T23:47:32.860222Z"
+    onda = {"numero": 1, "preparada_em": momento, "pedidos": [pedido]}
+    passo = {
+        **{"onda": 1, "estado": "recolhida", "lote_id": "msgbatch_1", "momento": momento},
+        "desfechos": {
+            "campos_0001_001": {
+                "L08_32_v2": {"motivo": "a resposta veio cortada", "respondido": True}
+            }
+        },
+    }
+    gasto = {
+        **{"custom_id": "campos_0001_001", "tarefa": "amostra", "modelo": "haiku"},
+        **{"entrada": 44611, "saida": 15673, "custo_milionesimos": 12297, "momento": momento},
+    }
+    (mesa.saida / "pedidos").mkdir(parents=True)
+    (mesa.saida / "pedidos/onda_0001.json").write_text(json.dumps(onda), "utf-8")
+    (mesa.saida / "pedidos/andamento.jsonl").write_text(json.dumps(passo) + "\n", "utf-8")
+    (mesa.saida / "gasto.jsonl").write_text(json.dumps(gasto) + "\n", "utf-8")
+    _tres(mesa)
+    assert mesa.rodar("situacao", com_api=False) == 0
+    assert "US$ 0,01" in "\n".join(mesa.tela)
+    assert mesa.com_reserva() == 0
+    assert len(mesa.mapas()) == 3
+    assert Registro(mesa.amb.raiz).ondas()[1].numero == 2
+
+
 # os comandos --------------------------------------------------------------------------------
 
 
@@ -530,6 +799,17 @@ def test_amostra_com_os_dois_modelos_lado_a_lado(mesa: Mesa) -> None:
     assert mesa.rodar("amostra") == 0
     assert len(mesa.servidor.enviados()) == enviados
     assert len(list(mesa.saida.glob("amostra_*.md"))) == 2
+
+
+def test_amostra_com_um_modelo_so(mesa: Mesa) -> None:
+    """Brief 064, seção 5."""
+    _tres(mesa)
+    assert mesa.rodar("amostra", "--modelo", "haiku") == 0
+    assert set(mesa.ia.modelos) == {"haiku"}
+    assert "3 com o haiku" in "\n".join(mesa.tela) and "sonnet" not in "\n".join(mesa.tela)
+    [arquivo] = mesa.saida.glob("amostra_*.md")
+    texto = arquivo.read_text("utf-8")
+    assert "|  | haiku |" in texto and "sonnet" not in texto
 
 
 # 13 -----------------------------------------------------------------------------------------

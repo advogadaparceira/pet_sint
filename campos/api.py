@@ -92,15 +92,16 @@ class Montador:
     def receita(self, tarefa: Tarefa, modelo: NomeDoModelo) -> str:
         """Muda quando muda o que se pede: aí o que ficou pendente pode ir de novo."""
         instrucao, esquema = self._fixos[tarefa == "equivalencias"]
-        fixo = [instrucao, esquema, self._modelos[modelo].id, self._config.esforco[modelo]]
+        fixo = [instrucao, esquema, self._modelos[modelo].id]
+        fixo.append(self._config.modelos[modelo].esforco)
         if tarefa != "equivalencias":
             fixo.append(str(Buscador.regra))  # brief 061
         return impressao(json.dumps(fixo, ensure_ascii=False, sort_keys=True))[:16]
 
-    def _teto(self, tarefa: Tarefa, itens: Sequence[ItemDoPedido]) -> int:
-        c = self._config
+    def _teto(self, tarefa: Tarefa, modelo: NomeDoModelo, itens: Sequence[ItemDoPedido]) -> int:
+        c = self._config.modelos[modelo]
         if tarefa == "equivalencias":
-            teto = c.teto_fixo + c.teto_por_nome * len(itens)
+            teto = c.teto_fixo + self._config.teto_por_nome * len(itens)
         else:
             candidatos = sum(len(i.candidatos) for i in itens)
             teto = c.teto_fixo + c.teto_por_peticao * len(itens) + c.teto_por_candidato * candidatos
@@ -119,7 +120,7 @@ class Montador:
         textos: Sequence[str],
     ) -> int:
         entrada = self.entrada_maxima(tarefa, textos)
-        return self.custo(modelo, entrada, self._teto(tarefa, itens))
+        return self.custo(modelo, entrada, self._teto(tarefa, modelo, itens))
 
     def cabe(self, tarefa: Tarefa, textos: Sequence[str]) -> bool:
         """Acima de um tamanho, o Haiku cobra mais por tudo o que está no pedido."""
@@ -137,10 +138,10 @@ class Montador:
         itens: Sequence[ItemDoPedido],
         textos: Sequence[str],
     ) -> int:
-        c = self._config
-        entrada = self._caracteres(tarefa, textos) / c.caracteres_por_token_provavel
+        c = self._config.modelos[modelo]
+        entrada = self._caracteres(tarefa, textos) / self._config.caracteres_por_token_provavel
         if tarefa == "equivalencias":
-            saida = c.saida_provavel_fixa + c.saida_provavel_por_nome * len(itens)
+            saida = c.saida_provavel_fixa + self._config.saida_provavel_por_nome * len(itens)
         else:
             candidatos = sum(len(i.candidatos) for i in itens)
             saida = (
@@ -160,7 +161,7 @@ class Montador:
         instrucao, esquema = self._fixos[tarefa == "equivalencias"]
         parametros = {
             "model": self._modelos[modelo].id,
-            "max_tokens": self._teto(tarefa, itens),
+            "max_tokens": self._teto(tarefa, modelo, itens),
             "messages": [
                 {
                     "role": "user",
@@ -168,7 +169,7 @@ class Montador:
                 }
             ],
             "output_config": {
-                "effort": self._config.esforco[modelo],
+                "effort": self._config.modelos[modelo].esforco,
                 "format": {"type": "json_schema", "schema": esquema},
             },
         }
@@ -564,5 +565,5 @@ class Envio:
         return self._receber(pedido, mensagem)
 
 
-def dolares(milionesimos: float) -> str:
-    return f"US$ {milionesimos / MILHAO:,.2f}".translate(str.maketrans(",.", ".,"))
+def dolares(milionesimos: float, casas: int = 2) -> str:
+    return f"US$ {milionesimos / MILHAO:,.{casas}f}".translate(str.maketrans(",.", ".,"))

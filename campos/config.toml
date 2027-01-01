@@ -3,7 +3,6 @@
 
 limite_total_dolares = 10                # seção 7: amostra, tudo e equivalências, somados
 fracao_do_preco_em_lote = 0.5            # seção 7: o envio em lote custa metade
-peticoes_por_pedido = 10                 # seção 7
 nomes_por_pedido = 200                   # seção 4
 amostra_da_base = 20                     # seção 7
 amostra_dos_lotes = 20                   # seção 7
@@ -11,24 +10,16 @@ tamanho_do_resumo = 600                  # seção 5, em caracteres
 tolerancia_da_conta = "0.01"             # seção 3, item 4: um centavo
 
 # O envio, no desenho do brief 053.
-pedidos_por_onda = 40
+pedidos_por_onda = 150                   # brief 064: com o Haiku, um pedido por petição
 ondas_abertas = 2
 consulta_segundos = 60
 
-# O teto de saída cresce com o pedido; o pior caso usa o teto inteiro.
-teto_de_saida_maximo = 64000
-teto_fixo = 6000                         # inclui o raciocínio
-teto_por_peticao = 1500
-teto_por_candidato = 100
-teto_por_nome = 100
+teto_por_nome = 100                      # com o teto fixo do modelo, nas equivalências
 
 # O custo provável. Caracteres por token: medidos nas 1.486 leituras do brief 053
 # (média 1,73; mínimo 1,56).
 caracteres_por_token_provavel = 1.7
 caracteres_por_token_minimo = 1.5
-saida_provavel_fixa = 2000
-saida_provavel_por_peticao = 600
-saida_provavel_por_candidato = 40
 saida_provavel_por_nome = 40
 
 # Só para "um" e "uma": são número antes de uma destas palavras, com até uma palavra no meio. Os
@@ -39,6 +30,27 @@ unidades = [
     "vez", "vezes", "salário", "salários", "medida", "medidas", "pessoa", "pessoas",
 ]
 
-[esforco]
-haiku = "medium"
-sonnet = "low"
+# Por modelo (brief 064, seção 2). O teto de saída cresce com o pedido e inclui o raciocínio, que
+# no Haiku é longo; o pior caso usa o teto inteiro. Candidato é cada número do texto. A saída
+# provável é a medida na amostra de 31/12/2026.
+[modelos.haiku]
+esforco = "medium"
+peticoes_por_pedido = 1
+teto_fixo = 24000
+teto_por_peticao = 1500
+teto_por_candidato = 400
+teto_de_saida_maximo = 64000
+saida_provavel_fixa = 4000
+saida_provavel_por_peticao = 0
+saida_provavel_por_candidato = 120
+
+[modelos.sonnet]
+esforco = "low"
+peticoes_por_pedido = 10
+teto_fixo = 6000
+teto_por_peticao = 1500
+teto_por_candidato = 100
+teto_de_saida_maximo = 64000
+saida_provavel_fixa = 2000
+saida_provavel_por_peticao = 600
+saida_provavel_por_candidato = 40

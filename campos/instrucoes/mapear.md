@@ -13,7 +13,7 @@ Todo número da lista vai para um lugar só: campos ou ficam. Nenhum fica de for
 **campos** são os dados do caso: o que mudaria se a petição fosse de outra pessoa, com outros fatos. Valores cobrados e pagos, quantidade de parcelas, duração dos fatos, idade, prazo e multa que a parte pede ao juiz, valor da causa. Também o que se conta e quando aconteceu: "78 empregados", "em 2024", "13 testemunhas", "das 8h às 18h".
 
 **ficam** são os números que continuam iguais em qualquer caso daquele tipo:
-- lei: vem de lei, de súmula ou de regra do processo. Exemplos: 15 dias para contestar, multa de 10% do Código de Processo Civil, quarenta salários mínimos do Juizado, o 2 de uma restituição em dobro;
+- lei: vem de lei, de súmula ou de regra do processo. Exemplos: 15 dias para contestar, multa de 10% do Código de Processo Civil, quarenta salários mínimos do Juizado, o 2 de uma restituição em dobro, os 8% do FGTS e a multa de 40% sobre ele, o adicional de 50% da hora extra quando a petição pede o da lei, o mínimo e o máximo de uma multa fixados em lei ou decreto, a fração da pena exigida para progredir de regime, e o teto em salários mínimos, com o valor em reais e o ano dele. O percentual ou o prazo que vem do contrato, do acordo, da sentença ou do pedido é dado do caso;
 - praxe: é costume, e não muda com o caso;
 - outro: não é dado, como "dois requisitos", "as duas partes", "três fundamentos" ou "de uma vez": conta o que o próprio texto diz, e continua igual com outros fatos.
 
@@ -27,7 +27,9 @@ O número que está em tabela vem na lista com a coluna, que é o título dela, 
 
 ## 2. O nome do campo
 
-- Em maiúsculas, entre colchetes, dizendo o papel do dado naquela petição: [VALOR DO DANO MORAL], [MESES DE ATRASO]. Nunca só [VALOR] ou [PRAZO].
+- Em maiúsculas, dizendo o papel do dado naquela petição: [VALOR DO DANO MORAL], [MESES DE ATRASO]. Nunca só [VALOR] ou [PRAZO].
+- O nome leva os colchetes, sempre, também na conta.
+- Escreva com acento e cedilha: [DURAÇÃO DO ACORDO], e não [DURACAO DO ACORDO].
 - O mesmo dado tem sempre o mesmo nome, em todas as marcas dele. Dados diferentes têm nomes diferentes, mesmo que o número seja igual.
 - Um campo junta só números de mesmo valor.
 - O número por extenso é outro campo, com o nome do campo em algarismo mais POR EXTENSO: em "5⟨1⟩ (cinco⟨2⟩) dias", [PRAZO PARA CANCELAR] é a marca 1, e [PRAZO PARA CANCELAR POR EXTENSO] é a marca 2. Se o dado só aparece por extenso, o nome também termina em POR EXTENSO.
