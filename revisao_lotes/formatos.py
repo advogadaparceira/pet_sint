@@ -49,8 +49,8 @@ class Config(Modelo):
     esforco: Literal["low", "medium", "high", "xhigh", "max"]
     teto_primeira_leitura: int
     teto_confirmacao: int
-    limite_total_dolares: int
-    limite_primeira_leitura_dolares: int
+    limite_por_lote_dolares: int
+    fracao_da_primeira_leitura: float
     preco_entrada_lote: int
     preco_saida_lote: int
     preco_entrada_comum: int
@@ -60,8 +60,6 @@ class Config(Modelo):
     ondas_abertas: int
     peticoes_do_teste: int
     consulta_segundos: int
-    ultima_onda_ate: datetime.datetime
-    cancelar_em: datetime.datetime
 
 
 def ler_config(caminho: Path = ARQUIVO_CONFIG) -> Config:

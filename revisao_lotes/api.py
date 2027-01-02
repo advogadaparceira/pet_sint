@@ -163,9 +163,6 @@ class Api:
     def consultar(self, lote_id: str) -> LoteDaApi:
         return _do_lote(_chamar(lambda: self._cliente.messages.batches.retrieve(lote_id)))
 
-    def cancelar(self, lote_id: str) -> None:
-        _chamar(lambda: self._cliente.messages.batches.cancel(lote_id))
-
     def criados_desde(self, momento: datetime.datetime) -> list[LoteDaApi]:
         """A lista da API vem do mais novo para o mais antigo."""
 

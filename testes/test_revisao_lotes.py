@@ -1,4 +1,4 @@
-"""Revisão independente das petições dos lotes, pela API em lote (brief 053).
+"""Revisão independente das petições dos lotes, pela API em lote (briefs 053 e 066).
 
 Cliente falso no lugar do pacote `anthropic`, pasta temporária e petições inventadas.
 Nenhum teste chama a API: o cliente falso guarda os lotes "no servidor", que continuam lá
@@ -29,10 +29,11 @@ from revisao_lotes.api import Api
 from revisao_lotes.formatos import Config, Onda, ler_config
 from revisao_lotes.leitura import ler_lotes, linhas_das_normas, ordenar
 from revisao_lotes.ondas import Programa
+from revisao_lotes.relatorio import dolares
 
 RAIZ = Path(__file__).resolve().parents[1]
 BRT = datetime.timezone(datetime.timedelta(hours=-3))
-INICIO = datetime.datetime(2026, 12, 25, 20, 0, tzinfo=BRT)
+INICIO = datetime.datetime(2027, 1, 2, 12, 0, tzinfo=BRT)
 CHAVE = "sk-ant-segredo-de-teste"
 MILHAO = 1_000_000
 
@@ -282,9 +283,11 @@ class Mesa:
         self.tela: list[str] = []
         self.saida = pasta / "revisao_api"
 
-    def rodar(self) -> int:
+    def rodar(self, *lotes: str, limite: int = 75) -> int:
         return Programa(
             pasta=self.pasta,
+            lotes=lotes or ("01",),
+            limite_dolares=limite,
             config=self.config,
             api=Api(self.servidor, self.config),
             relogio=self.servidor.relogio,
@@ -349,7 +352,7 @@ def test_ordem_segue_os_quatro_grupos_e_alterna_os_tipos(tmp_path: Path) -> None
         ("L01_11", "Representação por Ato Infracional", "Infância e juventude"),
         ("L01_12", "Requerimento de Cumprimento de Sentença de Alimentos", "Família"),
     ]
-    lidos = ler_lotes(_lotes(tmp_path / "lotes", linhas))
+    lidos = ler_lotes(_lotes(tmp_path / "lotes", linhas), {"01"})
     assert [p.id for p in lidos.peticoes] == [
         *("L01_04", "L01_06", "L01_08", "L01_05", "L01_10"),  # grupo 1, um de cada tipo por vez
         *("L01_03", "L01_11"),  # grupo 2
@@ -363,7 +366,7 @@ def test_so_entram_as_conferidas_e_a_falta_de_arquivo_aparece(tmp_path: Path) ->
     pasta = _lotes(tmp_path / "lotes", _muitas(2))
     _lotes(pasta, [("L02_01", "Réplica", "Cível")], situacao="com_pendencia")
     (pasta / "lote_01/L01_002.json").unlink()
-    lidos = ler_lotes(pasta)
+    lidos = ler_lotes(pasta, {"01", "02"})
     assert [p.id for p in lidos.peticoes] == ["L01_001"]
     assert lidos.conferidas == 2
     assert [ident for ident, _ in lidos.nao_lidas] == ["L01_002"]
@@ -447,7 +450,7 @@ def test_o_pedido_leva_a_peticao_a_ficha_e_as_normas_entre_marcas(
     assert not {"tools", "thinking", "temperature", "system"} & set(pedido)
     blocos = [b["text"] for b in pedido["messages"][0]["content"]]
     instrucao = (RAIZ / "revisao_lotes/instrucoes/leitura.md").read_text("utf-8")
-    assert blocos[0] == instrucao
+    assert blocos[0] == instrucao.replace("{hoje}", "02/01/2027")
     assert "<<<MATERIAL" not in blocos[0]
     assert all("<<<MATERIAL" in b and "<<<FIM" in b for b in blocos[1:])
     juntos = "\n".join(blocos[1:])
@@ -460,16 +463,41 @@ def test_o_pedido_leva_a_peticao_a_ficha_e_as_normas_entre_marcas(
     assert set(lote.pedidos[0]["params"]) == set(pedido)
 
 
-def test_as_instrucoes_sao_as_do_brief() -> None:
+def test_das_instrucoes_do_053_so_mudam_as_duas_datas() -> None:
     brief = next((RAIZ / "docs/briefs").glob("brief_053_*.md")).read_text("utf-8")
     blocos = re.findall(r"(?:^>.*\n)+", brief, flags=re.M)
     citados = [
         "\n".join(linha.removeprefix(">").removeprefix(" ") for linha in b.splitlines()) + "\n"
         for b in blocos
     ]
-    pasta = RAIZ / "revisao_lotes/instrucoes"
-    assert (pasta / "leitura.md").read_text("utf-8") == citados[0]
-    assert (pasta / "confirmacao.md").read_text("utf-8") == citados[1]
+    for nome, antiga in zip(("leitura.md", "confirmacao.md"), citados, strict=False):
+        assert antiga.count("25/12/2026") == antiga.count("oficial em dezembro de 2026") == 1
+        nova = antiga.replace("25/12/2026", "{hoje}").replace(
+            "oficial em dezembro de 2026", "oficial entre dezembro de 2026 e hoje"
+        )
+        assert (RAIZ / "revisao_lotes/instrucoes" / nome).read_text("utf-8") == nova
+
+
+def test_a_data_da_instrucao_e_a_do_dia_do_envio(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_muitas(20))
+
+    def cair(_: list[Any]) -> None:
+        raise Queda
+
+    servidor.ao_criar = cair
+    with pytest.raises(Queda):
+        m.rodar()
+    # A onda gravada num dia e enviada no outro leva a data do envio.
+    servidor.ao_criar = lambda _: None
+    servidor.responder = _com_problemas(lambda i: [_problema(i)])
+    servidor.agora += datetime.timedelta(days=1)
+    assert m.rodar() == 0
+    pedidos = {p["custom_id"]: p["params"] for x in servidor.lotes.values() for p in x.pedidos}
+    for nome in ("p1_L01_010", "p2_L01_010"):
+        instrucao = pedidos[nome]["messages"][0]["content"][0]["text"]
+        assert "Hoje é 03/01/2027." in instrucao and "{hoje}" not in instrucao
 
 
 # --- 3. respostas fora de ordem ------------------------------------------------------------
@@ -544,28 +572,25 @@ def _vigiar(m: Mesa, limite: int) -> list[int]:
 
 
 def test_a_trava_reduz_a_onda_e_nunca_passa_do_limite(
-    mesa: Callable[..., Mesa], servidor: Servidor, config: Config
+    mesa: Callable[..., Mesa], servidor: Servidor
 ) -> None:
     m = mesa(_muitas(700))
     caro = _mensagem({"problemas": []}, entrada=1500, saida=11000)
     servidor.responder = lambda *_: ("succeeded", caro)
-    totais = _vigiar(m, 62 * MILHAO)
+    totais = _vigiar(m, 60 * MILHAO)  # 80% de 75
     assert m.rodar() == 0
     abertas = [len(x.pedidos) for x in servidor.lotes.values()]
     assert abertas[0] == 150 and min(abertas) < 150
     assert len(totais) == len(abertas)
-    assert 0 < sum(g["custo_milionesimos"] for g in m.gastos()) <= 62 * MILHAO
+    assert 0 < sum(g["custo_milionesimos"] for g in m.gastos()) <= 60 * MILHAO
     assert "não cabe" in m.relatorio()
     assert len(set(servidor.enviados())) == len(servidor.enviados()) < 700
 
 
 def test_a_trava_conta_as_duas_ondas_abertas_e_o_total_com_a_confirmacao(
-    mesa: Callable[..., Mesa], servidor: Servidor, config: Config
+    mesa: Callable[..., Mesa], servidor: Servidor
 ) -> None:
     m = mesa(_muitas(500))
-    m.config = config.model_copy(
-        update={"limite_total_dolares": 30, "limite_primeira_leitura_dolares": 26}
-    )
     servidor.responder = lambda c, _: (
         "succeeded",
         _mensagem({"problemas": [_problema(c.split("_", 1)[1])]}, saida=3000)
@@ -581,12 +606,12 @@ def test_a_trava_conta_as_duas_ondas_abertas_e_o_total_com_a_confirmacao(
         abertas_juntas.append(sum(o.estado in ("preparada", "enviada") for o in m.ondas()))
 
     servidor.ao_criar = conferir
-    assert m.rodar() == 0
+    assert m.rodar(limite=30) == 0
     assert max(abertas_juntas) == 2
     por_leitura = Counter[int]()
     for gasto in m.gastos():
         por_leitura[gasto["leitura"]] += gasto["custo_milionesimos"]
-    assert por_leitura[1] <= 26 * MILHAO
+    assert por_leitura[1] <= 24 * MILHAO
     assert 0 < por_leitura[2] and por_leitura.total() <= 30 * MILHAO
     sem = m.tabela("sem_confirmacao.csv")
     assert sem and {x["motivo"] for x in sem} == {"sem segunda leitura"}
@@ -941,50 +966,6 @@ def test_falta_de_credito_dentro_do_lote_devolve_a_peticao(
     assert sorted(servidor.enviados()) == sorted([f"p1_L01_00{n}" for n in (4, 5, 6)] * 2)
 
 
-def test_depois_do_horario_nenhuma_onda_nova(
-    mesa: Callable[..., Mesa], servidor: Servidor, config: Config
-) -> None:
-    m = mesa(_muitas(500))
-    servidor.agora = config.ultima_onda_ate - datetime.timedelta(minutes=5)
-    assert m.rodar() == 0
-    assert len(servidor.lotes) == 2 and not servidor.cancelados
-    assert "| Lidas na primeira leitura | 303 |" in m.relatorio()
-    assert "horário" in m.relatorio()
-
-
-def test_no_horario_de_cancelar_as_abertas_sao_canceladas_e_recolhidas(
-    mesa: Callable[..., Mesa], servidor: Servidor, config: Config
-) -> None:
-    m = mesa(_muitas(400))
-    servidor.agora = config.ultima_onda_ate - datetime.timedelta(minutes=5)
-    servidor.demora = datetime.timedelta(hours=20)
-    servidor.responder = lambda c, _: (
-        ("canceled", None) if c.endswith(("1", "3")) else servidor.sem_problema(c, {})
-    )
-    assert m.rodar() == 0
-    assert sorted(servidor.cancelados) == ["msgbatch_001", "msgbatch_002"]
-    assert config.cancelar_em <= servidor.agora < config.cancelar_em + datetime.timedelta(minutes=5)
-    assert {o.estado for o in m.ondas()} == {"recolhida"}
-    assert "| Lidas na primeira leitura | 243 |" in m.relatorio()
-
-
-def test_onda_preparada_que_nao_saiu_ate_o_horario_nao_sai_mais(
-    mesa: Callable[..., Mesa], servidor: Servidor, config: Config
-) -> None:
-    m = mesa(_muitas(20))
-
-    def cair(_: list[Any]) -> None:
-        raise Queda
-
-    servidor.ao_criar = cair
-    with pytest.raises(Queda):
-        m.rodar()
-    servidor.ao_criar = lambda _: None
-    servidor.agora = config.ultima_onda_ate
-    assert m.rodar() == 0
-    assert not servidor.lotes and m.ondas()[-1].estado == "nao_enviada"
-
-
 # --- 11 a 13. o que não pode acontecer ------------------------------------------------------------
 
 
@@ -1037,9 +1018,9 @@ def test_a_chave_nao_aparece_em_arquivo_nem_na_tela(
     monkeypatch.setattr(comando, "montar_cliente", cliente)
     monkeypatch.setattr(comando, "_agora", servidor.relogio)
     monkeypatch.setattr(comando, "_dormir", servidor.dormir)
-    assert comando.main(["--pasta", str(pasta)]) == 1
+    assert comando.main(["--pasta", str(pasta), "--lote", "01"]) == 1
     servidor.responder_comum = lambda _: _mensagem({"problemas": []})
-    assert comando.main(["--pasta", str(pasta)]) == 0
+    assert comando.main(["--pasta", str(pasta), "--lote", "01"]) == 0
     assert recebidas == [CHAVE, CHAVE]
     saida = capsys.readouterr()
     assert CHAVE not in saida.out + saida.err
@@ -1053,7 +1034,7 @@ def test_sem_a_chave_o_comando_explica_e_nao_grava(
 ) -> None:
     pasta = _lotes(tmp_path / "lotes", _muitas(5))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert comando.main(["--pasta", str(pasta)]) == 2
+    assert comando.main(["--pasta", str(pasta), "--lote", "01"]) == 2
     assert "ANTHROPIC_API_KEY" in capsys.readouterr().out
     assert not (pasta / "revisao_api").exists()
 
@@ -1085,16 +1066,17 @@ def test_control_c_grava_o_relatorio_e_diz_como_continuar(
 
 
 def test_os_valores_do_config_sao_os_do_brief(config: Config) -> None:
-    assert (config.limite_total_dolares, config.limite_primeira_leitura_dolares) == (75, 62)
+    assert (config.limite_por_lote_dolares, config.fracao_da_primeira_leitura) == (6, 0.8)
     assert (config.preco_entrada_lote, config.preco_saida_lote) == (2, 10)
     assert (config.preco_entrada_comum, config.preco_saida_comum) == (4, 20)
-    assert config.ultima_onda_ate.isoformat() == "2026-12-26T19:00:00-03:00"
-    assert config.cancelar_em.isoformat() == "2026-12-26T21:15:00-03:00"
     assert (config.peticoes_por_onda, config.ondas_abertas, config.consulta_segundos) == (
         150,
         2,
         60,
     )
+    # A comparação com os lotes antigos depende do mesmo modelo e do mesmo esforço.
+    assert (config.modelo, config.esforco) == ("claude-opus-5-5", "high")
+    assert (config.teto_primeira_leitura, config.teto_confirmacao) == (12000, 8000)
 
 
 def test_a_revisao_fica_fora_do_congelamento_e_so_api_fala_com_a_api() -> None:
@@ -1106,3 +1088,251 @@ def test_a_revisao_fica_fora_do_congelamento_e_so_api_fala_com_a_api() -> None:
     assert "mypy fabrica revisao_lotes" in (RAIZ / "scripts/verificar.sh").read_text().replace(
         "$MYPY", "mypy"
     )
+
+
+# --- brief 066: só os lotes pedidos ---------------------------------------------------------------
+
+
+def _do_lote(lote: str, quantas: int) -> list[Linha]:
+    return [(f"L{lote}_{n:03d}", "Réplica", "Cível") for n in range(1, quantas + 1)]
+
+
+@pytest.fixture
+def no_terminal(
+    tmp_path: Path, servidor: Servidor, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., int]:
+    """O comando inteiro, com a API falsa."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setattr(comando, "montar_cliente", lambda _: servidor)
+    monkeypatch.setattr(comando, "_agora", servidor.relogio)
+    monkeypatch.setattr(comando, "_dormir", servidor.dormir)
+    return lambda *resto: comando.main(["--pasta", str(tmp_path / "lotes"), *resto])
+
+
+def test_sem_lote_o_comando_explica_o_uso_e_nao_envia(
+    tmp_path: Path, servidor: Servidor, no_terminal: Callable[..., int], capsys: Any
+) -> None:
+    pasta = _lotes(tmp_path / "lotes", _do_lote("20", 5))
+    assert no_terminal() == 2
+    assert "--lote 20" in capsys.readouterr().out
+    assert not servidor.comuns and not servidor.lotes and not (pasta / "revisao_api").exists()
+
+
+@pytest.mark.parametrize("escrito", ["20", "lote_20"])
+def test_so_os_lotes_pedidos_entram_na_fila(
+    tmp_path: Path, servidor: Servidor, no_terminal: Callable[..., int], escrito: str
+) -> None:
+    pasta = _lotes(tmp_path / "lotes", _do_lote("19", 5) + _do_lote("20", 5) + _do_lote("21", 5))
+    _lotes(pasta, [("L20_099", "Réplica", "Cível")], situacao="com_pendencia")
+    assert no_terminal("--lote", escrito) == 0
+    lidas = {json.loads(x)["custom_id"] for x in (pasta / "revisao_api/gasto.jsonl").open()}
+    assert lidas == {f"p1_L20_00{n}" for n in range(1, 6)}
+    assert no_terminal("--lote", escrito) == 0  # o que já foi lido não é lido de novo
+    assert len(servidor.comuns) + len(servidor.enviados()) == 5
+
+
+def test_lote_pode_ser_repetido(
+    tmp_path: Path, servidor: Servidor, no_terminal: Callable[..., int]
+) -> None:
+    _lotes(tmp_path / "lotes", _do_lote("20", 5) + _do_lote("21", 5) + _do_lote("22", 5))
+    assert no_terminal("--lote", "20", "--lote", "lote_22") == 0
+    assert {c[3:6] for c in servidor.enviados()} == {"L20", "L22"}
+
+
+def test_lote_fora_do_indice_nao_envia_nada_de_nenhum(
+    tmp_path: Path, servidor: Servidor, no_terminal: Callable[..., int], capsys: Any
+) -> None:
+    pasta = _lotes(tmp_path / "lotes", _do_lote("20", 5))
+    assert no_terminal("--lote", "20", "--lote", "77") == 2
+    tela = capsys.readouterr().out
+    assert "77" in tela and "Nada foi enviado" in tela
+    assert not servidor.comuns and not servidor.lotes and not (pasta / "revisao_api").exists()
+
+
+@pytest.mark.parametrize(
+    "resto", [["--lote", "vinte"], ["--lote", "20", "--limite", "0"], ["--lote", "20x"]]
+)
+def test_lote_ou_limite_que_nao_serve_e_recusado(
+    tmp_path: Path, servidor: Servidor, no_terminal: Callable[..., int], resto: list[str]
+) -> None:
+    _lotes(tmp_path / "lotes", _do_lote("20", 5))
+    with pytest.raises(SystemExit):
+        no_terminal(*resto)
+    assert not servidor.comuns and not servidor.lotes
+
+
+@pytest.mark.parametrize(
+    ("resto", "limite"),
+    [
+        (["--lote", "20"], "US$ 6,00"),
+        (["--lote", "20", "--lote", "21"], "US$ 12,00"),
+        (["--lote", "20", "--lote", "lote_20"], "US$ 6,00"),  # o mesmo lote, uma vez só
+        (["--lote", "20", "--lote", "21", "--limite", "10"], "US$ 10,00"),
+    ],
+)
+def test_o_limite_e_por_lote_ou_o_que_foi_pedido(
+    tmp_path: Path, no_terminal: Callable[..., int], capsys: Any, resto: list[str], limite: str
+) -> None:
+    _lotes(tmp_path / "lotes", _do_lote("20", 4) + _do_lote("21", 4))
+    assert no_terminal(*resto) == 0
+    assert f"Limite: {limite}." in capsys.readouterr().out
+
+
+def test_onda_aberta_de_outro_lote_e_recolhida_e_nada_dele_e_enviado(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("20", 10) + _do_lote("21", 6))
+    servidor.responder = _com_problemas(lambda i: [_problema(i)])
+    original = servidor.dormir
+
+    def parar(_: float) -> None:
+        raise KeyboardInterrupt
+
+    servidor.dormir = parar  # type: ignore[method-assign]
+    assert m.rodar("20") == 130
+    servidor.dormir = original  # type: ignore[method-assign]
+    antes = len(servidor.enviados())
+    assert m.rodar("21") == 0
+    assert all(o.estado == "recolhida" for o in m.ondas())
+    assert {c.split("_")[1] for c in servidor.enviados()[antes:]} == {"L21"}
+    assert "p1_L20_010" in {g["custom_id"] for g in m.gastos()}
+    # A confirmação do lote 20 sai quando ele é pedido.
+    assert m.rodar("20") == 0
+    assert "p2_L20_010" in servidor.enviados()
+
+
+def test_onda_de_outro_lote_que_nao_chegou_a_sair_nao_sai(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("20", 10) + _do_lote("21", 6))
+
+    def cair(_: list[Any]) -> None:
+        raise Queda
+
+    servidor.ao_criar = cair
+    with pytest.raises(Queda):
+        m.rodar("20")
+    servidor.ao_criar = lambda _: None
+    assert m.rodar("21") == 0
+    assert {c[3:6] for c in servidor.enviados()} == {"L21"}
+    assert "nao_enviada" in {o.estado for o in m.ondas()}
+    assert m.rodar("20") == 0
+    assert len(servidor.enviados()) == len(set(servidor.enviados())) == 6 + 7
+
+
+def test_onda_que_nao_saiu_so_sai_se_couber_no_limite_de_agora(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("20", 60))
+
+    def cair(_: list[Any]) -> None:
+        raise Queda
+
+    servidor.ao_criar = cair
+    with pytest.raises(Queda):
+        m.rodar("20", limite=20)
+    _vigiar(m, 2 * MILHAO)
+    assert m.rodar("20", limite=2) == 0
+    assert servidor.lotes
+
+
+def test_o_gasto_dos_outros_lotes_nao_conta_no_limite(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("19", 200) + _do_lote("20", 10))
+    caro = _mensagem({"problemas": []}, saida=9000)
+    servidor.responder = lambda *_: ("succeeded", caro)
+    assert m.rodar("19", limite=75) == 0
+    antigo = sum(g["custo_milionesimos"] for g in m.gastos())
+    assert antigo > 6 * MILHAO
+    assert m.rodar("20", limite=6) == 0
+    lidas = [g for g in m.gastos() if "L20" in g["custom_id"]]
+    assert len(lidas) == 10
+    # O total do relatório soma tudo; o limite é só dos lotes pedidos.
+    total = antigo + sum(g["custo_milionesimos"] for g in lidas)
+    assert f"| Total | {dolares(total)} |" in m.relatorio()
+    assert f"| Lotes pedidos (20) | {dolares(total - antigo)} de US$ 6,00 |" in m.relatorio()
+
+
+def test_o_que_o_lote_ja_gastou_conta_no_limite_dele(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("20", 200))
+    servidor.responder = lambda *_: ("succeeded", _mensagem({"problemas": []}, saida=11000))
+    assert m.rodar("20", limite=6) == 0
+    gasto = sum(g["custo_milionesimos"] for g in m.gastos())
+    assert gasto <= 6 * MILHAO * 0.8
+    assert m.rodar("20", limite=6) == 0
+    assert sum(g["custo_milionesimos"] for g in m.gastos()) == gasto
+    assert "não cabe" in m.relatorio()
+
+
+def test_a_tabela_por_lote_soma_os_antigos_e_aparece_no_terminal(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("01", 4) + _do_lote("19", 4) + _do_lote("20", 8) + _do_lote("21", 4))
+    com = {
+        "L01_004": [{}, {}],  # uma petição, dois problemas
+        "L19_004": [{}],
+        "L20_007": [{}, {"item": "prazo"}],
+        "L20_008": [{"gravidade": "media"}],
+    }
+    servidor.responder = _com_problemas(
+        lambda i: [_problema(i, **x) for x in com.get(i, [])],
+        lambda i: [
+            _resposta(n, gravidade=x.get("gravidade", "grave")) for n, x in enumerate(com[i], 1)
+        ],
+    )
+    assert m.rodar("01", "19") == 0
+    antigas = m.tabela("problemas_confirmados.csv")
+    assert m.rodar("21") == 0
+    m.tela.clear()
+    assert m.rodar("20") == 0
+
+    def gasto(*lotes: str) -> str:
+        return dolares(
+            sum(g["custo_milionesimos"] for g in m.gastos() if g["custom_id"][4:6] in lotes)
+        )
+
+    texto = m.relatorio()
+    tabela = texto.split("## Por lote\n\n")[1].split("\n\n")[0].splitlines()
+    assert tabela == [
+        "| Lote | Lidas | Com problema confirmado | Parte das lidas | Problemas graves | Gasto |",
+        "|---|---|---|---|---|---|",
+        f"| 01 | 4 | 1 | 25,0% | 2 | {gasto('01')} |",
+        f"| 19 | 4 | 1 | 25,0% | 1 | {gasto('19')} |",
+        f"| 20 | 8 | 2 | 25,0% | 2 | {gasto('20')} |",
+        f"| 21 | 4 | 0 | 0,0% | 0 | {gasto('21')} |",
+        f"| 1 a 19, somados | 8 | 2 | 25,0% | 3 | {gasto('01', '19')} |",
+    ]
+    assert texto.index("## Resumo") < texto.index("## Por lote") < texto.index("## Gasto")
+    tela = "\n".join(m.tela)
+    assert f"Lote 20: 8 lidas, 2 com problema confirmado (25,0%), 2 graves, {gasto('20')}" in tela
+    assert "Lotes 1 a 19, somados: 8 lidas, 2 com problema confirmado (25,0%), 3 graves" in tela
+    assert "Lote 21" not in tela and "Lote 19" not in tela
+    # As linhas antigas das listas não mudam.
+    agora = m.tabela("problemas_confirmados.csv")
+    assert [x for x in agora if x["lote"] in ("01", "19")] == antigas
+    assert len(agora) == len(antigas) + 3
+
+
+def test_lote_pedido_e_ainda_sem_leitura_aparece_sem_porcentagem(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa([], situacao="conferida")
+    _lotes(m.pasta, _do_lote("20", 3), situacao="com_pendencia")
+    assert m.rodar("20") == 0
+    assert "| 20 | 0 | 0 | — | 0 | US$ 0,00 |" in m.relatorio()
+    assert "somados" not in m.relatorio()
+
+
+def test_o_que_falta_em_lote_que_ninguem_pediu_nao_entra_no_relatorio(
+    mesa: Callable[..., Mesa], servidor: Servidor
+) -> None:
+    m = mesa(_do_lote("19", 4) + _do_lote("20", 4) + _do_lote("21", 4))
+    assert m.rodar("19") == 0
+    assert m.rodar("20") == 0
+    texto = m.relatorio()
+    assert "| Lidas na primeira leitura | 8 |" in texto
+    assert "| Não lidas | 0 |" in texto
+    assert "L21" not in texto

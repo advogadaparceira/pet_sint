@@ -6,7 +6,7 @@ import csv
 import datetime
 import io
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from revisao_lotes.formatos import Gasto, PedidoDaOnda, Problema, RespostaDaConfirmacao
@@ -28,6 +28,7 @@ ORDEM_DA_GRAVIDADE = {"grave": 0, "media": 1, "leve": 2}
 NOME_DA_GRAVIDADE = {"grave": "graves", "media": "médios", "leve": "leves"}
 TIPOS_NO_RELATORIO = 20
 SEM_SEGUNDA_LEITURA = "sem segunda leitura"
+ULTIMO_LOTE_ANTIGO = 19  # os lidos em 25/12/2026, com que os novos se comparam (brief 066)
 
 Linha = dict[str, str]
 
@@ -52,6 +53,31 @@ class Listas:
     na_fonte: list[Linha] = field(default_factory=list)
     sem_confirmacao: list[Linha] = field(default_factory=list)
     descartados: int = 0
+
+
+@dataclass(frozen=True)
+class DoLote:
+    """Uma linha da tabela por lote; sem `lote`, é a soma dos antigos."""
+
+    lote: str | None
+    lidas: int
+    com_problema: int  # petições, e não problemas
+    graves: int
+    gasto: int
+
+    @property
+    def parte(self) -> str:
+        if not self.lidas:
+            return "—"
+        return f"{100 * self.com_problema / self.lidas:.1f}%".replace(".", ",")
+
+    @property
+    def na_tela(self) -> str:
+        nome = f"Lote {self.lote}" if self.lote else f"Lotes 1 a {ULTIMO_LOTE_ANTIGO}, somados"
+        return (
+            f"{nome}: {self.lidas} lidas, {self.com_problema} com problema confirmado "
+            f"({self.parte}), {self.graves} graves, {dolares(self.gasto)}"
+        )
 
 
 def dolares(milionesimos: int) -> str:
@@ -110,6 +136,33 @@ def separar(fichas: Sequence[Ficha]) -> Listas:
     return listas
 
 
+def por_lote(
+    fichas: Sequence[Ficha], listas: Listas, gasto: Mapping[str, int], pedidos: Collection[str]
+) -> list[DoLote]:
+    """Cada lote lido ou pedido e, no fim, a soma dos antigos, se houver algum."""
+    lidas = Counter(f.pedido.lote for f in fichas if f.pedido)
+    com_problema = Counter(lote for lote, _ in {(x["lote"], x["id"]) for x in listas.confirmados})
+    graves = Counter(x["lote"] for x in listas.confirmados if x["gravidade"] == "grave")
+    linhas = [
+        DoLote(lote, lidas[lote], com_problema[lote], graves[lote], gasto.get(lote, 0))
+        for lote in sorted({*lidas, *gasto, *pedidos})
+    ]
+    antigos = [
+        x for x in linhas if x.lote and x.lote.isdigit() and int(x.lote) <= ULTIMO_LOTE_ANTIGO
+    ]
+    if antigos:
+        linhas.append(
+            DoLote(
+                None,
+                sum(x.lidas for x in antigos),
+                sum(x.com_problema for x in antigos),
+                sum(x.graves for x in antigos),
+                sum(x.gasto for x in antigos),
+            )
+        )
+    return linhas
+
+
 def _csv(linhas: Sequence[Linha], colunas: Sequence[str]) -> str:
     saida = io.StringIO()
     escritor = csv.DictWriter(saida, colunas, delimiter=";", lineterminator="\n")
@@ -143,6 +196,8 @@ def _anexo(fichas: Sequence[Ficha], listas: Listas) -> list[str]:
 def montar(
     fichas: Sequence[Ficha],
     listas: Listas,
+    lotes: Sequence[DoLote],
+    pedidos: Collection[str],
     conferidas: int,
     nao_lidas: Sequence[tuple[str, str]],
     gastos: Sequence[Gasto],
@@ -174,7 +229,7 @@ def montar(
         *_tabela(
             ("O quê", "Quantos"),
             [
-                ("Petições conferidas no índice", conferidas),
+                ("Petições conferidas no índice, nos lotes deste relatório", conferidas),
                 ("Lidas na primeira leitura", len(lidas)),
                 ("Lidas, sem nenhum problema apontado", sum(not f.problemas for f in lidas)),
                 *(
@@ -187,6 +242,29 @@ def montar(
                 ("Não lidas", len(faltam)),
             ],
         ),
+        "## Por lote",
+        "",
+        *_tabela(
+            (
+                "Lote",
+                "Lidas",
+                "Com problema confirmado",
+                "Parte das lidas",
+                "Problemas graves",
+                "Gasto",
+            ),
+            [
+                (
+                    x.lote or f"1 a {ULTIMO_LOTE_ANTIGO}, somados",
+                    x.lidas,
+                    x.com_problema,
+                    x.parte,
+                    x.graves,
+                    dolares(x.gasto),
+                )
+                for x in lotes
+            ],
+        ),
         "## Gasto",
         "",
         *_tabela(
@@ -194,14 +272,19 @@ def montar(
             [
                 ("Primeira leitura", dolares(por_leitura[1])),
                 ("Confirmação", dolares(por_leitura[2])),
-                ("Total", f"{dolares(por_leitura.total())} de {dolares(limite)}"),
+                ("Total", dolares(por_leitura.total())),
+                (
+                    f"Lotes pedidos ({', '.join(sorted(pedidos))})",
+                    f"{dolares(sum(x.gasto for x in lotes if x.lote in pedidos))} "
+                    f"de {dolares(limite)}",
+                ),
             ],
         ),
     ]
     if reservado:
         partes += [
             f"Um pedido do teste do formato ficou sem resposta e pode ter sido cobrado: até "
-            f"{dolares(reservado)}, fora da soma acima e contado no limite.",
+            f"{dolares(reservado)}, fora da soma acima e contado no limite do lote dele.",
             "",
         ]
     partes += [
@@ -225,22 +308,28 @@ def escrever(
     gravar: Callable[[str, str], None],
     *,
     fichas: Sequence[Ficha],
+    pedidos: Collection[str],
     conferidas: int,
     nao_lidas: Sequence[tuple[str, str]],
     gastos: Sequence[Gasto],
+    gasto_por_lote: Mapping[str, int],
     limite: int,
     reservado: int,
     avisos: Sequence[str],
     abertas: int,
     agora: datetime.datetime,
-) -> None:
+) -> list[DoLote]:
+    """Grava o relatório e as listas e devolve a tabela por lote."""
     listas = separar(fichas)
+    lotes = por_lote(fichas, listas, gasto_por_lote, pedidos)
     gravar("problemas_confirmados.csv", _csv(listas.confirmados, COLUNAS))
     gravar("conferir_na_fonte.csv", _csv(listas.na_fonte, COLUNAS))
     gravar("sem_confirmacao.csv", _csv(listas.sem_confirmacao, (*COLUNAS, "motivo")))
     texto = montar(
         fichas,
         listas,
+        lotes,
+        pedidos,
         conferidas,
         nao_lidas,
         gastos,
@@ -251,3 +340,4 @@ def escrever(
         agora,
     )
     gravar("relatorio.md", texto)
+    return lotes

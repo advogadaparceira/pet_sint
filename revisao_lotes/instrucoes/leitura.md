@@ -1,4 +1,4 @@
-Você revisa uma petição-modelo do direito brasileiro. Você não participou da escrita. Quem vai usar o modelo é um advogado ou um agente de IA, que troca os campos e os fatos de exemplo e aproveita a tese, os fundamentos e os pedidos. Hoje é 25/12/2026.
+Você revisa uma petição-modelo do direito brasileiro. Você não participou da escrita. Quem vai usar o modelo é um advogado ou um agente de IA, que troca os campos e os fatos de exemplo e aproveita a tese, os fundamentos e os pedidos. Hoje é {hoje}.
 
 Aponte só problema que faria a petição ser indeferida, perder prazo, pedir a coisa errada ou afirmar algo falso. Se não houver, devolva a lista vazia. Lista vazia é resposta boa: não procure defeito para preencher.
 
@@ -18,7 +18,7 @@ Verifique:
 Regras:
 
 - Os campos entre colchetes, a lacuna `___`, a linha "DOCUMENTO SINTÉTICO — FICTÍCIO" e as linhas `<!-- elemento: ... -->` são intencionais.
-- A lista de normas foi conferida na fonte oficial em dezembro de 2026. Há leis de 2025 e 2026 que você pode não conhecer. Nunca aponte uma norma como inexistente, errada ou revogada só porque ela é diferente da sua lembrança. Nesse caso, use base "lembranca" e certeza "media".
+- A lista de normas foi conferida na fonte oficial entre dezembro de 2026 e hoje. Há leis de 2025 e 2026 que você pode não conhecer. Nunca aponte uma norma como inexistente, errada ou revogada só porque ela é diferente da sua lembrança. Nesse caso, use base "lembranca" e certeza "media".
 - Estilo, preferência de redação e argumento que apenas poderia ser melhor não são problema.
 - Estratégia é do advogado do caso. Alternativa melhor não é problema.
 - Copie em "trecho" as palavras exatas da petição ou da ficha, sem mudar nada, em até 300 caracteres. Se o problema é uma falta, copie o trecho onde o que falta deveria estar.

@@ -1,4 +1,4 @@
-"""As ondas: o que enviar, quanto cabe no dinheiro e no horário, e a volta depois de uma queda.
+"""As ondas: o que enviar, quanto cabe no dinheiro, e a volta depois de uma queda.
 
 O estado está todo em `revisao_api/`: cada onda é gravada como `preparada` antes do envio, e o
 que falta fazer sai sempre da leitura desses arquivos.
@@ -11,7 +11,8 @@ import datetime
 import fcntl
 import json
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -210,6 +211,8 @@ class Programa:
     def __init__(
         self,
         pasta: Path,
+        lotes: Collection[str],
+        limite_dolares: int,
         config: Config,
         api: Api,
         relogio: Callable[[], datetime.datetime],
@@ -217,6 +220,8 @@ class Programa:
         mostrar: Callable[[str], None],
     ) -> None:
         self._pasta = pasta
+        self._lotes = frozenset(lotes)
+        self._limite = limite_dolares * MILHAO  # das duas leituras, só nos lotes pedidos
         self._config = config
         self._api = api
         self._relogio = relogio
@@ -232,13 +237,12 @@ class Programa:
         self._problemas: dict[str, list[Problema]] = {}
         self._avisos: list[str] = []
         self._encerradas: set[int] = set()
-        self._cancelamento_pedido: set[str] = set()
         self._parada: str | None = None
 
     # --- o comando ------------------------------------------------------------------------
 
     def rodar(self) -> int:
-        """0: terminou, ou parou pela regra do dinheiro ou da hora; 1: parou por problema."""
+        """0: terminou, ou parou pela regra do dinheiro; 1: parou por problema."""
         try:
             with self._registro.trava():
                 return self._rodar()
@@ -247,12 +251,15 @@ class Programa:
             return 1
 
     def _rodar(self) -> int:
-        self._lidos = leitura.ler_lotes(self._pasta)
         self._ondas = self._registro.ondas()
         self._gastos = self._registro.gastos()
+        # O relatório traz todos os lotes já lidos; a fila, só os pedidos.
+        ja_enviados = {p.lote for onda in self._ondas for p in onda.pedidos}
+        self._lidos = leitura.ler_lotes(self._pasta, self._lotes | ja_enviados)
+        self._pedidas = leitura.ordenar(p for p in self._lidos.peticoes if p.lote in self._lotes)
         self._mostrar(
-            f"{self._lidos.conferidas} petições conferidas. "
-            f"Limite: {relatorio.dolares(self._config.limite_total_dolares * MILHAO)}."
+            f"Lotes pedidos: {', '.join(sorted(self._lotes))}, com {len(self._pedidas)} petições "
+            f"conferidas. Limite: {relatorio.dolares(self._limite)}."
         )
         codigo = 0
         try:
@@ -265,8 +272,11 @@ class Programa:
         if self._parada:
             self._avisar(f"Parou antes do fim. {self._parada}")
             codigo = 1
-        self._relatar()
+        lotes = self._relatar()
         self._linha("Situação")
+        for linha in lotes:
+            if linha.lote is None or linha.lote in self._lotes:
+                self._mostrar(linha.na_tela)
         self._mostrar(f"Relatório: {self._registro.pasta / 'relatorio.md'}")
         if codigo:
             self._mostrar(CONTINUAR)
@@ -280,27 +290,17 @@ class Programa:
             # Com uma onda sem resposta da API, não se sabe o que foi enviado: nada novo sai.
             if self._acertar_preparada():
                 self._recolher()
-                if self._pode_enviar():
+                if not self._parada:
                     self._testar_o_formato()
                     self._abrir_ondas()
             else:
                 self._recolher()
-            if self._relogio() >= self._config.cancelar_em:
-                self._cancelar()
             if not self._abertas():
                 return
             self._dormir(self._config.consulta_segundos)
 
     def _abertas(self) -> list[Onda]:
         return [onda for onda in self._ondas if onda.estado in ABERTAS]
-
-    def _pode_enviar(self) -> bool:
-        if self._parada:
-            return False
-        if self._relogio() < self._config.ultima_onda_ate:
-            return True
-        self._avisar("Passou do horário da última onda: nada novo foi enviado depois dele.")
-        return False
 
     # --- tela e relatório -----------------------------------------------------------------
 
@@ -311,17 +311,17 @@ class Programa:
 
     def _linha(self, titulo: str) -> None:
         andamento = Andamento(self._ondas)
-        lidas = len(andamento.lidas(1))
-        faltam = sum(andamento.falta(1, p.id) for p in self._lidos.peticoes)
+        lidas = sum(p.lote in self._lotes for p in andamento.lidas(1))
+        faltam = sum(andamento.falta(1, p.id) for p in self._pedidas)
         partes = [f"lidas {lidas}", f"faltam {faltam}"]
-        if confirmadas := len(andamento.lidas(2)):
+        if confirmadas := sum(p.lote in self._lotes for p in andamento.lidas(2)):
             partes.append(f"confirmação de {confirmadas}")
-        gasto = relatorio.dolares(sum(g.custo_milionesimos for g in self._gastos))
-        limite = relatorio.dolares(self._config.limite_total_dolares * MILHAO)
+        gasto = relatorio.dolares(self._gasto_dos_pedidos((1, 2)))
+        limite = relatorio.dolares(self._limite)
         hora = self._relogio().astimezone().strftime("%H:%M")
         self._mostrar(f"{hora} | {titulo}: {', '.join(partes)}, gasto {gasto} de {limite}")
 
-    def _relatar(self) -> None:
+    def _relatar(self) -> list[relatorio.DoLote]:
         andamento = Andamento(self._ondas)
         fichas: list[relatorio.Ficha] = []
         ids = [p.id for p in self._lidos.peticoes]
@@ -353,13 +353,18 @@ class Programa:
         reservado = sum(
             p.pior_caso for o in self._ondas if o.estado == "interrompida" for p in o.pedidos
         )
-        relatorio.escrever(
+        gasto_por_lote = Counter[str]()
+        for (lote, _), valor in self._gasto_por_lote().items():
+            gasto_por_lote[lote] += valor
+        return relatorio.escrever(
             self._registro.gravar,
             fichas=fichas,
+            pedidos=self._lotes,
             conferidas=self._lidos.conferidas,
             nao_lidas=self._lidos.nao_lidas,
             gastos=self._gastos,
-            limite=self._config.limite_total_dolares * MILHAO,
+            gasto_por_lote=gasto_por_lote,
+            limite=self._limite,
             reservado=reservado,
             avisos=self._avisos,
             abertas=len(self._abertas()),
@@ -392,31 +397,48 @@ class Programa:
 
     def _pior_caso(self, pedido: PedidoDaOnda, modo: str) -> int:
         """Entrada estimada pelos caracteres, com o esquema, e o teto de saída inteiro."""
-        parametros = self._api.parametros(pedido, self._instrucoes[pedido.leitura])
+        parametros = self._parametros(pedido)
         esquema = json.dumps(parametros["output_config"], ensure_ascii=False)
-        textos = blocos(pedido, self._instrucoes[pedido.leitura])
+        textos = blocos(pedido, self._instrucao(pedido))
         caracteres = sum(len(texto) for texto in textos) + len(esquema)
         entrada = int(caracteres / self._config.caracteres_por_token) + 1
         preco_entrada, preco_saida = self._precos(modo)
         return entrada * preco_entrada + int(parametros["max_tokens"]) * preco_saida
 
+    def _gasto_por_lote(self) -> Counter[tuple[str, int]]:
+        """Por lote e leitura. O lote de cada gasto está na onda dele."""
+        lote = {(o.numero, p.custom_id): p.lote for o in self._ondas for p in o.pedidos}
+        soma = Counter[tuple[str, int]]()
+        for gasto in self._gastos:
+            soma[lote[gasto.onda, gasto.custom_id], gasto.leitura] += gasto.custo_milionesimos
+        return soma
+
+    def _gasto_dos_pedidos(self, leituras: Sequence[int]) -> int:
+        return sum(
+            valor
+            for (lote, numero), valor in self._gasto_por_lote().items()
+            if lote in self._lotes and numero in leituras
+        )
+
     def _folga(self, numero: int) -> int:
-        """Quanto ainda pode ser posto em risco: limite, menos o gasto, menos o pior caso."""
+        """Quanto ainda pode ser posto em risco: limite, menos o gasto, menos o pior caso.
+
+        Só contam os lotes pedidos, também nas ondas abertas.
+        """
 
         def usado(leituras: Sequence[int]) -> int:
-            gasto = sum(g.custo_milionesimos for g in self._gastos if g.leitura in leituras)
             risco = sum(
                 pedido.pior_caso
                 for onda in self._ondas
                 if onda.estado in ABERTAS or onda.estado == "interrompida"
                 for pedido in onda.pedidos
-                if pedido.leitura in leituras
+                if pedido.leitura in leituras and pedido.lote in self._lotes
             )
-            return gasto + risco
+            return self._gasto_dos_pedidos(leituras) + risco
 
-        folga = self._config.limite_total_dolares * MILHAO - usado((1, 2))
+        folga = self._limite - usado((1, 2))
         if numero == 1:
-            limite = self._config.limite_primeira_leitura_dolares * MILHAO
+            limite = round(self._limite * self._config.fracao_da_primeira_leitura)
             folga = min(folga, limite - usado((1,)))
         return folga
 
@@ -452,7 +474,7 @@ class Programa:
         return (reenvios + novos)[:limite]
 
     def _para_ler(self) -> Iterator[PedidoDaOnda]:
-        for peticao in self._lidos.peticoes:
+        for peticao in self._pedidas:
             yield PedidoDaOnda(
                 custom_id="",
                 id=peticao.id,
@@ -469,8 +491,9 @@ class Programa:
             )
 
     def _para_confirmar(self, andamento: Andamento) -> Iterator[PedidoDaOnda]:
-        posicao = {p.id: n for n, p in enumerate(self._lidos.peticoes)}
-        lidas = sorted(andamento.lidas(1), key=lambda p: (posicao.get(p.id, len(posicao)), p.id))
+        posicao = {p.id: n for n, p in enumerate(self._pedidas)}
+        dos_pedidos = [p for p in andamento.lidas(1) if p.lote in self._lotes]
+        lidas = sorted(dos_pedidos, key=lambda p: (posicao.get(p.id, len(posicao)), p.id))
         for lida in lidas:
             problemas = self._problemas_de(lida)
             numeros = [
@@ -509,8 +532,12 @@ class Programa:
         self._ondas[self._ondas.index(onda)] = nova
         return nova
 
+    def _instrucao(self, pedido: PedidoDaOnda) -> str:
+        hoje = self._relogio().astimezone().strftime("%d/%m/%Y")
+        return self._instrucoes[pedido.leitura].replace("{hoje}", hoje)
+
     def _parametros(self, pedido: PedidoDaOnda) -> dict[str, Any]:
-        return self._api.parametros(pedido, self._instrucoes[pedido.leitura])
+        return self._api.parametros(pedido, self._instrucao(pedido))
 
     def _testar_o_formato(self) -> None:
         """Três petições de grupos diferentes, uma a uma, antes da primeira onda."""
@@ -520,7 +547,7 @@ class Programa:
             houve_onda = any(o.modo == "lote" and o.lote_id for o in self._ondas)
             if houve_onda or boas >= quantas or not (fila := self._fila(1, "comum")):
                 return
-            area = {p.id: p.area for p in self._lidos.peticoes}
+            area = {p.id: p.area for p in self._pedidas}
             testados = {
                 leitura.grupo(p.tipo, area.get(p.id, ""))
                 for o in self._ondas
@@ -537,7 +564,7 @@ class Programa:
 
     def _de_outro_grupo(self, testados: set[int]) -> PedidoDaOnda | None:
         andamento = Andamento(self._ondas)
-        for pedido, peticao in zip(self._para_ler(), self._lidos.peticoes, strict=True):
+        for pedido, peticao in zip(self._para_ler(), self._pedidas, strict=True):
             if leitura.grupo(peticao.tipo, peticao.area) in testados:
                 continue
             situacao = andamento.de(1, peticao.id)
@@ -649,7 +676,9 @@ class Programa:
             self._mudar(onda, estado="enviada", lote_id=achados[0].id)
             self._mostrar(f"A onda {onda.numero} já estava na API. Continuo dela.")
             return True
-        if self._parada or self._relogio() >= self._config.ultima_onda_ate:
+        # A onda pode ser de outro comando, com outros lotes e outro limite.
+        dos_pedidos = all(p.lote in self._lotes for p in onda.pedidos)
+        if self._parada or not dos_pedidos or self._folga(onda.leitura) < 0:
             self._mudar(onda, estado="nao_enviada")
             return True
         return self._enviar(onda)
@@ -719,12 +748,3 @@ class Programa:
             self._gastos.append(gasto)
         pedido = next(p for p in onda.pedidos if p.custom_id == recebido.custom_id)
         return _desfecho(mensagem, pedido)
-
-    def _cancelar(self) -> None:
-        for onda in self._abertas():
-            if onda.lote_id is None or onda.lote_id in self._cancelamento_pedido:
-                continue
-            with contextlib.suppress(Passageiro):
-                self._api.cancelar(onda.lote_id)
-                self._cancelamento_pedido.add(onda.lote_id)
-                self._avisar("Chegou o horário de cancelar: as ondas abertas foram canceladas.")

@@ -1,4 +1,4 @@
-# Revisão das petições dos lotes (brief 053). Dólares inteiros; preços por milhão de tokens,
+# Revisão das petições dos lotes (briefs 053 e 066). Dólares inteiros; preços por milhão de tokens,
 # da página oficial de preços, em 25/12/2026.
 
 pasta_dos_lotes = "~/github/pet_sint_lotes"
@@ -8,8 +8,8 @@ esforco = "high"
 teto_primeira_leitura = 12000
 teto_confirmacao = 8000
 
-limite_total_dolares = 75
-limite_primeira_leitura_dolares = 62
+limite_por_lote_dolares = 6        # vezes os lotes pedidos, quando o comando não traz --limite
+fracao_da_primeira_leitura = 0.8   # a parte do limite que a primeira leitura pode usar
 preco_entrada_lote = 2
 preco_saida_lote = 10
 preco_entrada_comum = 4
@@ -20,6 +20,3 @@ peticoes_por_onda = 150
 ondas_abertas = 2
 peticoes_do_teste = 3
 consulta_segundos = 60
-
-ultima_onda_ate = 2026-12-26T19:00:00-03:00
-cancelar_em = 2026-12-26T21:15:00-03:00

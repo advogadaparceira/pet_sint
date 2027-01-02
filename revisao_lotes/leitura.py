@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -225,9 +225,16 @@ def _ler_peticao(pasta: Path, linha: Linha, lista: Sequence[Linha]) -> Peticao |
     )
 
 
-def ler_lotes(pasta: Path) -> Lidos:
+def lotes_do_indice(pasta: Path) -> set[str]:
+    return {linha["lote"] for linha in _csv(pasta / INDICE)}
+
+
+def ler_lotes(pasta: Path, lotes: Collection[str]) -> Lidos:
+    """As petições conferidas desses lotes."""
     lista = _csv(pasta / NORMAS)
-    conferidas = [x for x in _csv(pasta / INDICE) if x["situacao"] == CONFERIDA]
+    conferidas = [
+        x for x in _csv(pasta / INDICE) if x["situacao"] == CONFERIDA and x["lote"] in lotes
+    ]
     peticoes: list[Peticao] = []
     nao_lidas: list[tuple[str, str]] = []
     for linha in conferidas:
