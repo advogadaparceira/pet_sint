@@ -127,17 +127,15 @@ Só para o responsável, na página de revisão, na aba "Guardrails". Precisa do
 1. **K0001 e K0002** esperam a decisão. A K0001 tem um texto sugerido, com o botão "Usar este texto". Não gasta API.
 2. **"Procurar erros repetidos nos lotes". Gasta API: provável de US$ 0,52 e no máximo US$ 1,43.** Lê 282 problemas de 249 petições, num pedido só. A página mostra o custo antes e só roda com a confirmação.
 
-### Revisão das petições dos lotes pela API (brief 053)
+### Revisão das petições dos lotes pela API (briefs 053 e 066)
 
-Só para o responsável. **Gasta API, até US$ 75.** Tem de começar antes de 26/12/2026, às 19h, horário de Brasília.
+Só para o responsável. **Gasta API, até US$ 6 por lote.** O lote 20, com 20 petições, deve custar menos de US$ 1; um lote de 100, perto de US$ 3,30. É uma linha só:
 
 ```
-cd ~/github/pet_sint_043
-echo ${ANTHROPIC_API_KEY:0:7}
-caffeinate -i uv run python -m revisao_lotes
+cd ~/github/pet_sint && git pull origin correcoes-antes-do-ensaio && caffeinate -i uv run python -m revisao_lotes --lote 20
 ```
 
-A segunda linha tem de mostrar `sk-ant-`. Para parar, Control + C. Para continuar, a última linha de novo. O resultado fica em `~/github/pet_sint_lotes/revisao_api/relatorio.md`.
+Para outros lotes, troque o número; `--lote` pode ser repetido, e `--limite 10` muda o limite, em dólares inteiros, de todos os lotes pedidos juntos. Para parar, Control + C. O mesmo comando continua de onde parou, sem pagar duas vezes. No fim, o Terminal mostra o resultado do lote e o dos lotes 1 a 19, para comparar. O resto fica em `~/github/pet_sint_lotes/revisao_api/relatorio.md`.
 
 ### Troca do endereçamento nas petições da base (brief 049)
 

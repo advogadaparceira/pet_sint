@@ -39,6 +39,7 @@ Briefs previstos pela ordem de construção (PLANO, seção 4). Ainda não escri
 
 ## Done — últimos 30 dias
 
+- 066 · Leitura pela API só dos lotes pedidos, com limite próprio e resultado por lote; espera o responsável rodar `revisao_lotes --lote 20` · concluído · ver o relatório do 066 · 2027-01-02
 - 065 · Ajustes antes do primeiro lote: texto oficial sem o título seguinte, páginas e citações que o programa não lia e as 9 petições sem campos; espera o responsável rodar o comando único · concluído · ver o relatório do 065 · 2027-01-01
 - 052 · Exportação das petições para o pandora_96; espera o responsável conferir as normas das petições e exportar o lote de teste · concluído · ver o relatório do 052 · 2027-01-01
 - 064 · Campos com nome pelo Haiku, com o Sonnet de reserva; espera o responsável rodar `campos tudo` · concluído · ver o relatório do 064 · 2026-12-31
